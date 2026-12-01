@@ -1,0 +1,68 @@
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, copyFile, stat, unlink } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
+import path from 'node:path'
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { driver, runtime } from './config.mjs'
+
+const env = process.env
+const bucket = env.R2_BUCKET || env.S3_BUCKET_NAME
+const endpoint = env.R2_ACCOUNT_ID ? `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : env.S3_ENDPOINT
+const accessKeyId = env.R2_ACCESS_KEY_ID || env.S3_ACCESS_KEY_ID
+const secretAccessKey = env.R2_SECRET_ACCESS_KEY || env.S3_SECRET_ACCESS_KEY
+if (driver === 'r2' && (!/^https:\/\/[a-f\d]{32}\.r2\.cloudflarestorage\.com\/?$/i.test(endpoint || '') ||
+    !accessKeyId || !secretAccessKey || !bucket)) throw new Error('Set the Cloudflare R2 endpoint, access keys and bucket name.')
+const client = driver === 'r2' ? new S3Client({
+  region: 'auto',
+  endpoint,
+  credentials: { accessKeyId, secretAccessKey },
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
+}) : null
+const objectPath = key => path.join(runtime, 'objects', key)
+const object = key => ({ Bucket: bucket, Key: key })
+async function hasLocalObject(key) {
+  try { return (await stat(objectPath(key))).isFile() }
+  catch (error) {
+    if (error.code === 'ENOENT') return false
+    throw error
+  }
+}
+export async function store(key, file) {
+  if (client) {
+    await client.send(new PutObjectCommand({
+      ...object(key), Body: createReadStream(file), ContentType: 'video/mp4', ContentLength: (await stat(file)).size,
+    }))
+    return
+  }
+  const target = objectPath(key)
+  await mkdir(path.dirname(target), { recursive: true })
+  await copyFile(file, target)
+}
+export async function remove(key) {
+  if (client) await client.send(new DeleteObjectCommand(object(key)))
+  else await unlink(objectPath(key)).catch(error => { if (error.code !== 'ENOENT') throw error })
+}
+export async function download(key, file) {
+  if (!client || await hasLocalObject(key)) return copyFile(objectPath(key), file)
+  const { Body } = await client.send(new GetObjectCommand(object(key)))
+  await pipeline(Body, createWriteStream(file))
+}
+
+export async function serve(req, res, key) {
+  res.type('video/mp4')
+  res.set({ 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes' })
+  const range = req.headers.range
+  if (range && !/^bytes=(\d+-\d*|-\d+)$/.test(range)) return res.sendStatus(416)
+  if (!client || await hasLocalObject(key)) return res.sendFile(objectPath(key), { cacheControl: false, dotfiles: 'allow' })
+  try {
+    const { Body, ContentRange, ContentLength } = await client.send(new GetObjectCommand({ ...object(key), Range: range }))
+    if (ContentRange) res.status(206).set('Content-Range', ContentRange)
+    res.set('Content-Length', String(ContentLength))
+    await pipeline(Body, res)
+  } catch (error) {
+    if (error.$metadata?.httpStatusCode === 416 && !res.headersSent) return res.sendStatus(416)
+    if (!res.destroyed) throw error
+  }
+}
+

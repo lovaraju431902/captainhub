@@ -1,0 +1,242 @@
+import accent from '../styles/accent.json' with { type: 'json' }
+import billboard from '../styles/billboard.json' with { type: 'json' }
+import block from '../styles/block.json' with { type: 'json' }
+import bottom from '../styles/bottom.json' with { type: 'json' }
+import cards from '../styles/cards.json' with { type: 'json' }
+import chalkline from '../styles/chalkline.json' with { type: 'json' }
+import chip from '../styles/chip.json' with { type: 'json' }
+import cinema from '../styles/cinema.json' with { type: 'json' }
+import cover from '../styles/cover.json' with { type: 'json' }
+import downbeat from '../styles/downbeat.json' with { type: 'json' }
+import duo from '../styles/duo.json' with { type: 'json' }
+import editorial from '../styles/editorial.json' with { type: 'json' }
+import flip from '../styles/flip.json' with { type: 'json' }
+import glass from '../styles/glass.json' with { type: 'json' }
+import glide from '../styles/glide.json' with { type: 'json' }
+import haiku from '../styles/haiku.json' with { type: 'json' }
+import highlighter from '../styles/highlighter.json' with { type: 'json' }
+import hype from '../styles/hype.json' with { type: 'json' }
+import impact from '../styles/impact.json' with { type: 'json' }
+import karaoke from '../styles/karaoke.json' with { type: 'json' }
+import keyword from '../styles/keyword.json' with { type: 'json' }
+import magazine from '../styles/magazine.json' with { type: 'json' }
+import newsroom from '../styles/newsroom.json' with { type: 'json' }
+import numeral from '../styles/numeral.json' with { type: 'json' }
+import outline from '../styles/outline.json' with { type: 'json' }
+import poster from '../styles/poster.json' with { type: 'json' }
+import punch from '../styles/punch.json' with { type: 'json' }
+import quiet from '../styles/quiet.json' with { type: 'json' }
+import rise from '../styles/rise.json' with { type: 'json' }
+import serif from '../styles/serif.json' with { type: 'json' }
+import shine from '../styles/shine.json' with { type: 'json' }
+import singalong from '../styles/singalong.json' with { type: 'json' }
+import split from '../styles/split.json' with { type: 'json' }
+import stack from '../styles/stack.json' with { type: 'json' }
+import sticker from '../styles/sticker.json' with { type: 'json' }
+import terminal from '../styles/terminal.json' with { type: 'json' }
+import ticket from '../styles/ticket.json' with { type: 'json' }
+import title from '../styles/title.json' with { type: 'json' }
+import whisper from '../styles/whisper.json' with { type: 'json' }
+import { fontChoice } from './fonts.mjs'
+import { referencePresets, arrangeReferenceRows } from './reference-styles.mjs'
+import { hasMotion } from './caption-transitions.mjs'
+import { regionalPresets } from './regional.mjs'
+import { hookPresets } from './hook-styles.mjs'
+export { typefaces } from './fonts.mjs'
+export const defaultStyle = { color: '#ffffff', highlight: '#f6ca62', backdrop: '#13121b', box: false, size: 6.6, font: 'Inter', bold: true, outline: true, uppercase: false }
+export const styleFields = Object.keys(defaultStyle)
+const original = { accent, billboard, block, bottom, cards, chalkline, chip, cinema, cover, downbeat, duo, editorial, flip, glass, glide, haiku, highlighter, hype, impact, karaoke, keyword, magazine, newsroom, numeral, outline, poster, punch, quiet, rise, serif, shine, singalong, split, stack, sticker, terminal, ticket, title, whisper }
+const humanize = value => value.replace(/(^|[- ])\w/g, letter => letter.toUpperCase())
+const deepMerge = (base, extra) => Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(extra)])].map(key => {
+  const a = base[key]
+  const b = extra[key]
+  return [key, b === undefined ? a : a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b) ? deepMerge(a, b) : b]
+}))
+const variants = Object.values(original).flatMap(({ variants, ...style }) => Object.entries(variants || {}).map(([key, patch]) =>
+  [style.name + ':' + key, { ...deepMerge(style, patch), label: style.label + ' · ' + humanize(key) }]))
+const extras = {
+  aurora: deepMerge(quiet, { name: 'aurora', label: 'Aurora', description: 'Soft teal text with a lavender emphasis and a slow rise.', color: '#BCFFED', recipe: { emphasis: { color: '#DCC4FF', scale: 1.18 }, enter: { frames: 13 } } }),
+  marquee: deepMerge(newsroom, { name: 'marquee', label: 'Marquee', description: 'Gold capitals that light up as each word is spoken.', case: 'upper', color: '#FFB251', recipe: { active: { color: '#FFF9E8', scale: 1.09 }, enter: { kind: 'pop', frames: 5 } } }),
+  vellum: deepMerge(cards, { name: 'vellum', label: 'Vellum', description: 'Warm serif lettering on a cream card with brick-red emphasis.', color: '#342719', recipe: { emphasis: { color: '#A33432' }, plate: { color: '#FFF0DB' } } }),
+  'electric-lime': deepMerge(punch, { name: 'electric-lime', label: 'Electric Lime', description: 'Lime lettering with a vivid purple highlight and a punchy reveal.', color: '#D7FE43', recipe: { emphasis: { color: '#E19BFF' }, active: { color: '#E19BFF' } } }),
+}
+const depthFont = {
+  serif: { family: 'Instrument Serif Italic', file: 'InstrumentSerif-Italic.ttf', weight: 400 },
+  bold: { family: 'Montserrat ExtraBold', file: 'Montserrat-ExtraBold.ttf', weight: 800 },
+  tall: { family: 'Anton', file: 'Anton-Regular.ttf', weight: 400 },
+}
+const depthStyles = Object.fromEntries([
+  ['silk-rise', 'Silk Rise', 'Peach italic type rises softly behind the subject.', '#FFC9BB', 'serif', 'rise', 29],
+  ['neon-drift', 'Neon Drift', 'Lime capitals glide laterally with a soft neon glow.', '#D9FF66', 'bold', 'drift', 34],
+  ['silver-arc', 'Silver Arc', 'Silver headlines unfurl in a gentle arc.', '#DCEAFF', 'bold', 'arc', 27],
+  ['gold-wipe', 'Gold Wipe', 'Condensed gold letters reveal with a travelling wipe.', '#FFD577', 'tall', 'wipe', 38],
+  ['echo-drop', 'Echo Drop', 'Lavender lettering drops into place with a fading echo.', '#D4B4FF', 'tall', 'echo', 36],
+].map(([id, label, description, color, font, movement, y]) => [id, {
+  ...quiet, name: id, label, description, case: 'sentence', size: 4.5,
+  position: { x: 50, y: 79, marginX: 7 },
+  anim: { type: 'studio-depth', movement },
+  behind: { enabled: true, bigY: y, bigWidth: 93, bigMaxSize: 25, bigColor: color, bigFont: depthFont[font] },
+}]))
+const customTypography = { ...referencePresets, ...regionalPresets, ...hookPresets }
+const definitions = Object.fromEntries([...Object.entries(original), ...variants, ...Object.entries(extras), ...Object.entries(depthStyles),
+  ...Object.entries(customTypography).map(([id, preset]) => [id, { ...quiet, ...preset }])])
+export const presetIds = Object.keys(definitions)
+export const usesForeground = style => !style.hidden && Object.hasOwn(depthStyles, style.preset)
+const hex = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value || '') ? value : fallback
+function uiStyle(preset, id) {
+  const fill = preset.recipe?.plate?.color || preset.container?.fill
+  const accent = preset.behind?.bigColor || preset.emphasis?.color || preset.recipe?.emphasis?.color || preset.activeColor?.fallback || preset.activeColor || preset.recipe?.active?.color
+  return {
+    ...defaultStyle, preset: id, overrides: [],
+    color: hex(preset.color, defaultStyle.color), highlight: hex(accent, defaultStyle.highlight),
+    backdrop: hex(fill, defaultStyle.backdrop), box: Boolean(fill), size: preset.size,
+    font: /serif/i.test(preset.font.family) ? 'Instrument Serif' : /montserrat/i.test(preset.font.family) ? 'Montserrat' : 'Inter',
+    bold: preset.font.weight >= 600, outline: Boolean(preset.recipe?.stroke || preset.shadow), uppercase: preset.case === 'upper',
+  }
+}
+export const catalog = [
+  { id: 'clean', label: 'Clean', description: 'Simple, easy-to-read captions with editable highlights.', style: defaultStyle },
+  ...Object.entries(definitions).map(([id, preset]) => ({
+    id, label: preset.label || humanize(id), description: preset.description,
+    sample: preset.sample,
+    group: Object.hasOwn(hookPresets,id) ? 'Hook Collection' : Object.hasOwn(regionalPresets,id) ? 'Regional' : Object.hasOwn(referencePresets, id) ? 'Reference styles' : Object.hasOwn(depthStyles, id) ? 'Behind objects' : Object.hasOwn(extras, id) ? 'Studio' : ['billboard','chalkline','downbeat','singalong'].includes(preset.name) ? 'Lyrics' : 'Original',
+    style: uiStyle(preset, id),
+  })),
+]
+export const nativePosition = style => ({ x: definitions[style.preset]?.position.x ?? 50, y: definitions[style.preset]?.position.y ?? 76 })
+export const cuePosition = (cue, style) => style.preset && !cue.positionOverride ? nativePosition(style) : { x: cue.x, y: cue.y }
+
+export const usesAnimatedStyle = (style, cues) => Boolean(style.preset || style.transition || style.motion || style.effect || style.lines ||
+  style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
+  cues?.some(cue => hasMotion(cue.transitions)))
+
+export function captionSize(style, { width, height }) {
+  const autoScale = width < height && (style.preset ? !style.overrides?.includes('size') : style.size === defaultStyle.size)
+  const base = autoScale ? Math.max(style.size, style.preset ? 5.8 : 7.8) : style.size
+  return base * (style.scale ?? 100) / 100
+}
+export function captionCase(text, style) {
+  switch (style.caseMode || (style.uppercase ? 'upper' : 'original')) {
+    case 'upper': return text.toUpperCase()
+    case 'lower': return text.toLowerCase()
+    case 'title': return text.toLowerCase().replace(/(?:^|\s)\p{L}/gu, char => char.toUpperCase())
+    default: return text
+  }
+}
+function rendererStyle(style, video) {
+  const plain = { ...quiet, name: 'studio-clean', size: style.size, wideScale: 1, case: 'sentence', shadow: null,
+    position: { x: 50, y: 76, marginX: 5 }, recipe: { unit: 'page', emphasis: { scale: 1 }, upcoming: { opacity: 1 } } }
+  const { variants: unused, ...base } = definitions[style.preset] || plain
+  const overrides = new Set(style.preset ? style.overrides : styleFields)
+  const result = { ...base, studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100 } }
+  result.size = captionSize({ ...style, scale: 100 }, video)
+  if (overrides.has('uppercase')) result.case = style.uppercase ? 'upper' : 'sentence'
+  if (style.caseMode) {
+    result.case = 'sentence'
+    if (result.recipe) result.recipe = { ...result.recipe, case: 'sentence' }
+  }
+  if (overrides.has('font') || overrides.has('bold')) {
+    result.font = fontChoice(style.font, style.bold)
+  }
+  if (overrides.has('color')) result.color = style.color
+  if (overrides.has('highlight')) {
+    result.activeColor = style.highlight
+    result.emphasis = { ...result.emphasis, color: style.highlight }
+    if (result.recipe) result.recipe = { ...result.recipe, emphasis: { ...result.recipe.emphasis, color: style.highlight } }
+    if (result.behind?.enabled) result.behind = { ...result.behind, bigColor: style.highlight }
+  }
+  if (overrides.has('outline')) {
+    result.studio.outline = style.outline
+    if (!style.outline) {
+      result.shadow = null
+      if (result.recipe) result.recipe = { ...result.recipe, stroke: null }
+    }
+  }
+  if (overrides.has('box') || overrides.has('backdrop')) {
+    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: style.box ? { ...result.recipe.plate, color: style.backdrop } : null }
+    else if (result.container && style.box) result.container = { ...result.container, fill: style.backdrop }
+    else if (style.box) result.studio.backdrop = style.backdrop
+    // Styles whose original containers are part of the animation (glass, ticket, chip) keep that geometry.
+  }
+  if (style.background === 'solid') {
+    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: { ...result.recipe.plate, color: style.backdrop } }
+    else if (result.container) result.container = { ...result.container, fill: style.backdrop }
+    else result.studio.backdrop = style.backdrop
+  }
+  if (style.background === 'none' && result.recipe?.plate) result.recipe = { ...result.recipe, plate: null }
+  if (style.background === 'none') delete result.studio.backdrop
+  if (style.lines) result.studio.lines = style.lines
+  if (style.lineTypography) result.studio.lineTypography = style.lineTypography.map(row => row && ({
+    ...row, font: row.font ? fontChoice(row.font, style.bold) : undefined,
+  }))
+  if (base.reference) {
+    result.reference = { ...base.reference, rows: base.reference.rows.map((row, index) => ({
+      ...row,
+      ...(overrides.has('font') ? { font: result.font } : {}),
+      ...(style.caseMode ? { case: undefined } : overrides.has('uppercase') ? { case: style.uppercase ? 'upper' : undefined } : {}),
+      ...(overrides.has('color') && index !== base.reference.focus ? { color: style.color } : {}),
+      ...(overrides.has('highlight') && index === base.reference.focus ? { color: style.highlight, gradient: undefined } : {}),
+      ...(overrides.has('backdrop') && row.plate ? { plate: style.backdrop } : {}),
+      ...(overrides.has('backdrop') && row.plateGradient ? {plate:style.backdrop,plateGradient:undefined} : {}),
+    })) }
+  }
+  return result
+}
+
+export function timedWords(cue) {
+  let line = 0
+  const tokens = cue.words.flatMap(word => word.text === '\n' ? (line++, []) : [{ ...word, line }])
+  const span = cue.end - cue.start
+  const sourceTimed = tokens.every((word, index) => Number.isInteger(word.start) && Number.isInteger(word.end) &&
+    word.start >= cue.start && word.start < cue.end && word.end > word.start && (!index || word.start >= tokens[index - 1].start))
+  return tokens.map((word, index) => ({
+    text: word.text, line: word.line, emphasis: word.marked, color: word.color,
+    startMs: sourceTimed ? word.start : Math.round(cue.start + span * index / tokens.length),
+    endMs: sourceTimed ? Math.min(cue.end, word.end) : Math.round(cue.start + span * (index + 1) / tokens.length),
+  }))
+}
+export function captionWords(cue, style) {
+  const words = timedWords(cue)
+  if (style.caseMode) words.forEach(word => { word.text = captionCase(word.text, style) })
+  if (!words.length) return words
+  const reference = customTypography[style.preset]?.reference
+  if (reference && !style.lines && !words.some(word => word.line > 0)) return arrangeReferenceRows(words, reference)
+  const lineCount = style.lines || (style.lineTypography?.[1] && !words.some(word => word.line > 0) ? 2 : 0)
+  if (!lineCount) return words
+  const rows = Math.min(lineCount, words.length)
+  const weight = words.map(word => Array.from(word.text).length + 1)
+  let remaining = weight.reduce((total, size) => total + size, 0)
+  let consumed = 0
+  let line = 0
+  for (const [i, word] of words.entries()) {
+    const rowTarget = remaining / (rows - line)
+    const remainingWords = words.length - i
+    if (line + 1 < rows && consumed && (remainingWords === rows - line - 1 || (consumed >= weight[i] && consumed + weight[i] / 2 > rowTarget))) {
+      remaining -= consumed
+      line++
+      consumed = 0
+    }
+    word.line = line
+    consumed += weight[i]
+  }
+  return words
+}
+export function compositionFor(cues, style, video) {
+  const preset = rendererStyle(style, video)
+  const pages = [...cues].sort((a, b) => a.start - b.start || a.end - b.end).flatMap(cue => {
+    const words = captionWords(cue, style)
+    if (!words.length) return []
+    const position = cuePosition(cue, style)
+    return [{ startMs: cue.start, endMs: cue.end, words, transitions: cue.transitions, offset: { x: position.x - (preset.position.x ?? 50), y: position.y - preset.position.y } }]
+  })
+  const big = preset.behind?.enabled ? pages.flatMap(page => {
+    const marked = page.words.filter(word => word.emphasis)
+    const count = preset.behind.maxBigWords ?? 1
+    const candidates = marked.length ? marked : [...page.words].sort((a, b) => b.text.length - a.text.length).slice(0, count)
+    const text = candidates.slice(0, count).sort((a, b) => a.startMs - b.startMs).map(word => word.text.replace(/^[^\p{L}\p{M}\p{N}$₹€£]+|[^\p{L}\p{M}\p{N}%]+$/gu, '')).filter(Boolean).join(' ')
+    return text ? [{ text, startMs: page.startMs, endMs: page.endMs, front: !usesForeground(style), color: candidates[0]?.color, offset: page.offset, transitions: page.transitions }] : []
+  }) : undefined
+  return { style: preset, layer: 'all', captions: { version: 1, video, style: preset.name, pages, big, studio: true } }
+}
+
+

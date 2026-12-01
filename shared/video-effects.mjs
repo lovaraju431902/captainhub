@@ -1,0 +1,73 @@
+export const layouts = [
+  ['video-boxed','Video boxed'], ['framed-card','Framed card'], ['face-bubble','Face bubble'], ['mobile-phone','Mobile phone'],
+]
+export const videoEffects = [
+  ['invert-flash','Invert Flash'], ['flash','Flash'], ['zoom','Zoom'], ['shake','Shake'], ['nudge','Nudge'],
+  ['bounce','Bounce'], ['colour','Colour'], ['cinema-bars','Cinema Bars'], ['rainbow','Rainbow'], ['blur-pulse','Blur Pulse'],
+  ['vibrant','Vibrant'], ['tilt','Tilt'], ['film-look','Film Look'], ['whip-pan','Whip Pan'], ['ken-burns','Ken Burns'],
+  ['breathe','Breathe'], ['glitch','Glitch'], ['fire-flash','Fire Flash'], ['torch','Torch'], ['fade','Fade'],
+]
+export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
+export const layoutIds = new Set(layouts.map(([id]) => id))
+const percent = value => (100 * value).toFixed(3) + '%'
+const clamp = value => Math.min(1, Math.max(0, value))
+const ease = number => { const t = clamp(number); return t * t * (3 - 2 * t) }
+
+export function videoLook(clips, ms, width, height, mask = false) {
+  const active = clips.filter(clip => ms >= clip.start && ms < clip.end)
+  const layout = active.reduce((latest, clip) => layoutIds.has(clip.type) && (!latest || clip.start >= latest.start) ? clip : latest, undefined)
+  const amount = clip => (ms - clip.start) / (clip.end - clip.start)
+  let x = 0, y = 0, scale = 1, angle = 0, brightness = 1, saturate = 1, hue = 0, contrast = 1, blur = 0, invert = 0, sepia = 0
+  let overlay = '', opacity = 0, bars = 0
+  const tint = (color, alpha) => { if (alpha >= opacity) { overlay = color; opacity = alpha } }
+  for (const clip of active) {
+    const t = amount(clip)
+    const p = Math.sin(t * Math.PI)
+    const a = .5 - .5 * Math.cos(2 * Math.PI * t)
+    const attack = Math.pow(p, 7)
+    switch (clip.type) {
+      case 'invert-flash': invert = Math.max(invert, attack); brightness += attack * .3; break
+      case 'flash': tint('#fff', attack * .88); break
+      case 'zoom': scale *= 1 + a * .23; break
+      case 'shake': x += Math.sin(t * Math.PI * 22) * p * .025; y += Math.cos(t * Math.PI * 18) * p * .014; scale *= 1 + p * .035; break
+      case 'nudge': x += Math.sin(t * Math.PI * 2) * p * .05; scale *= 1 + p * .08; break
+      case 'bounce': y -= Math.abs(Math.sin(t * Math.PI * 3)) * p * .047; scale *= 1 + p * .08; break
+      case 'colour': saturate *= 1 - a * .96; contrast *= 1 + a * .24; break
+      case 'cinema-bars': bars = Math.max(bars, ease(Math.min(t,1-t) * 8) * .11); break
+      case 'rainbow': hue += Math.sin(t * Math.PI * 2) * 130 * p; saturate *= 1 + p * .8; break
+      case 'blur-pulse': blur += a * 13; break
+      case 'vibrant': saturate *= 1 + a * .66; contrast *= 1 + a * .2; break
+      case 'tilt': angle += Math.sin(t * Math.PI * 2) * p * 10; scale *= 1 + p * .12; break
+      case 'film-look': sepia += a * .35; saturate *= 1 - a * .23; tint('radial-gradient(ellipse, transparent 42%, #2a1608)', a * .54); break
+      case 'whip-pan': x += Math.sin(t * Math.PI * 2) * p * .23; blur += p * 7; scale *= 1 + p * .2; break
+      case 'ken-burns': scale *= 1 + p * .17; x += Math.sin(t * 2 * Math.PI) * p * .035; y -= p * .027; break
+      case 'breathe': scale *= 1 + a * .075; brightness += a * .08; break
+      case 'glitch': x += Math.sign(Math.sin(t * 46)) * p * .015; hue += Math.sin(t * 49) * p * 59; tint('repeating-linear-gradient(0deg, #d318ff55 0 1px, transparent 1px 6px)', p * .69); break
+      case 'fire-flash': tint('radial-gradient(ellipse at 50% 90%, #ffb243, #e53713)', attack * .7); break
+      case 'torch': tint('radial-gradient(circle at 52% 42%, transparent 14%, #090a13 74%)', p * .87); break
+      case 'fade': tint('#000', a * .88); break
+    }
+  }
+  let box = {x:0,y:0,w:1,h:1}, radius = '0', background = '#000', border = '', shadow = '', objectPosition = '50% 50%'
+  if (layout) {
+    const t = amount(layout)
+    const p = ease(Math.min(t, 1 - t) * 8)
+    let target
+    switch (layout.type) {
+      case 'video-boxed': target={x:.1,y:.13,w:.8,h:.74}; background='#20223b'; border='#e9dba64d'; break
+      case 'framed-card': target={x:.11,y:.14,w:.78,h:.72}; background='#584955'; border='#fce8d4'; break
+      case 'face-bubble': {
+        const diameter = Math.min(width,height) * .69
+        target={x:(1-diameter/width)/2,y:(1-diameter/height)/2,w:diameter/width,h:diameter/height}; background='#e7dcf7'; break
+      }
+      case 'mobile-phone': target=width>height?{x:.345,y:.08,w:.31,h:.84}:{x:.145,y:.06,w:.71,h:.88}; background='#262033'; border='#11101a'; break
+    }
+    box={x:target.x*p,y:target.y*p,w:1+(target.w-1)*p,h:1+(target.h-1)*p}
+    if (layout.type === 'face-bubble') objectPosition = '50% ' + percent(.5 - p * .20)
+    radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
+    if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + '0 12px 36px #0007'
+  }
+  const camera = `translate(${percent(x)},${percent(y)}) rotate(${angle.toFixed(2)}deg) scale(${scale.toFixed(4)})`
+  const filter = mask ? 'none' : `brightness(${brightness}) saturate(${saturate}) hue-rotate(${hue}deg) contrast(${contrast}) blur(${blur * Math.min(width,height)/540}px) invert(${invert}) sepia(${Math.min(1,sepia)})`
+  return { background:mask ? '#000' : background, overlay, opacity, bars, viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow}, media:{transform:camera, filter, objectPosition} }
+}
