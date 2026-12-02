@@ -1,0 +1,6 @@
+services:
+  render:
+    gpus: all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      RENDER_ENCODER: nvenc

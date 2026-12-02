@@ -1,6 +1,7 @@
 import React from 'react';
 import {barIndex, beatGrid, capHeight, easeOut, easeOutBack, f30, fitWord, fontWithGlyphs, isEmph, textWidth, applyCase, px, clamp01} from '../engine';
 import type {CWord, FontSpec, PageProps, StyleDef} from '../engine';
+import {LyricBox, type LyricBounds} from './LyricBox';
 
 // Flat colour fields, full-frame bold caps, a different bold sans on every line. Pages begin on the beat (the grouping
 // snaps them); the lines of a page enter together with it, two frames apart, each over a few frames with overshoot, then hold. The field flips colour every `fieldBars` bars (every `fieldPages`
@@ -42,6 +43,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
   const fields = a.fields as {bg: string; fg: string}[];
   const phrase = grid ? Math.floor(barIndex(grid, pageStart) / a.fieldBars) : Math.floor(pageIndex / a.fieldPages);
   const field = hasEm ? fields[a.accentField] : fields[phrase % fields.length];
+  const foreground = captions.studio ? (hasEm ? fields[a.accentField].bg : st.color) : field.fg;
 
   // ---- geometry
   const lines = buildLines(page.words);
@@ -88,6 +90,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
   const blockW = Math.max(...geo.map((g) => g.w * sc));
   let y = f.H * 0.5 - total / 2;
   const dur = f30(a.inFrames, f.fps);
+  const boxes: LyricBounds[] = [];
   const els = geo.map((g, li) => {
     const fs = g.fs * sc;
     const w = g.w * sc;
@@ -96,6 +99,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
     const baseline = y + cap;
     y += cap + (li < geo.length - 1 ? gapOf(li) * sc : 0);
     const x = left ? f.W / 2 - blockW / 2 : f.W / 2 - w / 2;
+    boxes.push({x, y: baseline - cap, width: w, height: cap + fs * ys * .16});
     // every line of the page enters with the page, on its beat, a couple of frames apart
     const s = frame - (pageStart + li * f30(a.stagger, f.fps));
     if (s < 0) return null;
@@ -127,7 +131,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
         <g key={li} clipPath={`url(#${id})`}>
           {clip}
           <g transform={`translate(0 ${baseline}) scale(1 ${ys}) translate(0 ${-baseline})`}>
-            <text x={x} y={baseline} fontFamily={`"${g.font.family}"`} fontWeight={g.font.weight} fontSize={fs} letterSpacing={(st.letterSpacing ?? 0) * fs} fill={field.fg} style={{fontSynthesis: 'none', whiteSpace: 'pre'}}>
+            <text x={x} y={baseline} fontFamily={`"${g.font.family}"`} fontWeight={g.font.weight} fontSize={fs} letterSpacing={(st.letterSpacing ?? 0) * fs} fill={foreground} style={{fontSynthesis: 'none', whiteSpace: 'pre'}}>
               {g.text}
             </text>
           </g>
@@ -137,7 +141,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
     return (
       <g key={li} transform={transform}>
         <g transform={`translate(0 ${baseline}) scale(1 ${ys}) translate(0 ${-baseline})`}>
-          <text x={x} y={baseline} fontFamily={`"${g.font.family}"`} fontWeight={g.font.weight} fontSize={fs} letterSpacing={(st.letterSpacing ?? 0) * fs} fill={field.fg} style={{fontSynthesis: 'none', whiteSpace: 'pre'}}>
+          <text x={x} y={baseline} fontFamily={`"${g.font.family}"`} fontWeight={g.font.weight} fontSize={fs} letterSpacing={(st.letterSpacing ?? 0) * fs} fill={foreground} style={{fontSynthesis: 'none', whiteSpace: 'pre'}}>
             {g.text}
           </text>
         </g>
@@ -146,6 +150,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
   });
   void px;
   void textWidth;
+  if (captions.studio) return <LyricBox st={st} f={f} boxes={boxes}>{els}</LyricBox>;
   return (
     <g>
       <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={field.bg} />

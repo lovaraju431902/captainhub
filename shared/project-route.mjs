@@ -4,7 +4,7 @@ const legacyProjectPattern = new RegExp(`^#project=(${uuid})$`, 'i')
 
 export function projectIdFromLocation({ pathname, hash }) {
   return pathname.match(projectPagePattern)?.[1].toLowerCase() ||
-    (pathname === '/' ? hash.match(legacyProjectPattern)?.[1].toLowerCase() : undefined)
+    (/^\/(?:studio\/?|studio\.html)?$/.test(pathname) ? hash.match(legacyProjectPattern)?.[1].toLowerCase() : undefined)
 }
 
 export function projectPagePath(name, id) {

@@ -1,6 +1,7 @@
 import React from 'react';
 import {Word, Xf, beatGrid, clamp01, colorMix, easeInOut, easeOut, emphasisOf, f30, fadeOut, fadeIn, mix, sinceBeat, styleShadow, textWidth, letters} from '../engine';
 import type {PageProps, StyleDef} from '../engine';
+import {LyricBox} from './LyricBox';
 
 // Default (`mode: wipe`): the block of up to four lines sits on a dark field. Unsung text is off-white; as each word is
 // sung its letters fill with a soft colour from left to right, one letter at a time across the word's own timing.
@@ -62,10 +63,8 @@ const Page: React.FC<PageProps> = ({st, f, page, L, ws, frame, since, left, page
   // group the words by line so the active line can pulse about its own centre
   const byLine = new Map<number, React.ReactNode[]>();
   L.words.forEach((b, i) => byLine.set(b.line, [...(byLine.get(b.line) ?? []), words[i]]));
-  return (
-    <g>
-      {a.field ? <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={a.field} /> : null}
-      <Xf opacity={op} filter={styleShadow(st, f)}>
+  const lettering = (
+    <Xf opacity={op} filter={styleShadow(st, f)}>
         {[...byLine.entries()].map(([li, nodes]) => {
           const ln = L.lines[li];
           const s = li === curLine ? pulse : 1;
@@ -75,7 +74,16 @@ const Page: React.FC<PageProps> = ({st, f, page, L, ws, frame, since, left, page
             </Xf>
           );
         })}
-      </Xf>
+    </Xf>
+  );
+  if (captions.studio && (a.field || st.studio?.backdrop)) {
+    const boxes = L.words.map(({left, baseline, fs, w}) => ({x: left, y: baseline - fs * .83, width: w, height: fs * 1.14}));
+    return <LyricBox st={st} f={f} boxes={boxes}>{lettering}</LyricBox>;
+  }
+  return (
+    <g>
+      {a.field ? <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={a.field} /> : null}
+      {lettering}
     </g>
   );
 };

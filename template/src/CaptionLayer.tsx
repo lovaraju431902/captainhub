@@ -2,18 +2,21 @@ import React, {useMemo} from 'react';
 import {CaptionsFile, Layer, Style, f30, frameInfo, layoutPage, pageStyle, pageTimings, wordStates, Legible, legibilityFor, resolvePalette, Plate, Word, WordPaint, layerMotion, needsWordClock, WordClockContext, isRtl} from './engine';
 import {REGISTRY} from './styles';
 import {cueMotion} from '../../shared/caption-transitions.mjs';
+import {captionSettle} from '../../shared/caption-settle.mjs';
 
 // These layouts combine a phrase into a single title or lyric graphic. Word timing needs individual glyph runs.
 const phraseOnly = new Set(['title','billboard','downbeat']);
+const lyrics = new Set(['billboard', 'downbeat', 'chalkline', 'singalong']);
 
-export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: Layer; frame: number; width: number; height: number; fps: number};
+export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: Layer; frame: number; motionFrame?: number; reducedMotion?: boolean; width: number; height: number; fps: number};
 
-export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: preset, layer, frame, width, height, fps}) => {
+export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: preset, layer, frame, motionFrame = frame, reducedMotion, width, height, fps}) => {
   const st = useMemo(() => resolvePalette(preset, (captions as any).palette), [preset, captions]);
   const f = useMemo(() => frameInfo(width, height, fps), [width, height, fps]);
   const def = REGISTRY[st.anim?.type] ?? REGISTRY[st.name];
   const timings = useMemo(() => pageTimings(captions.pages, fps, !captions.studio && def?.minShow ? f30(def.minShow, fps) : 0, !!captions.beats), [captions, fps, def]);
-  const wantPage = layer === 'all' || layer === 'front' || (layer === 'mask' && !!def?.hasMask);
+  const wantPage = layer === 'all' || layer === 'front' || (layer === 'mask' && !!def?.hasMask) ||
+    (layer === 'behind' && st.reference?.rows.some(row => row.behind));
   const idx = wantPage ? timings.findIndex(t => frame >= t.s && frame < t.e) : -1;
   const cue = captions.pages[idx];
   const currentStyle = useMemo(() => {
@@ -38,7 +41,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: pres
   const t = timings[idx];
   const Page = def.Page;
   const padding = layout ? layout.fs * 0.22 : 0;
-  const seconds = t ? (frame - t.s) / fps : 0;
+  const seconds = t ? (motionFrame - t.s) / fps : 0;
   const transition = cue?.transitions && cue.transitions.in !== 'default' ? undefined : st.studio?.transition;
   const enter = transition ? 1 - Math.pow(1 - Math.min(1, (seconds + 1 / fps) / 0.25), 3) : 1;
   const float = st.studio?.motion === 'float' ? Math.sin(seconds * 2 * Math.PI / 1.7) * height * 0.012 : 0;
@@ -47,7 +50,8 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: pres
   const zoom = transition === 'zoom' ? 0.78 + enter * 0.22 : 1;
   const cx = layout?.cx ?? width / 2;
   const cy = layout?.cy ?? height / 2;
-  const movement = `translate(0 ${float + rise}) translate(${cx} ${cy}) scale(${bounce * zoom}) translate(${-cx} ${-cy})`;
+  const move = (y: number, scale: number, x = cx, centerY = cy) =>
+    `translate(0 ${float + rise + y}) translate(${x} ${centerY}) scale(${bounce * zoom * scale}) translate(${-x} ${-centerY})`;
   const captionScale = st.studio?.scale ?? 1;
   const scaleStyle: React.CSSProperties | undefined = captionScale === 1 ? undefined :
     {transform: `scale(${captionScale})`, transformBox: 'fill-box', transformOrigin: 'center'};
@@ -58,16 +62,25 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: pres
       : undefined;
   const prefs = cue?.transitions;
   const rtl = cue?.words.some(word => isRtl(word.text)) ?? false;
-  const wordClock = prefs && t && needsWordClock(prefs) ? {prefs,frame,fps,timing:t,rtl} : null;
+  const wordClock = prefs && t && needsWordClock(prefs) ? {prefs,frame:motionFrame,fps,timing:t,rtl} : null;
+  const settle = (start: number, end: number, custom?: typeof prefs) => captionSettle(motionFrame, start, end, fps, {
+    enter: !!captions.studio && !reducedMotion && !st.studio?.transition && (!custom || custom.in === 'default') && !custom?.word,
+    exit: !!captions.studio && !reducedMotion && !custom,
+    subtle: lyrics.has(st.anim?.type),
+  });
+  const pageMotion = settle(t?.s ?? 0, t?.e ?? 0, prefs);
+  const bigStart = currentBig ? msFrame(currentBig.startMs, fps) : 0;
+  const bigEnd = currentBig ? Math.max(msFrame(currentBig.endMs, fps), bigStart + 1) : 0;
+  const bigMotion = settle(bigStart, bigEnd, currentBig?.transitions);
   const pagePose = prefs && t && !prefs.word
-    ? layerMotion(cueMotion(prefs,frame,t.s,t.e,fps),layout?.fs ?? height*.07,rtl,cue?.words.map(w=>w.text).join(' ').length)
+    ? layerMotion(cueMotion(prefs,motionFrame,t.s,t.e,fps),layout?.fs ?? height*.07,rtl,cue?.words.map(w=>w.text).join(' ').length)
     : undefined;
   const bigPose = currentBig?.transitions ? layerMotion(cueMotion(currentBig.transitions,frame,
     msFrame(currentBig.startMs,fps),Math.max(msFrame(currentBig.startMs,fps)+1,msFrame(currentBig.endMs,fps)),fps),
     height*.16,isRtl(currentBig.text),currentBig.text.length) : undefined;
   return (
     <Plate f={f} mask={mask} responsive={captions.studio}>
-      {big.length > 0 && Big && st.behind?.enabled ? <g data-caption-big="" transform={[shift(currentBig?.offset), movement].filter(Boolean).join(' ')} opacity={enter} style={{filter: effect}}>
+      {big.length > 0 && Big && st.behind?.enabled ? <g data-caption-big="" transform={[shift(currentBig?.offset), move(bigMotion.y * height * .11, bigMotion.scale, width / 2, height * (st.behind.bigY ?? 50) / 100)].filter(Boolean).join(' ')} opacity={enter * bigMotion.opacity} style={{filter: effect}}>
         <g style={scaleStyle}>
         <g style={bigPose}>
         <WordPaint.Provider value={currentBig?.color ? [{text: currentBig.text, color: currentBig.color}] : []}>
@@ -76,10 +89,10 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: pres
         </g>
         </g>
       </g> : null}
-      {cue && layout && t ? <g data-caption-page="" transform={[shift(cue.offset), movement].filter(Boolean).join(' ')} opacity={enter} style={{filter: effect}}>
+      {cue && layout && t ? <g data-caption-page="" transform={[shift(cue.offset), move(pageMotion.y * layout.fs, pageMotion.scale)].filter(Boolean).join(' ')} opacity={enter * pageMotion.opacity} style={{filter: effect}}>
         <g style={scaleStyle}>
         <g style={pagePose}>
-        {!mask && st.studio?.backdrop ? <rect x={layout.left-padding} y={layout.top-padding} width={layout.blockW+2*padding} height={layout.blockH+2*padding} rx={padding} fill={st.studio.backdrop} /> : null}
+        {!mask && layer !== 'behind' && st.studio?.backdrop && (!lyrics.has(st.anim?.type) || (wordClock && phraseOnly.has(st.anim?.type))) ? <rect x={layout.left-padding} y={layout.top-padding} width={layout.blockW+2*padding} height={layout.blockH+2*padding} rx={padding} fill={st.studio.backdrop} /> : null}
         <WordPaint.Provider value={cue.words}>
         <WordClockContext.Provider value={wordClock}>
           <Legible lg={legibilityFor(captions, st, idx)} f={f} L={layout} since={frame - t.s} left={t.e - frame} pageIndex={idx}>

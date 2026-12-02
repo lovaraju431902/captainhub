@@ -11,6 +11,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const foreground = document.getElementById('foreground-viewport')
   const subject = document.getElementById('foreground-video')
   const treatment = document.getElementById('video-treatment')
+  const tint = treatment.querySelector('.effect-tint')
+  const grain = treatment.querySelector('.effect-grain')
   let selectedId
   let drag
   let painted = false
@@ -45,9 +47,10 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       const look = videoLook([{type:id,start:0,end:1000}],500,68,96)
       const box = look.viewport
       return '<button type="button" class="video-effect-card" data-add-effect="' + id + '"><span class="effect-art" style="background:' + look.background + '">' +
-        '<span class="effect-card-frame" style="left:' + box.left + ';top:' + box.top + ';width:' + box.width + ';height:' + box.height + ';border-radius:' + box.borderRadius + ';box-shadow:' + box.boxShadow + '">' +
+        '<span class="effect-card-frame" style="left:' + box.left + ';top:' + box.top + ';width:' + box.width + ';height:' + box.height + ';border-radius:' + box.borderRadius + ';box-shadow:' + box.boxShadow + ';transform:' + box.transform + '">' +
         '<img src="/reel.jpg" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
         (look.overlay ? '<span class="effect-art-tint" style="background:' + look.overlay + ';opacity:' + look.opacity + '"></span>' : '') +
+        (look.grain ? '<span class="effect-grain" style="opacity:' + look.grain.opacity + ';background-size:' + look.grain.backgroundSize + '"></span>' : '') +
         (look.bars ? '<span class="effect-art-bars" style="--bar:' + look.bars * 100 + '%"></span>' : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
@@ -70,6 +73,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       const clip = {id:crypto.randomUUID(),type,start,end}
       selectedId = clip.id
       project().document.videoEffects = [...entries(),clip]
+      if (video.paused && layoutIds.has(type)) seek(Math.round(start + Math.min(450, (end - start) / 2)))
       commit()
     }
     if (event.target.closest('[data-remove-effect]') && selected()) {
@@ -146,8 +150,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     Object.assign(foreground.style,look.viewport,{boxShadow:''})
     Object.assign(video.style,look.media)
     Object.assign(subject.style,look.media)
-    treatment.hidden = !(look.opacity || look.bars)
-    const tint = treatment.querySelector('.effect-tint')
+    treatment.hidden = !(look.opacity || look.bars || look.grain?.opacity)
+    grain.hidden = !look.grain?.opacity
+    if (!grain.hidden) Object.assign(grain.style,look.grain)
     tint.style.background = look.overlay
     tint.style.opacity = look.opacity
     treatment.style.setProperty('--effect-bar',look.bars * 100 + '%')

@@ -14,6 +14,9 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean}> =
       }}/>
     </div>
     {!mask && look.opacity > 0 && <AbsoluteFill style={{background:look.overlay,opacity:look.opacity}}/>}
+    {!mask && look.grain && look.grain.opacity > 0 && <AbsoluteFill style={{
+      ...look.grain, backgroundImage:`url("${staticFile('film-grain.png')}")`, mixBlendMode:'soft-light',
+    }}/>}
     {!mask && look.bars > 0 && ['top','bottom'].map(edge =>
       <div key={edge} style={{position:'absolute',left:0,right:0,[edge]:0,height:look.bars*100+'%',background:'#080609'}}/>)}
   </AbsoluteFill>;

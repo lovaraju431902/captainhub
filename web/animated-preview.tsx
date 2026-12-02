@@ -7,16 +7,17 @@ const fonts = import.meta.glob('../fonts/*.ttf', { eager: true, import: 'default
 const fontUrl = (file: string) => fonts['../fonts/' + file];
 export const loadRegionalPreviewFonts = (text: string) => loadFonts({} as CaptionLayerProps['style'], text, fontUrl);
 
-type Animation = Omit<CaptionLayerProps, 'width' | 'height' | 'fps' | 'frame'>;
+type Animation = Omit<CaptionLayerProps, 'width' | 'height' | 'fps' | 'frame' | 'motionFrame' | 'reducedMotion'>;
 
-function CommittedCaption({animation, frame, onReady}: {animation: Animation; frame: number; onReady?: (animation: Animation) => void}) {
+function CommittedCaption({animation, motionFrame, reducedMotion, onReady}: {animation: Animation; motionFrame: number; reducedMotion: boolean; onReady?: (animation: Animation) => void}) {
   useLayoutEffect(() => onReady?.(animation), [animation, onReady]);
   const {width, height, fps} = animation.captions.video;
-  return <CaptionLayer {...animation} width={width} height={height} fps={fps} frame={frame} />;
+  return <CaptionLayer {...animation} width={width} height={height} fps={fps} frame={Math.floor(motionFrame)} motionFrame={motionFrame} reducedMotion={reducedMotion} />;
 }
 
 export function mountAnimatedPreview(element: HTMLElement | ShadowRoot, onError: (error: Error) => void, onReady?: (animation: Animation) => void) {
   const root = createRoot(element, {onUncaughtError: error => onError(error instanceof Error ? error : new Error(String(error)))});
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
   let props: Animation | null = null;
   let loaded = false;
   let frame = -1;
@@ -24,7 +25,7 @@ export function mountAnimatedPreview(element: HTMLElement | ShadowRoot, onError:
   const paint = () => {
     if (!props || !loaded || lastFrame === frame) return;
     lastFrame = frame;
-    root.render(<CommittedCaption animation={props} frame={frame} onReady={onReady} />);
+    root.render(<CommittedCaption animation={props} motionFrame={frame} reducedMotion={motionPreference.matches} onReady={onReady} />);
   };
   return {
     destroy() { props = null; root.unmount(); },
@@ -41,7 +42,7 @@ export function mountAnimatedPreview(element: HTMLElement | ShadowRoot, onError:
           paint();
         }).catch(error => { if (props === next) onError(error); });
       }
-      if (next) frame = Math.floor(ms * next.captions.video.fps / 1000 + 1e-6);
+      if (next) frame = Math.floor(ms * .12 + 1e-6) * next.captions.video.fps / 120;
       paint();
     },
   };

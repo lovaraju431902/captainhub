@@ -1,6 +1,7 @@
 import React from 'react';
 import {applyCase, beatGrid, beatNumber, capHeight, easeOutBack, f30, fitWord, fontWithGlyphs, mix, snapToBeat, clamp01} from '../engine';
 import type {PageProps, StyleDef} from '../engine';
+import {LyricBox, type LyricBounds} from './LyricBox';
 
 // One or two lowercase words in a fat display serif, so large the loudest one bleeds off the frame edges.
 // Three flat tones: text and background swap on every page, and the pair changes every `flipBeats` beats (a page
@@ -18,7 +19,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
   const pairs = a.pairs as [string, string][];
   const [bgName, fgName] = pairs[(pageIndex + Math.max(0, flips)) % pairs.length];
   const bg = a.tones[bgName];
-  const fg = a.tones[fgName];
+  const fg = captions.studio && fgName === 'pink' ? '#F479AD' : a.tones[fgName];
 
   // ---- which word is the big one
   const texts = page.words.map((w) => applyCase(w.text, st.case));
@@ -46,6 +47,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
     return {i, text, font, fs: fit.fs, w: fit.w, cap: capHeight(font) * fit.fs, isBig, num};
   });
   const spot = a.spots[pageIndex % a.spots.length] as string;
+  const boxes: LyricBounds[] = [];
   if (tall) {
     // on a page with an emphasised word that word is the largest: the others never get a bigger type size
     if (page.words.some((w) => w.emphasis)) {
@@ -73,6 +75,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
       ty += cap + lineGap(cap);
       const edge = it.w > f.W ? -bl : f.W * 0.05;
       const x = spot === 'tl' ? edge : spot === 'br' ? f.W - edge - it.w : f.W / 2 - it.w / 2;
+      boxes.push({x, y: baseline - cap, width: it.w, height: cap + it.fs * ys * .25});
       let scale = 1;
       if (!it.isBig) {
         const start = Math.max(pageStart, snapToBeat(grid, frame - ws[it.i].since, tl));
@@ -92,6 +95,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
         </g>
       );
     });
+    if (captions.studio) return <LyricBox st={st} f={f} boxes={boxes}>{els}</LyricBox>;
     return (
       <g>
         <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={bg} />
@@ -115,6 +119,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
     else if (spot === 'br') x = (it.isBig ? f.W * 1.035 : f.W - mx) - it.w;
     else x = f.W / 2 - it.w / 2;
     if (it.w <= f.W * 0.94) x = Math.min(Math.max(x, f.W * 0.03), f.W * 0.97 - it.w);
+    boxes.push({x, y: baseline - it.cap, width: it.w, height: it.cap + it.fs * .25});
     // the big word is there with the page; a small word pops in on the beat at or before it is sung
     let scale = 1;
     if (!it.isBig) {
@@ -133,6 +138,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, pageIndex, ca
       </g>
     );
   });
+  if (captions.studio) return <LyricBox st={st} f={f} boxes={boxes}>{out}</LyricBox>;
   return (
     <g>
       <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={bg} />

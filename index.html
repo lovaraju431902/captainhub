@@ -1,122 +1,14 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f9f8fc">
-    <meta name="description" content="Generate, edit and translate subtitles in Caption Studio.">
-    <title>Caption Studio — Subtitle editor</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#faf9f6">
+    <meta name="description" content="Turn your clips into captioned reels with CaptainHub. Generate subtitles, pick a style, and export a video ready to share.">
+    <title>CaptainHub — Make every word land</title>
   </head>
   <body>
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Caption Studio home"><span class="brand-icon" data-icon="captions"></span><span>caption<span class="brand-accent">studio</span></span></a>
-      <span class="divider"></span>
-      <button class="button quiet workspace" id="projects"><span data-icon="layout-grid"></span> Projects</button>
-      <div class="header-actions">
-        <span id="save-state" class="save-state"></span>
-        <button class="button primary" id="export"><span data-icon="download"></span> Export</button>
-        <button class="avatar" id="account" aria-label="Account"><span data-icon="user-round"></span></button>
-      </div>
-    </header>
-    <main>
-      <section class="project-header" aria-labelledby="project-name">
-        <div class="project-title">
-          <div class="breadcrumb"><span data-icon="folder-open"></span> Workspace <span data-icon="chevron-right"></span> Subtitle editor</div>
-          <div class="title-line"><h1 id="project-name"></h1><button class="icon rename" id="rename" aria-label="Rename project"><span data-icon="pencil"></span></button></div>
-        </div>
-        <div class="project-actions">
-          <button id="new-reel" class="button primary"><span data-icon="plus"></span> New reel</button>
-          <button id="translate" class="button secondary"><span data-icon="languages"></span> Translate</button>
-          <button id="generate" class="button generate"><span id="generate-icon" data-icon="sparkles"></span> <span id="generate-label">Generate captions</span></button>
-        </div>
-      </section>
-
-      <section class="studio" aria-label="Subtitle workspace">
-        <section class="panel inspector" aria-labelledby="workspace-heading">
-          <div class="panel-heading"><div class="panel-identity"><span class="panel-icon" data-icon="sliders-horizontal"></span><h2 id="workspace-heading">Caption workspace</h2></div><span class="current-style" id="current-style"></span></div>
-          <div class="tabs workspace-tabs" role="group" aria-label="Caption tools">
-            <button id="text-tab" data-view="text" aria-pressed="true"><span data-icon="type"></span> Edit</button>
-            <button id="templates-tab" data-view="templates" aria-pressed="false"><span data-icon="palette"></span> Templates</button>
-            <button id="transition-tab" data-view="transition" aria-pressed="false"><span data-icon="sparkles"></span> Transitions</button>
-            <button id="motion-tab" data-view="motion" aria-pressed="false"><span data-icon="move"></span> Motion</button>
-            <button id="backdrop-tab" data-view="backdrop" aria-pressed="false"><span data-icon="film"></span> Background</button>
-            <button id="effects-tab" data-view="effects" aria-pressed="false"><span data-icon="sliders-horizontal"></span> Effects</button>
-          </div>
-          <div class="workspace-content">
-            <div id="template-panel" class="template-panel">
-              <div class="template-toolbar">
-                <div id="style-filters" class="style-filters" aria-label="Filter styles"></div>
-                <select class="regional-language" id="regional-language" aria-label="Regional preview language" hidden></select>
-                <label class="style-search"><span data-icon="search"></span><input id="style-search" type="search" aria-label="Search templates" placeholder="Search styles"></label>
-              </div>
-              <div class="template-grid" id="template-grid"></div>
-            </div>
-            <aside class="transcript" id="transcript" hidden>
-              <div class="transcript-title"><h3>Captions</h3><span class="count" id="cue-count"></span></div>
-              <div class="track-row"><label class="sr-only" for="track">Subtitle track</label><select id="track"></select><button class="icon" title="Track tools" aria-label="Track tools" id="track-tools"><span data-icon="ellipsis"></span></button></div>
-              <div class="cue-list" id="cue-list"></div>
-            </aside>
-            <div class="inspector-content" id="inspector-content" hidden></div>
-          </div>
-        </section>
-
-        <section class="panel video-panel" aria-label="Video preview">
-          <div class="panel-heading"><div class="panel-identity"><span class="panel-icon" data-icon="monitor-play"></span><h2>Preview</h2></div><div class="preview-options"><span class="ratio" id="ratio"></span><button class="icon" id="fullscreen" title="Fullscreen preview" aria-label="Fullscreen preview"><span data-icon="maximize"></span></button></div></div>
-          <div class="preview-area" id="preview">
-            <div class="frame" id="frame">
-              <div id="video-viewport" class="video-viewport"><video id="video" preload="metadata" playsinline></video></div>
-              <div id="behind-layer" class="animated-layer" tabindex="0" aria-label="Place the text behind the subject" hidden></div>
-              <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
-              <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
-              <div id="animated-layer" class="animated-layer" tabindex="0" aria-label="Animated caption placement. Drag the text or use arrow keys." hidden></div>
-              <div id="empty-frame" class="empty-frame"><span data-icon="upload"></span><button class="button secondary" id="upload">Upload video</button><small>MP4, MOV or WebM · Up to 150 MB</small></div>
-              <div class="overlay" id="overlay" tabindex="0" aria-label="Caption placement. Drag or use arrow keys."></div>
-            </div>
-          </div>
-          <div id="foreground-status" class="foreground-status" hidden><span id="foreground-message" role="status"></span> <button id="foreground-retry" type="button" class="link-button" hidden>Retry</button></div>
-          <div class="transport">
-            <div class="transport-buttons">
-              <button class="icon" title="Skip to start" aria-label="Skip to start" id="rewind"><span data-icon="skip-back"></span></button>
-              <button class="icon play" title="Play or pause" aria-label="Play or pause" id="play"><span data-icon="play"></span></button>
-              <button class="icon" title="Skip to end" aria-label="Skip to end" id="forward"><span data-icon="skip-forward"></span></button>
-            </div>
-            <span class="time"><strong id="playhead"></strong><span> / </span><span id="duration"></span></span>
-            <button class="icon" title="Mute or unmute" aria-label="Mute or unmute" id="mute"><span data-icon="volume-2"></span></button>
-          </div>
-        </section>
-
-        <section class="panel timeline" aria-label="Caption timeline">
-          <div class="timeline-heading">
-            <div class="panel-identity"><span class="panel-icon" data-icon="audio-lines"></span><h2>Timeline</h2></div>
-            <div class="timeline-actions">
-              <button class="button secondary" id="add-cue"><span data-icon="plus"></span> Caption</button>
-              <button class="icon" id="zoom-out" aria-label="Zoom out of timeline">−</button><output id="zoom-level">1×</output><button class="icon" id="zoom-in" aria-label="Zoom in on timeline">+</button>
-            </div>
-          </div>
-          <div class="timeline-body">
-            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span></div>
-            <div id="timeline-scroll" class="timeline-scroll">
-              <div id="timeline-track" class="timeline-track">
-                <div class="timeline-scale" id="timeline-scale"></div>
-                <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Video position">
-                <div class="timeline-lane" id="timeline-words"></div>
-                <div class="timeline-lane" id="timeline-cues"></div>
-                <div class="timeline-lane wave-lane"><svg id="waveform" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true"><path id="waveform-path"></path></svg></div>
-                <span class="timeline-marker" id="timeline-marker"></span>
-                <div class="timeline-lane" id="timeline-effects" aria-label="Video effect clips"></div>
-              </div>
-            </div>
-          </div>
-        </section>
-      </section>
-      <div id="job-status" class="job-status" aria-live="polite"></div>
-    </main>
-    <input type="file" id="file" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden>
-    <input type="file" id="srt-file" accept=".srt,text/plain" hidden>
-    <dialog id="dialog"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>
-    <div id="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="/web/main.mjs"></script>
+    <div id="root"></div>
+    <script type="module" src="/landing/main.tsx"></script>
   </body>
 </html>
-
-

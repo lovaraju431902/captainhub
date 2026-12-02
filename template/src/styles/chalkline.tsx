@@ -2,6 +2,7 @@ import React from 'react';
 import {MotionWord} from '../engine/cue-motion';
 import {applyCase, clamp01, emphasisOf, f30, fontWithGlyphs, px, spaceWidth, textWidth} from '../engine';
 import type {FontSpec, PageProps, StyleDef} from '../engine';
+import {LyricBox} from './LyricBox';
 
 // Hand-written lines on a chalk-dark (or marker-on-paper) field. A page is a block of up to four lyric lines that
 // piles up from the top-left, each line indented a step further, then the page clears.
@@ -18,7 +19,7 @@ const rnd = (a: number, b = 0) => {
   return (((h ^ (h >>> 16)) >>> 0) % 20001) / 10000 - 1;
 };
 
-const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageIndex}) => {
+const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageIndex, captions}) => {
   const a = st.anim;
   const e = emphasisOf(st);
   const ink = (li: number) => (a.inks ? a.inks[(pageIndex + li) % a.inks.length] : st.color);
@@ -151,20 +152,8 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageInd
   const fo = clamp01(left / f30(a.clearFrames, f.fps));
   const filt = `cl-boil-${pageIndex}`;
   const wob = (a.wobble ?? 3) * unit;
-  return (
-    <g>
-      <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={a.bg} />
-      {a.vignette ? (
-        <>
-          <defs>
-            <radialGradient id="cl-vig" gradientUnits="userSpaceOnUse" cx={f.W / 2} cy={f.H / 2} r={Math.hypot(f.W, f.H) / 2}>
-              <stop offset="0.55" stopColor="#000" stopOpacity="0" />
-              <stop offset="1" stopColor="#000" stopOpacity={a.vignette} />
-            </radialGradient>
-          </defs>
-          <rect x={0} y={0} width={f.W} height={f.H} fill="url(#cl-vig)" />
-        </>
-      ) : null}
+  const lettering = (
+    <>
       <defs>
         <filter id={filt} x="-3%" y="-3%" width="106%" height="106%" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.014" numOctaves="2" seed={(tick % 997) + 1} result="n" />
@@ -181,6 +170,27 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageInd
       <g opacity={fo} style={{filter: `url(#${filt})`}}>
         {words}
       </g>
+    </>
+  );
+  if (captions.studio) {
+    const boxes = pos.map(({x, baseline, fs}, i) => ({x, y: baseline - fs * .87, width: m.widths[i], height: fs * 1.22}));
+    return <LyricBox st={st} f={f} boxes={boxes}>{lettering}</LyricBox>;
+  }
+  return (
+    <g>
+      <rect x={-2} y={-2} width={f.W + 4} height={f.H + 4} fill={a.bg} />
+      {a.vignette ? (
+        <>
+          <defs>
+            <radialGradient id="cl-vig" gradientUnits="userSpaceOnUse" cx={f.W / 2} cy={f.H / 2} r={Math.hypot(f.W, f.H) / 2}>
+              <stop offset="0.55" stopColor="#000" stopOpacity="0" />
+              <stop offset="1" stopColor="#000" stopOpacity={a.vignette} />
+            </radialGradient>
+          </defs>
+          <rect x={0} y={0} width={f.W} height={f.H} fill="url(#cl-vig)" />
+        </>
+      ) : null}
+      {lettering}
     </g>
   );
 };

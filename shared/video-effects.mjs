@@ -1,5 +1,8 @@
 export const layouts = [
   ['video-boxed','Video boxed'], ['framed-card','Framed card'], ['face-bubble','Face bubble'], ['mobile-phone','Mobile phone'],
+  ['film-grain','Film Grain'], ['motivation-box','Motivation Box'], ['cinema-window','Cinema Window'],
+  ['polaroid','Polaroid'], ['offset-editorial','Offset Editorial'], ['upper-split','Upper Split'],
+  ['lower-split','Lower Split'], ['floating-card','Floating Card'], ['neon-frame','Neon Frame'], ['soft-spotlight','Soft Spotlight'],
 ]
 export const videoEffects = [
   ['invert-flash','Invert Flash'], ['flash','Flash'], ['zoom','Zoom'], ['shake','Shake'], ['nudge','Nudge'],
@@ -12,6 +15,20 @@ export const layoutIds = new Set(layouts.map(([id]) => id))
 const percent = value => (100 * value).toFixed(3) + '%'
 const clamp = value => Math.min(1, Math.max(0, value))
 const ease = number => { const t = clamp(number); return t * t * (3 - 2 * t) }
+
+// The four values describe a video window as fractions of the output frame.
+const newLayouts = {
+  'film-grain': {box:[0,0,1,1], grain:true},
+  'motivation-box': {box:[.09,.27,.82,.46], background:'linear-gradient(160deg,#1c212a,#090b11)', radius:.065, border:'#ffffff28'},
+  'cinema-window': {box:[0,.31,1,.38], background:'#080709'},
+  polaroid: {box:[.15,.135,.70,.66], background:'#d5c6ad', radius:.009, border:'#fff8e9', trim:.028},
+  'offset-editorial': {box:[.14,.10,.86,.76], background:'linear-gradient(152deg,#4b2a2d,#180f19)', radius:.02, crop:'40% 38%'},
+  'upper-split': {box:[0,0,1,.60], background:'linear-gradient(160deg,#263947,#121a25)', crop:'50% 30%'},
+  'lower-split': {box:[0,.40,1,.60], background:'linear-gradient(145deg,#4b3a28,#1c1310)', crop:'50% 44%'},
+  'floating-card': {box:[.155,.15,.69,.70], background:'linear-gradient(150deg,#352341,#151123)', radius:.038, tilt:-4, border:'#f8e7ff80'},
+  'neon-frame': {box:[.085,.095,.83,.81], background:'linear-gradient(140deg,#0c3537,#0e112f)', radius:.048, border:'#36f5df', glow:'#32f5df91'},
+  'soft-spotlight': {box:[.095,.135,.81,.73], background:'radial-gradient(ellipse at 50% 42%,#aa8c73,#30252a 72%)', radius:.12, crop:'50% 38%', spotlight:true},
+}
 
 export function videoLook(clips, ms, width, height, mask = false) {
   const active = clips.filter(clip => ms >= clip.start && ms < clip.end)
@@ -49,11 +66,38 @@ export function videoLook(clips, ms, width, height, mask = false) {
     }
   }
   let box = {x:0,y:0,w:1,h:1}, radius = '0', background = '#000', border = '', shadow = '', objectPosition = '50% 50%'
+  let viewportTransform = 'none', grain = null
   if (layout) {
     const t = amount(layout)
-    const p = ease(Math.min(t, 1 - t) * 8)
+    const p = ease(Math.min(t, 1 - t) / Math.min(.45, 450 / (layout.end - layout.start)))
     let target
-    switch (layout.type) {
+    const design = newLayouts[layout.type]
+    if (design) {
+      const [x,y,w,h] = design.box
+      target = {x,y,w,h}
+      background = design.background ?? background
+      const unit = Math.min(width,height) * p
+      radius = (unit * (design.radius ?? 0)).toFixed(2) + 'px'
+      if (design.crop) {
+        const [x,y] = design.crop.split(' ').map(value => parseFloat(value) / 100)
+        objectPosition = percent(.5 + (x-.5)*p) + ' ' + percent(.5 + (y-.5)*p)
+      }
+      if (design.tilt) viewportTransform = `rotate(${(design.tilt * p).toFixed(2)}deg)`
+      if (!mask && p > 0 && design.background) shadow = [
+        design.border && `0 0 0 ${unit * (design.trim ?? .008)}px ${design.border}`,
+        design.glow && `0 0 ${unit * .055}px ${design.glow}`,
+        `0 ${unit * .026}px ${unit * .075}px #0009`,
+      ].filter(Boolean).join(', ')
+      if (design.spotlight) tint('radial-gradient(ellipse at 50% 43%,transparent 32%,#1b1010)', p * .28)
+      if (design.grain) {
+        sepia += p * .38
+        saturate *= 1 - p * .18
+        contrast *= 1 + p * .16
+        tint('radial-gradient(ellipse,transparent 28%,#261507)', p * .50)
+        const tick = Math.floor((ms - layout.start) * .024)
+        grain = {opacity:p*.27, backgroundPosition:`${tick * 29 % 117}px ${tick * 43 % 131}px`, backgroundSize:`${Math.max(36,Math.min(width,height)*.23)}px`}
+      }
+    } else switch (layout.type) {
       case 'video-boxed': target={x:.1,y:.13,w:.8,h:.74}; background='#20223b'; border='#e9dba64d'; break
       case 'framed-card': target={x:.11,y:.14,w:.78,h:.72}; background='#584955'; border='#fce8d4'; break
       case 'face-bubble': {
@@ -63,11 +107,15 @@ export function videoLook(clips, ms, width, height, mask = false) {
       case 'mobile-phone': target=width>height?{x:.345,y:.08,w:.31,h:.84}:{x:.145,y:.06,w:.71,h:.88}; background='#262033'; border='#11101a'; break
     }
     box={x:target.x*p,y:target.y*p,w:1+(target.w-1)*p,h:1+(target.h-1)*p}
-    if (layout.type === 'face-bubble') objectPosition = '50% ' + percent(.5 - p * .20)
-    radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
-    if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + '0 12px 36px #0007'
+    if (!design) {
+      if (layout.type === 'face-bubble') objectPosition = '50% ' + percent(.5 - p * .20)
+      radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
+      if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + `0 ${12*p}px ${36*p}px #0007`
+    }
   }
   const camera = `translate(${percent(x)},${percent(y)}) rotate(${angle.toFixed(2)}deg) scale(${scale.toFixed(4)})`
   const filter = mask ? 'none' : `brightness(${brightness}) saturate(${saturate}) hue-rotate(${hue}deg) contrast(${contrast}) blur(${blur * Math.min(width,height)/540}px) invert(${invert}) sepia(${Math.min(1,sepia)})`
-  return { background:mask ? '#000' : background, overlay, opacity, bars, viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow}, media:{transform:camera, filter, objectPosition} }
+  return { background:mask ? '#000' : background, overlay, opacity, bars, grain:mask ? null : grain,
+    viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
+    media:{transform:camera, filter, objectPosition} }
 }

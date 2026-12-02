@@ -9,6 +9,10 @@ import { setupCaptionTransitions } from './caption-transitions.mjs'
 import { regionalFamily, regionalLanguages, regionalPresets, regionalSample } from '../shared/regional.mjs'
 import { hasMotion } from '../shared/caption-transitions.mjs'
 import { projectIdFromLocation, projectPagePath } from '../shared/project-route.mjs'
+import { takeStagedReel } from '../shared/reel-handoff.mjs'
+import templateArtBounds from './template-art-bounds.json'
+import { captionRenderFps } from '../shared/caption-settle.mjs'
+import { setupCaptionSounds } from './caption-sounds.mjs'
 
 const $ = id => document.getElementById(id)
 const one = selector => document.querySelector(selector)
@@ -56,6 +60,7 @@ const foreground = foregroundPreview(video, $('foreground-video'), () => paintPl
 let foregroundState
 let behindPreview
 let behindInput
+let flatReferenceInput
 let animatedPreview
 let animatedPromise
 let animationInput
@@ -71,6 +76,10 @@ const effects = setupVideoEffects({
   openPanel: () => { state.view = 'effects'; renderInspector() }, locked: () => locked(),
 })
 const locked = () => Boolean(state.job || state.uploading)
+const captionSounds = setupCaptionSounds({
+  video, panel: $('inspector-content'), project: () => state.project, track, change,
+  repaint: () => { paintPlayback(); advanceAnimation() }, locked, notice, icon,
+})
 const transitions = setupCaptionTransitions({
   panel:$('inspector-content'),selected,captionList:() => track().cues,
   trackKey:() => (state.project.id ?? 'sample') + ':' + state.trackId,locked,change,escape:esc,
@@ -124,6 +133,7 @@ function updateLock() {
 }
 function change() {
   animationInput = undefined
+  captionSounds.invalidate()
   updateGenerationButton()
   if (!state.project.id) {
     try {
@@ -163,6 +173,7 @@ const linkedProjectId = () => projectIdFromLocation(location)
 
 function setProject(project, trackId, { preserveMedia = false, preserveUrl = false } = {}) {
   animationInput = undefined
+  captionSounds.invalidate()
   state.project = project
   state.revision = project.revision ?? 0
   state.trackId = project.document.tracks.find(item => item.id === trackId)?.id || project.document.tracks[0].id
@@ -176,7 +187,7 @@ function setProject(project, trackId, { preserveMedia = false, preserveUrl = fal
     else { video.removeAttribute('src'); video.load() }
     video.muted = !project.id
     if (!preserveUrl) {
-      const page = project.id ? projectPagePath(state.user.name, project.id) : '/'
+      const page = project.id ? projectPagePath(state.user.name, project.id) : '/studio'
       history.replaceState(null, '', page + location.search)
     }
     state.zoom = 1
@@ -317,6 +328,7 @@ $('foreground-retry').onclick = () => { foregroundState = undefined; paintPlayba
 function paintPlayback() {
   const ms = state.playingMs
   effects.paint(ms)
+  captionSounds.tick(ms)
   const total = duration()
   const cue = video.paused ? selected() : track().cues.find(item => ms >= item.start && ms < item.end)
   const active = cue && ms >= cue.start && ms < cue.end ? cue : track().cues.find(item => ms >= item.start && ms < item.end)
@@ -339,12 +351,13 @@ function paintPlayback() {
   behindLayer.dataset.cue = active?.id || ''
   if (animated && !style.hidden) {
     if (!animationInput) {
-      const { width, height, fps } = state.project
-      animationInput = compositionFor(track().cues, style, { width, height, fps: fps || 30, durationMs: total })
+      const { width, height } = state.project
+      animationInput = compositionFor(track().cues, style, { width, height, fps: captionRenderFps, durationMs: total })
       behindInput = depth ? { ...animationInput, layer: 'behind' } : null
+      flatReferenceInput = depth && animationInput.style.reference ? { ...animationInput } : null
       if (depth) animationInput.layer = 'front'
     }
-    if (animatedPreview) animatedPreview.update(animationInput, ms)
+    if (animatedPreview) animatedPreview.update(!showBehind && flatReferenceInput ? flatReferenceInput : animationInput, ms)
     else if (!animatedPromise) {
       animatedPromise = import('./animated-preview.tsx').then(({ mountAnimatedPreview }) => {
         animatedPreview = mountAnimatedPreview(animatedLayer, error => {
@@ -397,7 +410,11 @@ function seek(ms) {
 }
 function pausePlay() {
   if (!state.project.hasMedia) { notice('Upload a video to play the preview.'); return }
-  if (video.paused) video.play().catch(() => notice('This video could not be played.'))
+  if (video.paused) {
+    const sound = state.project.document.captionSound
+    if (sound?.id && sound.id !== 'none' && sound.volume) captionSounds.unlock()
+    video.play().catch(() => notice('This video could not be played.'))
+  }
   else video.pause()
 }
 video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(video.duration, state.playingMs / 1000) })
@@ -419,7 +436,8 @@ function advanceAnimation() {
   animationFrame = requestAnimationFrame(() => {
     animationFrame = undefined
     if (video.paused || video.ended) return
-    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.videoEffects?.length) {
+    const sound = state.project.document.captionSound
+    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume)) {
       state.playingMs = Math.round(video.currentTime * 1000)
       paintPlayback()
       advanceAnimation()
@@ -522,18 +540,21 @@ document.addEventListener('keydown', event => {
 
 const featuredStyles = ['clean','editorial','glass','punch','karaoke','glide','highlighter','sticker','aurora','newsroom','vellum','cover']
 const styleById = new Map(catalog.map(preset => [preset.id, preset]))
+const newestFirst = [...catalog].reverse()
 const styleFilters = [
   ['featured', 'Featured', preset => featuredStyles.includes(preset.id)],
   ['all', 'All', () => true],
+  ['shine', 'Shine', preset => preset.group === 'Shine'],
   ['behind', 'Behind objects', preset => preset.group === 'Behind objects'],
   ['reference', 'Reference styles', preset => preset.group === 'Reference styles'],
   ['hooks', 'Hook Collection', preset => preset.group === 'Hook Collection'],
+  ['real-estate', 'Real Estate', preset => preset.group === 'Real Estate'],
   ['regional', 'Regional', preset => preset.group === 'Regional'],
   ['original', 'Original', preset => preset.group === 'Original'],
   ['lyrics', 'Lyrics', preset => preset.group === 'Lyrics'],
   ['studio', 'Studio', preset => preset.group === 'Studio' || preset.id === 'clean'],
 ]
-const clipDimensions = {width: 640, height: 360, fps: 24, durationMs: 1600}
+const clipDimensions = {width: 640, height: 360, fps: captionRenderFps, durationMs: 1600}
 const templateCue = makeCue('Earn $5,000 with one good idea.', 0, 1600)
 templateCue.words[1].marked = true
 const regionalPicker = $('regional-language')
@@ -547,9 +568,19 @@ function regionalCard(id, language) {
     const row=rows[index]
     const paint=row.gradient ? 'background-image:linear-gradient(' + row.gradient.join(',') + ');background-clip:text;color:transparent;' : 'color:' + (row.color || '#fff') + ';'
     return '<span style="' + paint + 'font-size:' + row.scale * 100 + '%;font-weight:' + row.font.weight + ';' +
+      'translate:' + (row.x || 0) * 100 + '% ' + (row.y || 0) + 'em;' +
       (row.glow ? 'text-shadow:0 0 8px ' + row.glow + ';' : row.hardShadow ? 'text-shadow:2px 2px #251703;' : '') +
       (row.plate ? 'background:' + row.plate + ';padding:3px 6px;border-radius:4px;' : '') + '">' + esc(line) + '</span>'
   }).join('') + '</span>'
+}
+function templateArtwork(preset, animation) {
+  const artId = preset.id.replace(':', '-')
+  const [width, height, left, top, cropWidth, cropHeight] = templateArtBounds[artId] || [640, 360, 0, 0, 640, 360]
+  // Fit the visible lettering instead of shrinking the transparent video frame around it.
+  const crop = `--art-ratio:${cropWidth / cropHeight};--art-width:${100 * width / cropWidth}%;--art-height:${100 * height / cropHeight}%;` +
+    `--art-left:${-100 * left / cropWidth}%;--art-top:${-100 * top / cropHeight}%`
+  const className = preset.group === 'Behind objects' ? 'template-composition template-depth' : 'template-composition'
+  return '<span class="' + className + '" style="' + crop + '"><img loading="lazy" decoding="async" alt="" src="/template-art/' + artId + '.png">' + animation + '</span>'
 }
 let cardAnimation
 function cancelCardAnimation() {
@@ -563,12 +594,12 @@ function cancelCardAnimation() {
 function renderTemplates() {
   const scroll = $('template-grid').scrollTop
   cancelCardAnimation()
-  $('template-grid').dataset.filter = state.filter
   $('style-filters').innerHTML = styleFilters.map(([key,label]) => '<button class="filter-chip" type="button" data-filter="' + key + '" aria-pressed="' + (key === state.filter) + '">' + label + (key === 'all' ? ' <span>' + catalog.length + '</span>' : '') + '</button>').join('')
   const query = $('style-search').value.toLowerCase().trim()
   const choose = styleFilters.find(([key]) => key === state.filter)[2]
-  const matches = query ? catalog.filter(preset => [preset.label,preset.description].join(' ').toLowerCase().includes(query)) :
-    state.filter === 'featured' ? featuredStyles.map(id => styleById.get(id)).filter(Boolean) : catalog.filter(choose)
+  const matches = query ? newestFirst.filter(preset => [preset.label,preset.description].join(' ').toLowerCase().includes(query)) :
+    state.filter === 'featured' ? featuredStyles.map(id => styleById.get(id)).filter(Boolean) :
+    (state.filter === 'all' ? newestFirst : catalog).filter(choose)
   const style = state.project.document.style
   const language = previewLanguage()
   regionalPicker.hidden = !matches.some(preset => preset.group === 'Regional')
@@ -577,22 +608,25 @@ function renderTemplates() {
     const {id,label,description} = preset
     const isSelected = !style.hidden && (id === 'clean' ? !style.preset : style.preset === id)
     const regional = preset.group === 'Regional'
-    const sample = regional ? regionalCard(id,language) : id === 'clean' ? '<span class="clean-sample">The little <b>things.</b></span>' : '<img loading="lazy" alt="" src="/template-art/' + id.replace(':','-') + '.png">'
-    return '<button type="button" class="template-card" data-preset="' + id + '" aria-pressed="' + isSelected + '" title="' + esc(description) + '"><span class="template-art">' + sample + '<span class="template-animation"></span></span><span class="template-name">' + esc(label + (regional ? ' ' + language[1] : '')) + '</span></button>'
+    const animation = '<span class="template-animation"></span>'
+    const sample = regional ? regionalCard(id, language) + animation : id === 'clean'
+      ? '<span class="clean-sample">The little <b>things.</b></span>' + animation : templateArtwork(preset, animation)
+    return '<button type="button" class="template-card" data-preset="' + id + '" aria-pressed="' + isSelected + '" title="' + esc(description) + '"><span class="template-art" aria-hidden="true">' + sample + '</span><span class="template-name">' + esc(label + (regional ? ' ' + language[1] : '')) + '</span></button>'
   }).join('') : '<div class="blank">No styles match your search.</div>'
   $('template-grid').scrollTop = scroll
 }
 function animateTemplate(card) {
   const preset = styleById.get(card?.dataset.preset)
-  if (!preset?.style.preset || usesForeground(preset.style) || cardAnimation?.card === card || locked() || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!preset || cardAnimation?.card === card || locked() || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   cancelCardAnimation()
   const active = {card}
   cardAnimation = active
   import('./animated-preview.tsx').then(({ mountAnimatedPreview }) => {
     if (cardAnimation !== active) return
     const sample = preset.group === 'Regional' ? previewRegion(preset.id,previewLanguage()).join('\n') : preset.sample
-    const cue = sample ? makeCue(sample,0,clipDimensions.durationMs) : templateCue
-    if (preset.group === 'Hook Collection') Object.assign(cue,{positionOverride:true,y:50})
+    const example = sample ? makeCue(sample,0,clipDimensions.durationMs) : templateCue
+    const cue = ['Hook Collection', 'Regional', 'Lyrics', 'Real Estate', 'Shine', 'Behind objects'].includes(preset.group) || preset.id === 'clean'
+      ? { ...example, positionOverride: true, y: 50 } : example
     const animation = compositionFor([cue], preset.style, clipDimensions)
     const element = card.querySelector('.template-animation')
     // Style SVGs have reusable mask IDs. A thumbnail must not resolve masks from the main preview.
@@ -660,11 +694,7 @@ function applyPreset(id) {
   advanceAnimation()
   notice(cue ? preset.label + ' applied to all captions.' : preset.label + ' selected. Add captions to preview it.')
 }
-const visualOptions = {
-  motion: [['', 'Template'], ['pulse', 'Pulse'], ['float', 'Float']],
-  backdrop: [['', 'Template'], ['solid', 'Custom box']],
-}
-const visualKey = {motion:'motion', backdrop:'background'}
+const backdropOptions = [['', 'Template'], ['solid', 'Custom box']]
 const palette = [['White','#ffffff'],['Black','#15101d'],['Lemon','#fbdc59'],['Mint','#4de4ad'],['Sky','#70cbff'],['Blue','#526bf2'],['Coral','#ff665f'],['Peach','#ffa981'],['Pink','#f87cbc'],['Lilac','#a87bff']]
 const personalTemplatesKey = 'caption-studio-personal-styles-v1'
 function personalTemplates() {
@@ -701,6 +731,8 @@ function updateLineTypography(index, property, value) {
 function renderEditTools(panel, cue, style) {
   const position = cue && cuePosition(cue, style)
   const templates = personalTemplates()
+  const preset = styleById.get(style.preset)
+  const box = preset?.group === 'Lyrics' ? style.box && style.overrides?.includes('box') : style.box
   const fonts = typefaces.map(font => '<option' + (font === style.font ? ' selected' : '') + '>' + font + '</option>').join('')
   const modes = [['original','As typed','Aa'],['lower','Lowercase','aa'],['upper','Uppercase','AA'],['title','Title case','Ab']]
   const selectedMode = style.caseMode || (style.uppercase ? 'upper' : style.preset ? '' : 'original')
@@ -727,7 +759,7 @@ function renderEditTools(panel, cue, style) {
     '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box']].map(([key,label]) =>
       '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + style[key] + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
       palette.map(([name,color]) => '<button type="button" title="' + name + '" aria-label="' + name + ' text color" style="--swatch:' + color + '" data-swatch="' + color + '" aria-pressed="' + (style.color.toLowerCase() === color) + '"></button>').join('') + '</div></div>',
-    '<div class="toggles">' + [['bold','Bold'],['outline','Outline'],['box','Box'],['hidden','Hide captions']].map(([key,label]) => '<label><input type="checkbox" data-style="' + key + '"' + (style[key] ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div>',
+    '<div class="toggles">' + [['bold','Bold'],['outline','Outline'],['box','Box'],['hidden','Hide captions']].map(([key,label]) => '<label><input type="checkbox" data-style="' + key + '"' + ((key === 'box' ? box : style[key]) ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div>',
     cue ? '<details class="word-edit"><summary>Word highlights, timing &amp; tools</summary><div class="field"><span>Highlight words</span><div class="words">' +
       cue.words.map((word,index) => word.text === '\n' ? '' : '<button type="button" class="word ' + (word.marked ? 'marked' : '') + '" data-word="' + index + '" aria-pressed="' + word.marked + '">' + esc(word.text) + '</button>').join('') +
       '</div></div><div class="field"><label for="word-color-choice">Individual word color</label><div class="pair word-color-row"><select id="word-color-choice">' +
@@ -761,13 +793,13 @@ function renderInspector() {
   cancelCardAnimation()
   if (view === 'effects') { effects.renderPanel(); return }
   if (view === 'transition') { transitions.render(); return }
+  if (view === 'sounds') { captionSounds.renderPanel(); return }
   if (!editing) {
-    const key = visualKey[view]
+    const key = 'background'
     const selectedValue = style[key] || ''
-    const hints = { motion: 'Movement while a caption is on screen.', backdrop: 'Add a custom color behind the caption.' }
-    panel.innerHTML = '<div class="visual-controls"><p>' + hints[view] + '</p><div class="visual-options">' +
-      visualOptions[view].map(([value,label]) => '<button class="visual-option" type="button" data-visual="' + key + '" data-value="' + value + '" aria-pressed="' + (selectedValue === value) + '"><span class="visual-demo ' + (value || 'native') + '">Aa</span><strong>' + label + '</strong></button>').join('') + '</div>' +
-      (view === 'backdrop' ? '<div class="field visual-color"><label for="custom-box-color">Box color</label><input type="color" id="custom-box-color" data-style="backdrop" value="' + style.backdrop + '"' + (style.background ? '' : ' disabled') + '></div>' : '') +
+    panel.innerHTML = '<div class="visual-controls"><p>Add a custom color behind the caption.</p><div class="visual-options">' +
+      backdropOptions.map(([value,label]) => '<button class="visual-option" type="button" data-visual="' + key + '" data-value="' + value + '" aria-pressed="' + (selectedValue === value) + '"><span class="visual-demo ' + (value || 'native') + '">Aa</span><strong>' + label + '</strong></button>').join('') + '</div>' +
+      '<div class="field visual-color"><label for="custom-box-color">Box color</label><input type="color" id="custom-box-color" data-style="backdrop" value="' + style.backdrop + '"' + (style.background ? '' : ' disabled') + '></div>' +
       '</div>'
     return
   }
@@ -1424,12 +1456,30 @@ $('export').onclick = () => {
   }
 }
 const initialProject = linkedProjectId()
+const entry = new URLSearchParams(location.search)
 openDemo({ preserveUrl: Boolean(initialProject) })
 const configReady = api('/api/config').then(config => { state.config = config }).catch(() => {})
 api('/api/auth/get-session').then(async session => {
   state.user = session?.user || null
   render()
   if (initialProject && linkedProjectId() === initialProject) await openLinkedProject(initialProject)
+  if (initialProject) return
+  const pendingReel = entry.get('reel')
+  const template = entry.get('template')
+  if (pendingReel) {
+    const file = await takeStagedReel(pendingReel).catch(() => undefined)
+    await showReel({ file })
+  } else if (entry.get('action') === 'reel') {
+    await showReel()
+  } else if (entry.get('action') === 'account') {
+    if (state.user) await showProjects()
+    else showAccount(false, showProjects)
+  } else if (entry.get('action') === 'templates' || (template && styleById.has(template))) {
+    state.view = 'templates'
+    renderInspector()
+    if (template) applyPreset(template)
+  }
+  if ((entry.has('action') || template || pendingReel) && !state.project.id) history.replaceState(null, '', '/studio')
 }).catch(error => notice(error.message))
 
 

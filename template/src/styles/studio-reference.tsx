@@ -5,7 +5,7 @@ import {CurvedWord,HookFrame,Stops,ThreeCards} from './hook-decoration';
 
 const rowOf = (rows: ReferenceRow[], line = 0) => rows[Math.min(line, rows.length - 1)];
 
-const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
+const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => {
   const id = useId().replace(/[^a-z\d-]/gi, '');
   if (!st.reference) return null;
   const {rows, frame, hook, hookFrame, cards, list, roof} = st.reference;
@@ -17,11 +17,12 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
     {hookFrame && <HookFrame mode={hookFrame} layout={L} id={id+'-frame'}/>}
     {cards ? <ThreeCards layout={L} frame={f} id={id+'-cards'}/> : L.lines.map((line, i) => {
       const row = rowOf(rows, page.words[line.idx[0]].line);
+      if (layer === 'behind' ? !row.behind : layer === 'front' && row.behind) return null;
       const first = L.words[line.idx[0]];
       const stretch = Math.min(row.stretch ?? 1, f.W*.94/Math.max(line.w,1));
       const limit = Math.max(0,(f.W*.94-line.w*stretch)/2);
       const x = hook ? Math.max(-limit,Math.min(limit,(row.x ?? 0) * Math.max(L.fs*4,L.blockW-line.w))) : L.fs * (row.x ?? 0) * 5;
-      const bounds = st.reference!.regional ? line.idx.map(index => {
+      const bounds = st.reference!.regional || st.reference!.measureRows ? line.idx.map(index => {
         const box = L.words[index];
         const ink = inkBounds(box.text,box.font,box.fs);
         return { top:box.baseline-ink.ascent,bottom:box.baseline+ink.descent };
@@ -36,7 +37,12 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
       const bx = cx-wide/2;
       const color = row.gradient ? `url(#${gradient})` : row.color ?? st.color;
       const reveal = row.reveal ? Math.min(1,Math.max(0,(since+f30(2,f.fps))/f30(14,f.fps))) : 1;
-      const transform = (x || stretch !== 1 || row.angle) ? `translate(${x} 0) translate(${cx} ${cy}) rotate(${row.angle ?? 0}) scale(${stretch} 1) translate(${-cx} ${-cy})` : undefined;
+      const sheen = (since % f30(46, f.fps)) / f30(30, f.fps);
+      const gleamX = line.left + (sheen * 1.44 - .24) * line.w;
+      const gleamWidth = Math.max(1, first.fs * .32);
+      const transform = (x || stretch !== 1 || row.angle || row.shear) ? `translate(${x} 0) translate(${cx} ${cy}) rotate(${row.angle ?? 0}) skewX(${row.shear ?? 0}) scale(${stretch} 1) translate(${-cx} ${-cy})` : undefined;
+      const depth = Math.max(1, first.fs * .092);
+      const fringeOffset = first.fs * (.026 + .11 * (1 - enter));
       return <g key={i} transform={transform}>
         {row.gradient && <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1={line.left} y1={y}
           x2={row.gradientAcross ? line.left+line.w : line.left} y2={row.gradientAcross ? y : y+height}>
@@ -46,11 +52,33 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
         {(row.plate || row.plateGradient || list) && <rect x={bx} y={y} width={wide * reveal} height={height}
           rx={L.fs * (row.radius ?? (list ? .21 : .02))} stroke={list ? '#414046' : undefined} strokeWidth={L.fs*.026}
           fill={row.plateGradient ? `url(#${gradient}-box)` : row.plate ?? '#131017a0'}/>}
+        {row.plateSheen && <>
+          <defs><linearGradient id={gradient+'-foil'} gradientUnits="userSpaceOnUse"
+            x1={gleamX-gleamWidth} x2={gleamX+gleamWidth} y1={y+height} y2={y}>
+            <stop offset="0" stopColor="#fff" stopOpacity="0"/><stop offset=".5" stopColor="#fff" stopOpacity=".77"/>
+            <stop offset="1" stopColor="#fff" stopOpacity="0"/>
+          </linearGradient></defs>
+          <rect x={bx} y={y} width={wide * reveal} height={height} rx={L.fs * (row.radius ?? .02)}
+            fill={`url(#${gradient}-foil)`}/>
+        </>}
+        {row.ornament === 'orbit' && <g fill="none" stroke="#fff7f6" strokeWidth={Math.max(1,first.fs*.023)}>
+          {[-15, -3, 13].map(angle => <ellipse key={angle} cx={cx} cy={cy}
+            rx={wide*.57} ry={height*.64} transform={`rotate(${angle} ${cx} ${cy})`}/>)}
+        </g>}
         {row.ghost && <text x={cx} y={first.baseline-L.fs*.14} textAnchor="middle" fontFamily={`"${row.font.family}"`}
           fontWeight={row.font.weight} fontSize={Math.min(wide/row.ghost.length*1.62,L.fs*2.25)}
           fill="none" stroke="#50b318" strokeWidth={L.fs*.035} opacity={.67}>{row.ghost}</text>}
         {reveal < 1 && <defs><clipPath id={gradient+'-wipe'}><rect x={bx} y={y-L.fs*.25} width={wide*reveal} height={height+L.fs*.5}/></clipPath></defs>}
         <g clipPath={reveal < 1 ? `url(#${gradient}-wipe)` : undefined}>
+        {row.depth && [1, .66, .33].map(step => <g key={step}>
+          {line.idx.map(index => <Word key={index} box={L.words[index]} dx={depth*step} dy={depth*step} fill={row.depth!}/>)}
+        </g>)}
+        {row.fringe && row.fringe.map((fringe, i) => <g key={fringe}
+          style={{filter:`drop-shadow(${(i ? 1 : -1)*fringeOffset}px 0 ${first.fs*.075}px ${fringe})`}} opacity={.78}>
+          {line.idx.map(index => <Word key={index} box={L.words[index]} dx={(i ? 1 : -1)*fringeOffset}
+            dy={(i ? -1 : 1)*first.fs*.03} fill={fringe}/>)}
+        </g>)}
+        {row.echo && <g opacity={.68}>{line.idx.map(index => <Word key={index} box={L.words[index]} dx={L.fs*.07} dy={L.fs*.088} fill={row.echo!}/>)}</g>}
         <g style={{filter: row.glow ? `drop-shadow(0 0 ${L.fs * .28}px ${row.glow})`
           : row.hardShadow ? `drop-shadow(${L.fs*.10}px ${L.fs*.10}px 0 #251703)` : undefined,
           stroke:row.stroke,strokeWidth:row.strokeWidth ? L.fs*row.strokeWidth : undefined,paintOrder:row.stroke ? 'stroke fill' : undefined}}>
@@ -68,11 +96,27 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
               fill={color}/>;
           })}
         </g>
+        {row.ornament === 'sparkle' && <g transform={`translate(${cx + line.w * .11} ${y + height * .85}) scale(${first.fs / 40})`}
+          fill="#fff17b" stroke="#ffbb27" strokeWidth="1.2">
+          <path d="M0-18 Q2-3 15 0 Q2 3 0 18 Q-2 3-15 0 Q-2-3 0-18Z"/>
+          <path d="M-18 4 Q-17 10-11 11 Q-17 12-18 18 Q-19 12-25 11 Q-19 10-18 4Z"/>
+        </g>}
+        {row.sheen && sheen <= 1 && <>
+          <defs>
+            <mask id={gradient+'-letters'} x={bx} y={y-first.fs*.28} width={wide} height={height+first.fs*.56} maskUnits="userSpaceOnUse" style={{maskType:'alpha'}}>
+              {line.idx.map(index => <Word key={index} box={L.words[index]} fill="#fff"/>)}
+            </mask>
+            <linearGradient id={gradient+'-gleam'} x1={gleamX-gleamWidth} x2={gleamX+gleamWidth} y1={y+height} y2={y} gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor="#fff" stopOpacity="0"/><stop offset=".5" stopColor="#fff" stopOpacity=".65"/><stop offset="1" stopColor="#fff" stopOpacity="0"/>
+            </linearGradient>
+          </defs>
+          <rect x={bx} y={y-first.fs*.28} width={wide} height={height+first.fs*.56} mask={`url(#${gradient}-letters)`} fill={`url(#${gradient}-gleam)`}/>
+        </>}
         </g>
         {row.strike && <path d={`M${line.left-pad/2} ${cy} H${line.left+line.w+pad/2}`} stroke={row.strike} strokeWidth={Math.max(1,L.fs*.06)}/>}
         {list && <path d={`M${bx+wide*.29} ${y+height-L.fs*.055} h${wide*.42}`} stroke="#fff126" strokeWidth={L.fs*.042}
           style={{filter:`drop-shadow(0 0 ${L.fs*.13}px #f5c629)`}}/>}
-        {row.reveal && <path d={`M${bx+wide*reveal} ${y-L.fs*.13} v${height+L.fs*.26}`} stroke="#fff9e9" strokeWidth={L.fs*.038}/>}
+        {row.reveal && (row.plate || row.plateGradient) && <path d={`M${bx+wide*reveal} ${y-L.fs*.13} v${height+L.fs*.26}`} stroke="#fff9e9" strokeWidth={L.fs*.038}/>}
         {row.selection && <g fill="#19c3ef" stroke="#19c3ef" strokeWidth={L.fs*.035}>
           <path d={`M${bx} ${y} V${y+height} M${bx+wide} ${y} V${y+height}`}/>
           <circle cx={bx} cy={y-L.fs*.12} r={L.fs*.09}/><circle cx={bx+wide} cy={y+height+L.fs*.12} r={L.fs*.09}/>
@@ -86,7 +130,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws}) => {
 
 export const studioReference: StyleDef = {
   Page,
-  layout: () => ({maxLines:4, gap:.9}),
+  layout: st => ({maxLines:4, gap:st.reference?.measureRows ? 1.15 : .9}),
   spec: (page, st) => page.words.map(word => {
     const row = rowOf(st.reference!.rows, word.line);
     return {font:row.font, size:row.scale, dy:row.y, text:row.case === 'upper' && !st.studio?.lineTypography?.[word.line ?? 0]?.caseMode ? word.text.toUpperCase() : word.text};

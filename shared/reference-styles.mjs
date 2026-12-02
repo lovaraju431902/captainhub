@@ -39,6 +39,8 @@ export function arrangeReferenceRows(words, {rows, focus, split}) {
     const middle = split === 'last' ? words.length - 1 : split === 'first' ? 1 : Math.ceil(words.length / 2)
     return words.map((word,i) => ({...word,line:i < middle ? 0 : 1}))
   }
+  if (split === 'first') return words.map((word, i) => ({...word, line: i === 0 ? 0 : 1 + Math.floor((i - 1) * (rows.length - 1) / (words.length - 1))}))
+  if (split === 'last') return words.map((word, i) => ({...word, line: i === words.length - 1 ? rows.length - 1 : Math.floor(i * (rows.length - 1) / (words.length - 1))}))
   if (words.length === 2) return words.map((word,i) => ({...word,line:i === 1 ? focus : 0}))
   const middle = Math.floor(words.length / 2)
   const explicit = words.findIndex((word,i) => i > 0 && i < words.length - 1 && word.emphasis)

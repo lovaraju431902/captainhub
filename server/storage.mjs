@@ -1,4 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { mkdir, copyFile, stat, unlink } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
@@ -12,6 +13,16 @@ const accessKeyId = env.R2_ACCESS_KEY_ID || env.S3_ACCESS_KEY_ID
 const secretAccessKey = env.R2_SECRET_ACCESS_KEY || env.S3_SECRET_ACCESS_KEY
 if (driver === 'r2' && (!/^https:\/\/[a-f\d]{32}\.r2\.cloudflarestorage\.com\/?$/i.test(endpoint || '') ||
     !accessKeyId || !secretAccessKey || !bucket)) throw new Error('Set the Cloudflare R2 endpoint, access keys and bucket name.')
+const encryptionKey = env.R2_SSEC_KEY
+if (driver === 'r2' && encryptionKey && !/^[a-f\d]{64}$/i.test(encryptionKey)) {
+  throw new Error('R2_SSEC_KEY must contain 64 hexadecimal characters.')
+}
+const keyBytes = driver === 'r2' && encryptionKey ? Buffer.from(encryptionKey, 'hex') : null
+const encryption = keyBytes ? {
+  SSECustomerAlgorithm: 'AES256',
+  SSECustomerKey: keyBytes.toString('base64'),
+  SSECustomerKeyMD5: createHash('md5').update(keyBytes).digest('base64'),
+} : {}
 const client = driver === 'r2' ? new S3Client({
   region: 'auto',
   endpoint,
@@ -31,7 +42,7 @@ async function hasLocalObject(key) {
 export async function store(key, file) {
   if (client) {
     await client.send(new PutObjectCommand({
-      ...object(key), Body: createReadStream(file), ContentType: 'video/mp4', ContentLength: (await stat(file)).size,
+      ...object(key), ...encryption, Body: createReadStream(file), ContentType: 'video/mp4', ContentLength: (await stat(file)).size,
     }))
     return
   }
@@ -45,7 +56,7 @@ export async function remove(key) {
 }
 export async function download(key, file) {
   if (!client || await hasLocalObject(key)) return copyFile(objectPath(key), file)
-  const { Body } = await client.send(new GetObjectCommand(object(key)))
+  const { Body } = await client.send(new GetObjectCommand({ ...object(key), ...encryption }))
   await pipeline(Body, createWriteStream(file))
 }
 
@@ -56,7 +67,7 @@ export async function serve(req, res, key) {
   if (range && !/^bytes=(\d+-\d*|-\d+)$/.test(range)) return res.sendStatus(416)
   if (!client || await hasLocalObject(key)) return res.sendFile(objectPath(key), { cacheControl: false, dotfiles: 'allow' })
   try {
-    const { Body, ContentRange, ContentLength } = await client.send(new GetObjectCommand({ ...object(key), Range: range }))
+    const { Body, ContentRange, ContentLength } = await client.send(new GetObjectCommand({ ...object(key), ...encryption, Range: range }))
     if (ContentRange) res.status(206).set('Content-Range', ContentRange)
     res.set('Content-Length', String(ContentLength))
     await pipeline(Body, res)

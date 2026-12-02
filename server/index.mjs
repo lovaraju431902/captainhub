@@ -4,7 +4,7 @@ import path from 'node:path'
 import { mkdir, unlink } from 'node:fs/promises'
 import { z } from 'zod'
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
-import { auth, db } from './db.mjs'
+import { auth, db, postgres } from './db.mjs'
 import { baseURL, cloudCaptions, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
 import { AppError, audioPeaks, inScratch, normalize } from './media.mjs'
 import { download, remove, serve, store } from './storage.mjs'
@@ -50,6 +50,7 @@ function checkCaptionProvider({ language, target }) {
   }
 }
 async function checkJobCapacity(tx, userId) {
+  if (postgres) await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`
   const where = { project: { userId } }
   const active = await tx.job.count({ where: { ...where, state: { in: ['queued', 'running'] } } })
   if (active) throw new AppError(409, 'Wait for your current job to finish.')
@@ -275,7 +276,7 @@ app.get('/api/projects/:id/jobs/:job/download', async (req, res) => {
 })
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.' }))
 app.use(express.static(path.join(root, 'dist')))
-app.get(projectPagePattern, (req, res) => res.sendFile(path.join(root, 'dist', 'index.html')))
+app.get(['/studio', projectPagePattern], (req, res) => res.sendFile(path.join(root, 'dist', 'studio.html')))
 app.get('/', (req, res) => res.status(503).send('Build the Caption Studio frontend with npm run build.'))
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)
@@ -286,7 +287,15 @@ app.use((error, req, res, next) => {
   console.error(error.message)
   res.status(500).json({ error: 'The request could not be completed.' })
 })
-await startWorker()
+if (process.env.RABBITMQ_URL) {
+  if (!process.env.REDIS_URL || !postgres) {
+    throw new Error('Distributed jobs require REDIS_URL and a PostgreSQL DATABASE_URL.')
+  }
+  const { dispatchJobs } = await import('./queue.mjs')
+  void dispatchJobs()
+} else {
+  startWorker()
+}
 const port = Number(process.env.PORT || 3000)
 app.listen(port, process.env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), () => console.log(`Caption Studio listening on port ${port}`))
 

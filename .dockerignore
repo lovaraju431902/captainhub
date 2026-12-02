@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+node_modules
+**/node_modules
+.studio
+.subtle
+.render-bundle
+dist
+prisma/*.db*
+**/__pycache__
+tests/clips
+tests/out
+site

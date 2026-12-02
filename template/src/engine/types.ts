@@ -28,6 +28,9 @@ export type ReferenceRow = {
   glow?: string; plate?: string; plateGradient?: string[]; radius?: number; x?: number; y?: number;
   case?: 'upper'; hardShadow?: boolean; stroke?: string; strokeWidth?: number; strike?: string;
   stretch?: number; angle?: number; justify?: boolean; reveal?: boolean; selection?: boolean; ghost?: string; curve?: boolean;
+  behind?: boolean; separation?: number; echo?: string; sheen?: boolean;
+  plateSheen?: boolean; depth?: string; shear?: number; fringe?: [string, string];
+  ornament?: 'orbit' | 'sparkle';
 };
 export type Layer = 'all' | 'behind' | 'front' | 'mask';
 
@@ -48,7 +51,7 @@ export type Style = {
   studio?: {outline?: boolean; backdrop?: string; transition?: 'fade' | 'rise' | 'zoom'; motion?: 'pulse' | 'float'; effect?: 'outline' | 'glow'; lines?: number; scale?: number; lineTypography?: (LineTypography | null)[]};
   reference?: {
     focus: number; rows: ReferenceRow[]; frame?: boolean; regional?: boolean; build?: boolean; karaoke?: boolean;
-    hook?: boolean; hookFrame?: 'marketing' | 'formula'; cards?: boolean; list?: boolean; roof?: boolean;
+    hook?: boolean; hookFrame?: 'marketing' | 'formula'; cards?: boolean; list?: boolean; roof?: boolean; measureRows?: boolean;
   };
   activeColor?: string;
   dimColor?: string | null;

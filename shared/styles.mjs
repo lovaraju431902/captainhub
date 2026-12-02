@@ -39,9 +39,10 @@ import title from '../styles/title.json' with { type: 'json' }
 import whisper from '../styles/whisper.json' with { type: 'json' }
 import { fontChoice } from './fonts.mjs'
 import { referencePresets, arrangeReferenceRows } from './reference-styles.mjs'
-import { hasMotion } from './caption-transitions.mjs'
 import { regionalPresets } from './regional.mjs'
 import { hookPresets } from './hook-styles.mjs'
+import { realEstatePresets } from './real-estate-styles.mjs'
+import { shinePresets } from './shine-styles.mjs'
 export { typefaces } from './fonts.mjs'
 export const defaultStyle = { color: '#ffffff', highlight: '#f6ca62', backdrop: '#13121b', box: false, size: 6.6, font: 'Inter', bold: true, outline: true, uppercase: false }
 export const styleFields = Object.keys(defaultStyle)
@@ -77,11 +78,12 @@ const depthStyles = Object.fromEntries([
   anim: { type: 'studio-depth', movement },
   behind: { enabled: true, bigY: y, bigWidth: 93, bigMaxSize: 25, bigColor: color, bigFont: depthFont[font] },
 }]))
-const customTypography = { ...referencePresets, ...regionalPresets, ...hookPresets }
+const customTypography = { ...referencePresets, ...regionalPresets, ...hookPresets, ...realEstatePresets, ...shinePresets }
+const lyricStyles = new Set(['billboard', 'chalkline', 'downbeat', 'singalong'])
 const definitions = Object.fromEntries([...Object.entries(original), ...variants, ...Object.entries(extras), ...Object.entries(depthStyles),
   ...Object.entries(customTypography).map(([id, preset]) => [id, { ...quiet, ...preset }])])
 export const presetIds = Object.keys(definitions)
-export const usesForeground = style => !style.hidden && Object.hasOwn(depthStyles, style.preset)
+export const usesForeground = style => !style.hidden && (Object.hasOwn(depthStyles, style.preset) || Boolean(realEstatePresets[style.preset]?.reference.rows.some(row => row.behind)))
 const hex = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value || '') ? value : fallback
 function uiStyle(preset, id) {
   const fill = preset.recipe?.plate?.color || preset.container?.fill
@@ -99,7 +101,7 @@ export const catalog = [
   ...Object.entries(definitions).map(([id, preset]) => ({
     id, label: preset.label || humanize(id), description: preset.description,
     sample: preset.sample,
-    group: Object.hasOwn(hookPresets,id) ? 'Hook Collection' : Object.hasOwn(regionalPresets,id) ? 'Regional' : Object.hasOwn(referencePresets, id) ? 'Reference styles' : Object.hasOwn(depthStyles, id) ? 'Behind objects' : Object.hasOwn(extras, id) ? 'Studio' : ['billboard','chalkline','downbeat','singalong'].includes(preset.name) ? 'Lyrics' : 'Original',
+    group: Object.hasOwn(shinePresets,id) ? 'Shine' : Object.hasOwn(realEstatePresets,id) ? 'Real Estate' : Object.hasOwn(hookPresets,id) ? 'Hook Collection' : Object.hasOwn(regionalPresets,id) ? 'Regional' : Object.hasOwn(referencePresets, id) ? 'Reference styles' : Object.hasOwn(depthStyles, id) ? 'Behind objects' : Object.hasOwn(extras, id) ? 'Studio' : lyricStyles.has(preset.name) ? 'Lyrics' : 'Original',
     style: uiStyle(preset, id),
   })),
 ]
@@ -108,7 +110,7 @@ export const cuePosition = (cue, style) => style.preset && !cue.positionOverride
 
 export const usesAnimatedStyle = (style, cues) => Boolean(style.preset || style.transition || style.motion || style.effect || style.lines ||
   style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
-  cues?.some(cue => hasMotion(cue.transitions)))
+  cues?.some(({transitions}) => !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word))
 
 export function captionSize(style, { width, height }) {
   const autoScale = width < height && (style.preset ? !style.overrides?.includes('size') : style.size === defaultStyle.size)
@@ -155,7 +157,7 @@ function rendererStyle(style, video) {
   if (overrides.has('box') || overrides.has('backdrop')) {
     if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: style.box ? { ...result.recipe.plate, color: style.backdrop } : null }
     else if (result.container && style.box) result.container = { ...result.container, fill: style.backdrop }
-    else if (style.box) result.studio.backdrop = style.backdrop
+    else if (style.box && (!lyricStyles.has(base.name) || overrides.has('box'))) result.studio.backdrop = style.backdrop
     // Styles whose original containers are part of the animation (glass, ticket, chip) keep that geometry.
   }
   if (style.background === 'solid') {

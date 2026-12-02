@@ -26,15 +26,16 @@ const die = (m) => {
   console.error(m);
   process.exit(1);
 };
-if (!args.captions || !args.style || (!args.out && !args.png)) {
+const buildBundle = args['build-bundle'];
+if (!buildBundle && (!args.captions || !args.style || (!args.out && !args.png))) {
   die('usage: node render.mjs --captions <captions.json> --style <style.json> [--layer all|behind|front|mask] --out <overlay.mov>\n' +
       '       optional: --concurrency n  --frames a-b  --still <frame> --png <file>');
 }
 const layer = args.layer ?? 'all';
 if (!['all', 'behind', 'front', 'mask'].includes(layer)) die('--layer must be all, behind, front or mask');
 const rp = (p) => path.resolve(process.cwd(), p);
-const captions = JSON.parse(fs.readFileSync(rp(args.captions), 'utf8'));
-const style = JSON.parse(fs.readFileSync(rp(args.style), 'utf8'));
+const captions = !buildBundle && JSON.parse(fs.readFileSync(rp(args.captions), 'utf8'));
+const style = !buildBundle && JSON.parse(fs.readFileSync(rp(args.style), 'utf8'));
 const videoEffects = args['source-video'] && JSON.parse(fs.readFileSync(rp(args['video-effects']), 'utf8'));
 const fontSpecs = (o, out = []) => {
   if (o && typeof o === 'object') {
@@ -56,6 +57,17 @@ if (!hasRenderer) {
 }
 
 const {bundle} = await import('@remotion/bundler');
+const bundleRenderer = outDir => bundle({
+  entryPoint: path.join(here, 'src', 'index.ts'),
+  publicDir: fontsDir,
+  outDir,
+  enableCaching: false,
+});
+if (buildBundle) {
+  await bundleRenderer(rp(buildBundle));
+  console.log('Caption renderer bundle built.');
+  process.exit(0);
+}
 const {renderMedia, renderStill, selectComposition} = await import('@remotion/renderer');
 const installedChrome = process.platform === 'win32'
   ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
@@ -66,19 +78,25 @@ const options = browserExecutable ? {browserExecutable} : {};
 
 const t0 = Date.now();
 const inputProps = videoEffects ? {captions, clips:videoEffects, mask:Boolean(args['mask-video'])} : {captions, style, layer};
-// The bundle is a throwaway copy of the renderer (about 30 MB): always remove it, or repeated runs fill the disk.
-const bundleDir = fs.mkdtempSync(path.join(args['bundle-parent'] ? rp(args['bundle-parent']) : os.tmpdir(), 'subtle-bundle-'));
-const cleanup = () => { try { fs.rmSync(bundleDir, {recursive: true, force: true}); } catch {} };
-process.on('exit', cleanup);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
-const serveUrl = await bundle({
-  entryPoint: path.join(here, 'src', 'index.ts'),
-  publicDir: fontsDir,
-  outDir: bundleDir,
-  // Independent renders may run concurrently from this package.
-  enableCaching: false,
-});
-if (videoEffects) fs.copyFileSync(rp(args['source-video']), path.join(bundleDir, 'public', 'effects-source.mp4'));
+// Effects renders must stage source media privately. Plain caption layers can share a read-only build.
+let bundleDir;
+let serveUrl;
+if (!videoEffects && process.env.RENDER_CAPTION_BUNDLE) {
+  serveUrl = rp(process.env.RENDER_CAPTION_BUNDLE);
+  if (!fs.existsSync(path.join(serveUrl, 'index.html'))) die('RENDER_CAPTION_BUNDLE is missing its renderer build.');
+} else {
+  bundleDir = fs.mkdtempSync(path.join(args['bundle-parent'] ? rp(args['bundle-parent']) : os.tmpdir(), 'subtle-bundle-'));
+  const cleanup = () => { try { fs.rmSync(bundleDir, {recursive: true, force: true}); } catch {} };
+  process.on('exit', cleanup);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
+  serveUrl = await bundleRenderer(bundleDir);
+}
+if (videoEffects) {
+  fs.copyFileSync(rp(args['source-video']), path.join(bundleDir, 'public', 'effects-source.mp4'));
+  if (videoEffects.some(clip => clip.type === 'film-grain')) {
+    fs.copyFileSync(path.resolve(here, '../public/film-grain.png'), path.join(bundleDir, 'public', 'film-grain.png'));
+  }
+}
 const composition = await selectComposition({serveUrl, id: videoEffects ? 'VideoEffects' : 'Captions', inputProps, logLevel: 'error', ...options});
 
 if (args.still != null) {

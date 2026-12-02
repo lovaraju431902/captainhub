@@ -167,20 +167,23 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
   const capH = capHeight(st.font) * fs;
   const cx = (f.W * (o.x ?? st.position.x ?? 50)) / 100;
   const cy = (f.H * (o.y ?? page.y ?? st.position.y)) / 100;
-  const native = st.reference?.regional;
+  const measureRows = st.reference?.regional || st.reference?.measureRows;
   const rows = lineIds.map(id => {
     const idx = texts.map((_, i) => i).filter(i => wordLine[i] === id);
-    const ink = native ? idx.map(i => inkBounds(texts[i],fonts[i],fs*muls[i])) : [];
+    const ink = measureRows ? idx.map(i => inkBounds(texts[i],fonts[i],fs*muls[i])) : [];
     const ascent = Math.max(capH,...ink.map(k => k.ascent));
     const descent = Math.max(0,...ink.map(k => k.descent));
-    return {idx,ascent,descent,height:native ? Math.max(lh,ascent+descent+fs*.26) : lh};
+    const separation = st.reference?.measureRows && id !== lineIds[0]
+      ? fs * (st.reference.rows[page.words[idx[0]].line ?? 0]?.separation ?? 0) : 0;
+    return {idx,ascent,descent,separation,height:measureRows ? Math.max(lh,ascent+descent+fs*.26) : lh};
   });
-  const blockH = rows.reduce((height,row) => height + row.height,0);
+  const blockH = rows.reduce((height,row) => height + row.height + row.separation,0);
   const blockW = widest(wordLine, m);
   const words: WordBox[] = [];
   let yTop = cy-blockH/2;
-  const lines: LineBox[] = rows.map(({idx,height,ascent,descent},li) => {
+  const lines: LineBox[] = rows.map(({idx,height,ascent,descent,separation},li) => {
     const lw = idx.reduce((s, i) => s + m.widths[i], 0) + m.space * (idx.length - 1);
+    yTop += separation;
     const y = yTop + height/2;
     yTop += height;
     const baseline = y + (ascent-descent)/2;

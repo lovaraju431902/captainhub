@@ -3,6 +3,7 @@ import { presetIds, styleFields, typefaces } from './styles.mjs'
 import { effectIds } from './video-effects.mjs'
 import { entrances, exits } from './caption-transitions.mjs'
 import { regionalLanguages } from './regional.mjs'
+import { soundIds, soundTriggers } from './caption-sounds.mjs'
 export { defaultStyle, typefaces } from './styles.mjs'
 
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
@@ -54,6 +55,9 @@ export const cueSchema = z.object({
 }).refine(cue => cue.end > cue.start, 'End must be after start')
 export const documentSchema = z.object({
   style: styleSchema,
+  captionSound: z.object({
+    id: z.enum(soundIds), trigger: z.enum(soundTriggers.map(([id]) => id)), volume: z.number().int().min(0).max(100),
+  }).optional(),
   videoEffects: z.array(z.object({
     id: z.string().uuid(), type: z.enum(effectIds), start: time, end: time,
   }).refine(clip => clip.end > clip.start, 'End must be after start')).max(80).optional(),
