@@ -3,6 +3,7 @@ export const layouts = [
   ['film-grain','Film Grain'], ['motivation-box','Motivation Box'], ['cinema-window','Cinema Window'],
   ['polaroid','Polaroid'], ['offset-editorial','Offset Editorial'], ['upper-split','Upper Split'],
   ['lower-split','Lower Split'], ['floating-card','Floating Card'], ['neon-frame','Neon Frame'], ['soft-spotlight','Soft Spotlight'],
+  ['rounded-quote','Rounded Quote'], ['portrait-collage','Portrait Collage'], ['torn-headline','Torn Headline'],
 ]
 export const videoEffects = [
   ['invert-flash','Invert Flash'], ['flash','Flash'], ['zoom','Zoom'], ['shake','Shake'], ['nudge','Nudge'],
@@ -28,6 +29,9 @@ const newLayouts = {
   'floating-card': {box:[.155,.15,.69,.70], background:'linear-gradient(150deg,#352341,#151123)', radius:.038, tilt:-4, border:'#f8e7ff80'},
   'neon-frame': {box:[.085,.095,.83,.81], background:'linear-gradient(140deg,#0c3537,#0e112f)', radius:.048, border:'#36f5df', glow:'#32f5df91'},
   'soft-spotlight': {box:[.095,.135,.81,.73], background:'radial-gradient(ellipse at 50% 42%,#aa8c73,#30252a 72%)', radius:.12, crop:'50% 38%', spotlight:true},
+  'rounded-quote': {box:[.055,.28,.89,.51],background:'#08080b',radius:.115,crop:'50% 43%',decor:'quote'},
+  'portrait-collage': {box:[.06,.04,.88,.46],background:'#07070b',radius:.105,crop:'50% 38%',decor:'collage'},
+  'torn-headline': {box:[0,0,1,1],background:'#101016',decor:'torn'},
 }
 
 export function videoLook(clips, ms, width, height, mask = false) {
@@ -66,7 +70,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
     }
   }
   let box = {x:0,y:0,w:1,h:1}, radius = '0', background = '#000', border = '', shadow = '', objectPosition = '50% 50%'
-  let viewportTransform = 'none', grain = null
+  let viewportTransform = 'none', grain = null, decor = null
   if (layout) {
     const t = amount(layout)
     const p = ease(Math.min(t, 1 - t) / Math.min(.45, 450 / (layout.end - layout.start)))
@@ -78,6 +82,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
       background = design.background ?? background
       const unit = Math.min(width,height) * p
       radius = (unit * (design.radius ?? 0)).toFixed(2) + 'px'
+      if (!mask && design.decor && p > 0) decor = {kind:design.decor,opacity:p}
       if (design.crop) {
         const [x,y] = design.crop.split(' ').map(value => parseFloat(value) / 100)
         objectPosition = percent(.5 + (x-.5)*p) + ' ' + percent(.5 + (y-.5)*p)
@@ -115,7 +120,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
   }
   const camera = `translate(${percent(x)},${percent(y)}) rotate(${angle.toFixed(2)}deg) scale(${scale.toFixed(4)})`
   const filter = mask ? 'none' : `brightness(${brightness}) saturate(${saturate}) hue-rotate(${hue}deg) contrast(${contrast}) blur(${blur * Math.min(width,height)/540}px) invert(${invert}) sepia(${Math.min(1,sepia)})`
-  return { background:mask ? '#000' : background, overlay, opacity, bars, grain:mask ? null : grain,
+  return { background:mask ? '#000' : background, overlay, opacity, bars, grain:mask ? null : grain, decor,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }
 }

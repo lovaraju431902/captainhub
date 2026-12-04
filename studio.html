@@ -31,6 +31,7 @@
             <button id="text-tab" data-view="text" title="Customize captions" aria-label="Customize captions" aria-pressed="true"><span data-icon="type"></span><span>Customize</span></button>
             <span class="tools-group">Style</span>
             <button id="templates-tab" data-view="templates" title="Templates" aria-label="Templates" aria-pressed="false"><span data-icon="palette"></span><span>Templates</span></button>
+            <button id="my-templates-tab" data-view="my-templates" title="My Templates" aria-label="My Templates" aria-pressed="false"><span data-icon="folder-open"></span><span>My Templates</span></button>
             <button id="transition-tab" data-view="transition" title="Transitions" aria-label="Transitions" aria-pressed="false"><span data-icon="sparkles"></span><span>Transitions</span></button>
             <button id="backdrop-tab" data-view="backdrop" title="Background" aria-label="Background" aria-pressed="false"><span data-icon="film"></span><span>Background</span></button>
             <span class="tools-group">Media</span>
@@ -51,6 +52,7 @@
           <div class="workspace-content">
             <div id="template-panel" class="template-panel">
               <div class="template-toolbar">
+                <button type="button" class="button primary image-template-add" id="create-image-template"><span data-icon="upload"></span> Create from reference image</button>
                 <div id="template-scope" class="template-scope"></div>
                 <div id="style-filters" class="style-filters" aria-label="Filter styles"></div>
                 <select class="regional-language" id="regional-language" aria-label="Regional preview language" hidden></select>
@@ -75,6 +77,7 @@
               <div id="behind-layer" class="animated-layer" tabindex="0" aria-label="Place the text behind the subject" hidden></div>
               <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
               <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
+              <div id="layout-decor" class="layout-decor" aria-hidden="true" hidden></div>
               <svg id="canvas-artwork" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
               <div id="animated-layer" class="animated-layer" tabindex="0" aria-label="Animated caption placement. Drag the text or use arrow keys." hidden></div>
               <div id="empty-frame" class="empty-frame"><span data-icon="upload"></span><button class="button secondary" id="upload">Upload video</button><small>MP4, MOV or WebM · Up to 150 MB</small></div>

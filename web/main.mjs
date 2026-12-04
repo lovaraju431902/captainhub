@@ -3,9 +3,10 @@ import './workspace.css'
 import { observePreview } from './visible-previews.mjs'
 import { setupBackgroundPanel } from './background-panel.mjs'
 import { setupTimedOverlays } from './timed-overlays.mjs'
-import { localFont } from './local-media.mjs'
-import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
-import { fontChoice, uploadedFontChoice } from '../shared/fonts.mjs'
+import { localFont, localImage } from './local-media.mjs'
+import { clipSlot } from './timeline-clips.mjs'
+import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
+import { fontChoice, teluguFontFiles, uploadedFontChoice } from '../shared/fonts.mjs'
 import { cueSchema, cueText, defaultStyle, fromSrt, languages, makeCue, offlineRomanization, ordered, romanizedAudio, styleSchema, toSrt, typefaces, wordsFromText } from '../shared/captions.mjs'
 import { captionCase, captionSize, captionWords, captionStyleFor, catalog, compositionFor, cuePosition, timedWords, trackUsesForeground, usesAnimatedStyle, usesForeground } from '../shared/styles.mjs'
 import { icons } from './icons.mjs'
@@ -60,7 +61,7 @@ const backgrounds = setupBackgroundPanel({panel:$('inspector-content'),frame,pro
   repaint:()=>{paintPlayback();advanceAnimation()},locked,notice,icon,escape:esc,importCaptions:()=>$('srt-file').click()})
 const overlays = setupTimedOverlays({panel:$('inspector-content'),lane:$('timeline-overlays'),frame,video,project:()=>state.project,
   time:()=>state.playingMs,duration,change,seek,locked,notice,icon,escape:esc,
-  repaint:()=>{paintPlayback();advanceAnimation()},isOpen:()=>state.view==='overlays',
+  repaint:()=>{paintPlayback();advanceAnimation()},refreshArtwork:()=>{backgrounds.invalidate();paintPlayback()},isOpen:()=>state.view==='overlays',
   openPanel:()=>{state.view='overlays';renderInspector()}})
 const railToggle = $('toggle-tools')
 function updateRail(collapsed) {
@@ -242,11 +243,17 @@ function renderCues() {
   $('zoom-out').disabled = state.zoom <= 1
   $('zoom-in').disabled = state.zoom >= 8
   $('timeline-scale').innerHTML = Array.from({ length: tickCount + 1 }, (_, index) => '<span>' + shortTime(total * index / tickCount) + '</span>').join('')
-  $('timeline-words').innerHTML = cues.flatMap(cue => timedWords(cue).map(word => '<button type="button" tabindex="-1" class="timeline-word" data-cue="' +
-    esc(cue.id) + '" data-time="' + word.startMs + '" style="left:' + word.startMs * 100 / total + '%;width:' + Math.max(.06, (word.endMs - word.startMs) * 100 / total) + '%" title="' + esc(word.text) + '">' + esc(word.text) + '</button>')).join('')
+  $('timeline-words').innerHTML = cues.flatMap(cue => timedWords(cue).map((word,index) =>
+    clipSlot('top:4px;left:'+word.startMs*100/total+'%;width:'+Math.max(.06,(word.endMs-word.startMs)*100/total)+'%',
+      '<button type="button" tabindex="-1" class="timeline-word" data-cue="'+esc(cue.id)+'" data-time="'+word.startMs+
+      '" title="'+esc(word.text)+'">'+esc(word.text)+'</button>',
+      'data-delete-word="'+index+'" data-word-cue="'+esc(cue.id)+'" tabindex="-1"','Delete word'))).join('')
   $('timeline-cues').innerHTML = cues.map(cue => {
     const length = (cue.end - cue.start) * 100 / total
-    return '<button class="timeline-cue ' + (cue.id === state.cueId ? 'selected' : '') + '" style="left:' + cue.start * 100 / total + '%;width:' + length + '%" data-cue="' + esc(cue.id) + '" title="' + esc(cueText(cue)) + '" aria-label="' + esc(cueText(cue)) + '">' + esc(cueText(cue)) + '</button>'
+    return clipSlot('top:5px;left:'+cue.start*100/total+'%;width:'+length+'%',
+      '<button type="button" class="timeline-cue '+(cue.id===state.cueId?'selected':'')+'" data-cue="'+esc(cue.id)+
+      '" title="'+esc(cueText(cue))+'">'+esc(cueText(cue))+'</button>',
+      'data-delete-timeline-cue="'+esc(cue.id)+'"','Delete caption')
   }).join('')
   effects.renderLane()
   overlays.renderLane()
@@ -467,6 +474,21 @@ $('timeline-scale').onclick = seekTimeline
 $('waveform').onclick = seekTimeline
 $('timeline-words').onclick = event => {
   if (locked()) return
+  const deletion=event.target.closest('[data-delete-word]')
+  if (deletion) {
+    const cue=track().cues.find(item=>item.id===deletion.dataset.wordCue)
+    if (!cue) return
+    const tokens=cue.words.filter(word=>word.text!=='\n')
+    const token=tokens[Number(deletion.dataset.deleteWord)]
+    if (!token) return
+    if (tokens.length===1) return removeTimelineCue(cue.id)
+    cue.words=cue.words.filter(word=>word!==token)
+    cue.words=cue.words.filter((word,index,words)=>word.text!=='\n' ||
+      (index>0 && index<words.length-1 && words[index-1].text!=='\n'))
+    change()
+    chooseCue(cue.id)
+    return
+  }
   const word = event.target.closest('[data-time]')
   if (!word) return
   video.pause()
@@ -483,8 +505,20 @@ $('track').onchange = event => {
   chooseCue(ordered(track().cues)[0]?.id)
 }
 for (const id of ['cue-list', 'timeline-cues']) $(id).onclick = event => {
+  if (locked()) return
+  const deletion=event.target.closest('[data-delete-timeline-cue]')
+  if (deletion) return removeTimelineCue(deletion.dataset.deleteTimelineCue)
   const cue = event.target.closest('[data-cue]')
   if (cue) { video.pause(); chooseCue(cue.dataset.cue, id === 'cue-list') }
+}
+function removeTimelineCue(id) {
+  const cues=ordered(track().cues)
+  const index=cues.findIndex(cue=>cue.id===id)
+  if (index<0) return
+  track().cues=cues.filter(cue=>cue.id!==id)
+  const next=state.cueId===id ? (cues[index+1] ?? cues[index-1])?.id : state.cueId
+  change()
+  chooseCue(next)
 }
 
 let drag
@@ -623,13 +657,29 @@ function renderTemplates() {
   cancelCardAnimation()
   $('style-filters').innerHTML = styleFilters.map(([key,label]) => '<button class="filter-chip" type="button" data-filter="' + key + '" aria-pressed="' + (key === state.filter) + '">' + label + (key === 'all' ? ' <span>' + catalog.length + '</span>' : '') + '</button>').join('')
   const query = $('style-search').value.toLowerCase().trim()
+  const personal = state.view==='my-templates'
+  $('style-filters').hidden = personal
   const choose = styleFilters.find(([key]) => key === state.filter)[2]
-  const matches = query ? newestFirst.filter(preset => [preset.label,preset.description].join(' ').toLowerCase().includes(query)) :
-    (state.filter === 'all' ? newestFirst : catalog).filter(choose)
+  const matches = (state.filter === 'all' ? newestFirst : catalog).filter(preset=>choose(preset) &&
+    (!query || [preset.label,preset.description].join(' ').toLowerCase().includes(query)))
   const cue = selected()
   if (!cue) state.perCaption = false
   const style = state.perCaption ? captionStyleFor(state.project.document.style,cue) : state.project.document.style
-  $('current-style').textContent = style.hidden ? 'Captions hidden' : styleById.get(style.preset||'clean').label
+  $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset||'clean').label
+  if (personal) {
+    regionalPicker.hidden = true
+    $('template-scope').innerHTML = ''
+    const saved = personalTemplates().map((entry,index)=>({entry,index})).filter(({entry})=>entry.name.toLowerCase().includes(query))
+    $('template-grid').innerHTML = saved.map(({entry,index})=>'<button type="button" class="template-card saved-template" data-saved-template="'+index+
+      '"><span class="template-art">'+(!entry.style.referenceDesign&&isRaster(entry.thumbnail)?'<img src="'+entry.thumbnail+'" alt="">':'')+
+      '<span class="saved-template-sample" style="color:'+entry.style.color+'">'+esc(entry.style.referenceDesign?.sample || 'Make it yours.')+
+      '</span><span class="template-animation"></span></span><span class="template-name">'+esc(entry.name)+'</span></button>').join('') ||
+      '<div class="blank">'+(query?'No saved templates match your search.':'Create a template from an image or save your current style in Customize.')+'</div>'
+    previewObservers = [...$('template-grid').querySelectorAll('[data-saved-template]')].map((card,i)=>
+      observePreview(card, visible => visible ? animateTemplate(card, saved[i].entry) : stopTemplate(card)))
+    $('template-grid').scrollTop = scroll
+    return
+  }
   $('template-scope').innerHTML = '<label>Apply template to<select id="template-target"><option value="all">All captions (default)</option>'+
     '<option value="one"'+(state.perCaption?' selected':'')+(cue?'':' disabled')+'>Selected caption</option></select></label>'+
     (state.perCaption && cue?.template ? '<button type="button" class="link-button" id="reset-cue-template">Use default</button>' : '')
@@ -638,7 +688,7 @@ function renderTemplates() {
   if (!regionalPicker.hidden) import('./animated-preview.tsx').then(module => module.loadRegionalPreviewFonts(language[3])).catch(() => {})
   $('template-grid').innerHTML = matches.length ? matches.map(preset => {
     const {id,label,description} = preset
-    const isSelected = !style.hidden && (id === 'clean' ? !style.preset : style.preset === id)
+    const isSelected = !style.hidden && (id === 'clean' ? !style.preset && !style.referenceDesign : style.preset === id)
     const regional = preset.group === 'Regional'
     const animation = '<span class="template-animation"></span>'
     const sample = depthExamples[id] ? depthArtwork(preset) : regional ? regionalCard(id, language) + animation : id === 'clean'
@@ -649,8 +699,8 @@ function renderTemplates() {
   previewObservers = [...$('template-grid').querySelectorAll('[data-preset]')].map(card =>
     observePreview(card, visible => visible ? animateTemplate(card) : stopTemplate(card)))
 }
-function animateTemplate(card) {
-  const preset = styleById.get(card?.dataset.preset)
+function animateTemplate(card, personal) {
+  const preset = personal ? {id:'personal',style:personal.style,sample:personal.style.referenceDesign?.sample || 'Make it yours.'} : styleById.get(card?.dataset.preset)
   if (!preset || cardAnimations.has(card)) return
   const active = {card}
   cardAnimations.set(card, active)
@@ -661,7 +711,7 @@ function animateTemplate(card) {
     const sample = depth ? depth.line + ' ' + depth.title : preset.group === 'Regional' ? previewRegion(preset.id,previewLanguage()).join('\n') : preset.sample
     const example = sample ? makeCue(sample,0,dimensions.durationMs) : templateCue
     if (depth) example.words.at(-1).marked = true
-    const cue = ['Hook Collection', 'Regional', 'Lyrics', 'Real Estate', 'Shine', 'Behind objects'].includes(preset.group) || preset.id === 'clean'
+    const cue = personal || ['Hook Collection', 'Regional', 'Lyrics', 'Real Estate', 'Shine', 'Behind objects'].includes(preset.group) || preset.id === 'clean'
       ? { ...example, positionOverride: true, y: depth ? 62 : 50 } : example
     const animation = compositionFor([cue], preset.style, dimensions)
     const layers = depth ? [['.depth-behind','behind'],['.depth-front','front']] : [['.template-animation','all']]
@@ -699,6 +749,11 @@ $('style-search').oninput = () => {
 }
 regionalPicker.onchange = renderTemplates
 $('template-grid').onclick = event => {
+  const saved = event.target.closest('[data-saved-template]')
+  if (saved && !locked()) {
+    applyPersonalTemplate(personalTemplates()[Number(saved.dataset.savedTemplate)])
+    return
+  }
   const card = event.target.closest('[data-preset]')
   if (!card || locked()) return
   if (state.perCaption && selected()) {
@@ -724,6 +779,7 @@ $('template-scope').onclick = event => {
   delete selected().template
   refreshCueTemplate()
 }
+$('create-image-template').onclick = () => { if (!locked()) showImageTemplateDialog() }
 function applyPreset(id) {
   const preset = styleById.get(id)
   if (!preset) return
@@ -752,12 +808,51 @@ function personalTemplates() {
     return list.filter(item => typeof item?.name === 'string' && item.name.length <= 40 && styleSchema.safeParse(item.style).success)
   } catch { return [] }
 }
+function savePersonalTemplate(entry) {
+  const entries = personalTemplates().filter(item=>item.name.toLowerCase()!==entry.name.toLowerCase())
+  try { localStorage.setItem(personalTemplatesKey,JSON.stringify([entry,...entries].slice(0,20))) }
+  catch { throw new Error('This browser has no space left for another template.') }
+}
+function applyPersonalTemplate(template) {
+  if (!template) return
+  const uploadedFont = state.project.document.style.uploadedFont
+  state.project.document.style = {...template.style,uploadedFont:template.style.uploadedFont ?? uploadedFont}
+  change()
+  renderInspector()
+  if (video.paused && selected()) seek(previewTime(selected()))
+  paintPlayback()
+  advanceAnimation()
+  notice(template.name+' applied as the default caption style.')
+}
+function showImageTemplateDialog() {
+  showDialog('Create template from image',field('Template name','name','text','required maxlength="40"')+
+    field('Reference image','image','file','required accept="image/png,image/jpeg,image/webp"')+
+    '<p>AI studies the lettering, layout, gradients, and finishes to make an editable caption style.</p>','Analyze and save',async (form,button)=>{
+      const name=String(form.get('name')).trim()
+      if (!name) throw new Error('Enter a template name.')
+      const image=await localImage(form.get('image'),768)
+      if (button) button.textContent='Analyzing lettering…'
+      try {
+        const {design}=await api('/api/template-reference','POST',{image:image.data})
+        const headline=design.rows[design.focus]
+        const style=styleSchema.parse({...defaultStyle,font:headline.font,bold:headline.bold,
+          color:design.rows[0].color,highlight:headline.gradient?.[0] ?? headline.color,
+          referenceDesign:design,referenceName:name,overrides:[]})
+        savePersonalTemplate({name,style})
+        state.view='my-templates'
+        $('style-search').value=''
+        $('template-grid').scrollTop=0
+        renderInspector()
+        notice(name+' saved to My Templates.')
+      } finally { if (button) button.textContent='Analyze and save' }
+    })
+}
 function fontPicker(style, index) {
   const base = index === undefined
   const row = base ? style : style.lineTypography?.[index] || {}
   const own = style.uploadedFont
   const inherited = base ? 'Template font' : 'Use caption font'
-  const selected = row.useUploadedFont && own ? 'local' : (base && style.preset && !style.overrides?.includes('font') ? '' : row.font || '')
+  const selected = row.useUploadedFont && own ? 'local' : (base && (style.preset || style.referenceDesign) && !style.overrides?.includes('font') ? '' : row.font || '')
   const fonts = [['', inherited, null],
     ...(own ? [['local', own.name, uploadedFontChoice(own)]] : []),
     ...typefaces.map(name => [name,name,fontChoice(name)])]
@@ -767,7 +862,7 @@ function fontPicker(style, index) {
   return '<details class="font-picker" data-font-picker="' + (base?'base':index) + '"><summary aria-label="' + label + '"><span' + fontStyle(chosen[2]) + '>' +
     esc(chosen[1]) + '</span>' + icon('chevron-right') + '</summary><div class="font-menu" aria-label="' + label + ' choices">' +
     fonts.map(([value,name,face])=>'<button type="button" data-font-choice="' + esc(value) + '" aria-pressed="' + (value===selected) + '"' +
-      fontStyle(face) + '>' + esc(name) + '</button>').join('') + '</div></details>'
+      fontStyle(face) + '>' + esc(name) + (teluguFontFiles.has(face?.file)?' <span class="font-script-sample" lang="te">తెలుగు</span>':'') + '</button>').join('') + '</div></details>'
 }
 function lineFontControls(style, modes) {
   return [0, 1].map(index => {
@@ -846,21 +941,22 @@ function renderInspector() {
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
-    text:'Customize', transcript:'Transcript', templates:'Templates',
+    text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
     transition:'Transitions', sounds:'Sounds', backdrop:'Background', effects:'Effects', overlays:'Overlays',
   }[view]
-  $('current-style').textContent = style.hidden ? 'Captions hidden' : styleById.get(style.preset || 'clean').label
+  $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   document.querySelectorAll('.workspace-tabs [data-view]').forEach(button => {
     const active = button.dataset.view === view
     button.classList.toggle('active', active)
     button.setAttribute('aria-pressed', active)
   })
-  $('template-panel').hidden = view !== 'templates'
+  const templates = view === 'templates' || view === 'my-templates'
+  $('template-panel').hidden = !templates
   $('transcript').hidden = view !== 'transcript'
   const panel = $('inspector-content')
-  panel.hidden = view === 'templates' || view === 'transcript'
+  panel.hidden = templates || view === 'transcript'
   panel.parentElement.classList.toggle('editing-workspace', editing)
-  if (view === 'templates') { renderTemplates(); return }
+  if (templates) { renderTemplates(); return }
   cancelCardAnimation()
   if (view === 'transcript') return
   if (view === 'effects') { effects.renderPanel(); return }
@@ -881,6 +977,7 @@ function updateWordColor() {
 one('.workspace-tabs').onclick = event => {
   const button = event.target.closest('[data-view]')
   if (!button) return
+  if (state.view !== button.dataset.view && ['templates','my-templates'].includes(button.dataset.view)) $('style-search').value=''
   state.view = button.dataset.view
   if (state.view === 'text') {
     const active = track().cues.find(cue => state.playingMs >= cue.start && state.playingMs < cue.end)
@@ -897,8 +994,8 @@ $('inspector-content').addEventListener('input', event => {
   const style = state.project.document.style
   if (key === 'lines' && input.value === '0') delete style.lines
   else style[key] = key === 'lines' || input.type === 'range' ? Number(input.value) : input.type === 'checkbox' ? input.checked : input.value
-  if (style.preset && Object.hasOwn(defaultStyle, key)) style.overrides = [...new Set([...(style.overrides || []), key])]
-  if (key === 'hidden') $('current-style').textContent = style.hidden ? 'Captions hidden' : styleById.get(style.preset || 'clean').label
+  if ((style.preset || style.referenceDesign) && Object.hasOwn(defaultStyle, key)) style.overrides = [...new Set([...(style.overrides || []), key])]
+  if (key === 'hidden') $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   if (key === 'scale') $('scale-value').textContent = input.value + '%'
   if (key === 'color') document.querySelectorAll('[data-swatch]').forEach(button => button.setAttribute('aria-pressed', button.dataset.swatch === input.value))
   change()
@@ -930,7 +1027,7 @@ $('inspector-content').addEventListener('click', event => {
   if (picker === 'base') {
     style.useUploadedFont = local
     if (!local && value) style.font = value
-    if (style.preset) style.overrides = [...new Set((style.overrides || []).filter(key=>key!=='font').concat(!local && value ? ['font'] : []))]
+    if (style.preset || style.referenceDesign) style.overrides = [...new Set((style.overrides || []).filter(key=>key!=='font').concat(!local && value ? ['font'] : []))]
     change()
     paintPlayback()
   } else {
@@ -971,15 +1068,7 @@ $('inspector-content').addEventListener('click', event => {
 $('inspector-content').addEventListener('change', event => {
   const control = event.target
   if (control.id === 'personal-template' && control.value !== '') {
-    const template = personalTemplates()[Number(control.value)]
-    if (!template) return
-    state.project.document.style = template.style
-    change()
-    renderInspector()
-    if (video.paused && selected()) seek(previewTime(selected()))
-    paintPlayback()
-    advanceAnimation()
-    notice(template.name + ' applied.')
+    if (!locked()) applyPersonalTemplate(personalTemplates()[Number(control.value)])
     return
   }
   const cue = selected()
@@ -1037,14 +1126,13 @@ $('inspector-content').onclick = event => {
     showDialog('Save as my template', field('Template name', 'name', 'text', 'required maxlength="40"') + '<p>Saved in this browser.</p>', 'Save template', form => {
       const name = String(form.get('name')).trim()
       if (!name) throw new Error('Enter a template name.')
-      const entries = personalTemplates().filter(item => item.name.toLowerCase() !== name.toLowerCase())
-      localStorage.setItem(personalTemplatesKey, JSON.stringify([{ name, style: { ...style, hidden: false } }, ...entries].slice(0, 20)))
+      savePersonalTemplate({name,style:{...style,hidden:false}})
       renderInspector()
       notice(name + ' saved to My templates.')
     })
     return
   } else if (button.id === 'reset-appearance') {
-    state.project.document.style = structuredClone(styleById.get(style.preset || 'clean').style)
+    state.project.document.style = {...structuredClone(styleById.get(style.preset || 'clean').style),uploadedFont:style.uploadedFont}
   } else if (button.id === 'center-caption' && cue) {
     video.pause()
     centerCaption(cue)

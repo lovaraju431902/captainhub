@@ -14,7 +14,7 @@ export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: La
 export const CaptionLayer: React.FC<CaptionLayerProps> = props => {
   const {captions,layer,frame,motionFrame=frame,width,height,fps}=props;
   const canvasId = useId().replace(/[^a-z\d-]/gi,'');
-  const artwork = captions.canvas && (layer === 'all' || layer === 'front') ? canvasArtwork(captions.canvas,'canvas-'+canvasId,motionFrame*1000/fps,width/height) : '';
+  const artwork = captions.canvas && (layer === 'all' || layer === 'front') ? canvasArtwork(captions.canvas,'canvas-'+canvasId,motionFrame*1000/fps,width/height,captions.uploadedOverlayFont) : '';
   const entry = captions.sequence?.find(item => frame>=msFrame(item.startMs,fps) && frame<Math.max(msFrame(item.startMs,fps)+1,msFrame(item.endMs,fps)));
   const section = entry && captions.sections?.[entry.section];
   return <>

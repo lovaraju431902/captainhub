@@ -4,18 +4,37 @@ export function toBase64(bytes) {
   return btoa(raw)
 }
 
-export async function localImage(file) {
+export async function localImage(file, maxDimension = 960, cropTransparency = false) {
   if (!file || file.size > 15 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choose a PNG, JPG, or WebP image up to 15 MB.')
   const image = await createImageBitmap(file)
   try {
     const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 960/Math.max(image.width,image.height))
+    const scale = Math.min(1, maxDimension/Math.max(image.width,image.height))
     canvas.width = Math.max(1,Math.round(image.width*scale))
     canvas.height = Math.max(1,Math.round(image.height*scale))
-    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height)
-    const data = canvas.toDataURL('image/webp',.82)
+    const context = canvas.getContext('2d')
+    context.drawImage(image,0,0,canvas.width,canvas.height)
+    let result = canvas
+    if (cropTransparency) {
+      const {width,height} = canvas
+      const {data} = context.getImageData(0,0,width,height)
+      let left=width, right=-1, top=height, bottom=-1
+      for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+        if (!data[(y*width+x)*4+3]) continue
+        left=Math.min(left,x); right=Math.max(right,x)
+        top=Math.min(top,y); bottom=Math.max(bottom,y)
+      }
+      if (right<0) throw new Error('The PNG is fully transparent.')
+      if (left || top || right!==width-1 || bottom!==height-1) {
+        result=document.createElement('canvas')
+        result.width=right-left+1
+        result.height=bottom-top+1
+        result.getContext('2d').drawImage(canvas,left,top,result.width,result.height,0,0,result.width,result.height)
+      }
+    }
+    const data = result.toDataURL('image/webp',.82)
     if (data.length > 650_000) throw new Error('Choose a smaller image.')
-    return {name:file.name.slice(0,100), data}
+    return {name:file.name.slice(0,100), data, width:result.width, height:result.height}
   } finally { image.close() }
 }
 

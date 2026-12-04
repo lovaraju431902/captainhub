@@ -41,7 +41,8 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
       const gleamX = line.left + (sheen * 1.44 - .24) * line.w;
       const gleamWidth = Math.max(1, first.fs * .32);
       const transform = (x || stretch !== 1 || row.angle || row.shear) ? `translate(${x} 0) translate(${cx} ${cy}) rotate(${row.angle ?? 0}) skewX(${row.shear ?? 0}) scale(${stretch} 1) translate(${-cx} ${-cy})` : undefined;
-      const depth = Math.max(1, first.fs * .092);
+      const depth = Math.max(1, first.fs * (row.depthScale ?? .092));
+      const depthSteps = row.depthScale ? [1,.85,.7,.55,.4,.25,.1] : [1,.66,.33];
       const fringeOffset = first.fs * (.026 + .11 * (1 - enter));
       return <g key={i} transform={transform}>
         {row.gradient && <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1={line.left} y1={y}
@@ -70,7 +71,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
           fill="none" stroke="#50b318" strokeWidth={L.fs*.035} opacity={.67}>{row.ghost}</text>}
         {reveal < 1 && <defs><clipPath id={gradient+'-wipe'}><rect x={bx} y={y-L.fs*.25} width={wide*reveal} height={height+L.fs*.5}/></clipPath></defs>}
         <g clipPath={reveal < 1 ? `url(#${gradient}-wipe)` : undefined}>
-        {row.depth && [1, .66, .33].map(step => <g key={step}>
+        {row.depth && depthSteps.map(step => <g key={step}>
           {line.idx.map(index => <Word key={index} box={L.words[index]} dx={depth*step} dy={depth*step} fill={row.depth!}/>)}
         </g>)}
         {row.fringe && row.fringe.map((fringe, i) => <g key={fringe}
@@ -96,6 +97,18 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
               fill={color}/>;
           })}
         </g>
+        {row.distressed && <>
+          <defs>
+            <mask id={gradient+'-surface'} x={bx} y={y-first.fs*.2} width={wide} height={height+first.fs*.4} maskUnits="userSpaceOnUse" style={{maskType:'alpha'}}>
+              {line.idx.map(index => <Word key={index} box={L.words[index]} fill="#fff"/>)}
+            </mask>
+            <pattern id={gradient+'-wear'} width={first.fs*.78} height={first.fs*.67} patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+              <path d="M.04 .31L.22 .25 .28 .33 .39 .31 M.48 .04L.52 .11 .49 .18 M.3 .61L.41 .57 .53 .63 .64 .56 M.69 .22L.71 .31" transform={`scale(${first.fs})`} fill="none" stroke="#1e1b20" strokeOpacity=".45" strokeWidth=".005"/>
+              <circle cx={first.fs*.64} cy={first.fs*.43} r={first.fs*.009} fill="#201c20" opacity=".52"/>
+            </pattern>
+          </defs>
+          <rect x={bx} y={y-first.fs*.2} width={wide} height={height+first.fs*.4} mask={`url(#${gradient}-surface)`} fill={`url(#${gradient}-wear)`}/>
+        </>}
         {row.ornament === 'sparkle' && <g transform={`translate(${cx + line.w * .11} ${y + height * .85}) scale(${first.fs / 40})`}
           fill="#fff17b" stroke="#ffbb27" strokeWidth="1.2">
           <path d="M0-18 Q2-3 15 0 Q2 3 0 18 Q-2 3-15 0 Q-2-3 0-18Z"/>

@@ -39,6 +39,7 @@ import title from '../styles/title.json' with { type: 'json' }
 import whisper from '../styles/whisper.json' with { type: 'json' }
 import { fontChoice, uploadedFontChoice } from './fonts.mjs'
 import { referencePresets, arrangeReferenceRows } from './reference-styles.mjs'
+import { referenceTypography } from './reference-design.mjs'
 import { regionalPresets } from './regional.mjs'
 import { hookPresets } from './hook-styles.mjs'
 import { realEstatePresets } from './real-estate-styles.mjs'
@@ -121,7 +122,7 @@ export const cuePosition = cue => {
   return (cue.positionOverride ?? !oldDefault) ? { x: cue.x, y: cue.y } : nativePosition()
 }
 
-export const usesAnimatedStyle = (style, cues) => Boolean(style.preset || style.transition || style.motion || style.effect || style.lines || style.useUploadedFont ||
+export const usesAnimatedStyle = (style, cues) => Boolean(style.referenceDesign || style.preset || style.transition || style.motion || style.effect || style.lines || style.useUploadedFont ||
   style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
   cues?.some(({transitions,template}) => template || !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word))
 
@@ -141,8 +142,10 @@ export function captionCase(text, style) {
 function rendererStyle(style, video) {
   const plain = { ...quiet, name: 'studio-clean', size: style.size, wideScale: 1, case: 'sentence', shadow: null,
     position: { x: 50, y: 76, marginX: 5 }, recipe: { unit: 'page', emphasis: { scale: 1 }, upcoming: { opacity: 1 } } }
-  const { variants: unused, ...base } = definitions[style.preset] || plain
-  const overrides = new Set(style.preset ? style.overrides : styleFields)
+  const reference = style.referenceDesign && referenceTypography(style.referenceDesign)
+  const { variants: unused, ...base } = reference ? {...plain,font:reference.rows[reference.focus].font,
+    anim:{type:'studio-reference'},letterSpacing:-.022,lineHeight:1.04,reference} : definitions[style.preset] || plain
+  const overrides = new Set(style.preset || reference ? style.overrides : styleFields)
   const result = { ...base, position: { ...base.position, ...nativePosition() },
     studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100 } }
   result.size = captionSize({ ...style, scale: 100 }, video)
@@ -216,7 +219,7 @@ export function captionWords(cue, style) {
   const words = timedWords(cue)
   if (style.caseMode) words.forEach(word => { word.text = captionCase(word.text, style) })
   if (!words.length) return words
-  const reference = customTypography[style.preset]?.reference
+  const reference = style.referenceDesign || customTypography[style.preset]?.reference
   if (reference && !style.lines && !words.some(word => word.line > 0)) return arrangeReferenceRows(words, reference)
   const lineCount = style.lines || (style.lineTypography?.[1] && !words.some(word => word.line > 0) ? 2 : 0)
   if (!lineCount) return words

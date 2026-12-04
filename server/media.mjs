@@ -204,7 +204,7 @@ export async function normalize(input, output) {
   const result = await probe(output)
   return { width: result.video.width, height: result.video.height, durationMs: result.durationMs, fps: result.fps }
 }
-async function openAI(endpoint, body) {
+export async function openAI(endpoint, body) {
   const key = process.env.OPENAI_API_KEY?.trim()
   if (!key) throw new AppError(503, 'AI is unavailable until OPENAI_API_KEY is configured.')
   const headers = { Authorization: `Bearer ${key}` }
@@ -212,15 +212,15 @@ async function openAI(endpoint, body) {
   const response = await fetch(`https://api.openai.com/v1/${endpoint}`, {
     method: 'POST', headers, body: body instanceof FormData ? body : JSON.stringify(body),
     signal: AbortSignal.timeout(180_000),
-  }).catch(() => { throw new AppError(502, 'Could not reach the caption AI provider. Try again shortly.') })
+  }).catch(() => { throw new AppError(502, 'Could not reach OpenAI. Try again shortly.') })
   if (!response.ok) {
     console.error('OpenAI request failed', response.status, response.headers.get('x-request-id'))
     const details = await response.json().catch(() => null)
     if (['insufficient_quota', 'credit_balance_exhausted'].includes(details?.error?.code)) {
-      throw new AppError(503, 'The OpenAI project is out of API credits. Add credits in OpenAI Billing and try generating captions again.')
+      throw new AppError(503, 'The OpenAI project is out of API credits. Add credits in OpenAI Billing and try again.')
     }
     if ([401, 403].includes(response.status)) throw new AppError(503, 'OpenAI rejected the server credentials or model access. Check the API key and its project permissions.')
-    if (response.status === 429) throw new AppError(503, 'OpenAI is rate-limiting caption requests. Try again shortly.')
+    if (response.status === 429) throw new AppError(503, 'OpenAI is rate-limiting requests. Try again shortly.')
     throw new AppError(502, 'The AI provider could not complete the request. Try again shortly.')
   }
   return response.json()
@@ -487,7 +487,10 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     const padded = insetX || insetY ? `,pad=${width}:${height}:${insetX}:${insetY}:black` : ''
     const paced = `fps=${fps},scale=${innerW}:${innerH}:flags=lanczos,setsar=1${padded}`
     const composition = compositionFor(style.hidden ? [] : cues, style, { width, height, fps, durationMs })
-    if (hasCanvas) composition.captions.canvas = canvas
+    if (hasCanvas) {
+      composition.captions.canvas = canvas
+      if (canvas.overlays?.some(layer=>layer.font==='uploaded')) composition.captions.uploadedOverlayFont = style.uploadedFont
+    }
     await Promise.all([writeFile(captionsFile, JSON.stringify(composition.captions)), writeFile(styleFile, JSON.stringify(composition.style))])
     const renderLayer = async (layer, offset = 0, weight = 1) => {
       const file = path.join(folder, layer + '.webm')

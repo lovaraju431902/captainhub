@@ -17,7 +17,9 @@ export type CaptionsFile = {
   sequence?: {startMs:number;endMs:number;section:number}[];
   sections?: {style:Style; captions:CaptionsFile}[];
   canvas?: {background?: string; color?: string; backgroundImage?: {data:string}; overlay?: {data:string; x:number; y:number; size:number};
-    overlays?: {kind:string; image?:{data:string};text?:string;font?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string}[]};
+    overlays?: {kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
+      widthScale?:number;heightScale?:number;textBackground?:string;imageEffect?:string}[]};
+  uploadedOverlayFont?: {id:string;data:string};
   shots?: CShot[];
   subject?: CSubject[];
   /** Music styles: tempo, every beat and every bar start in ms (from scripts/beats.py). Absent when the audio has no clear pulse. */
@@ -33,7 +35,7 @@ export type ReferenceRow = {
   case?: 'upper'; hardShadow?: boolean; stroke?: string; strokeWidth?: number; strike?: string;
   stretch?: number; angle?: number; justify?: boolean; reveal?: boolean; selection?: boolean; ghost?: string; curve?: boolean;
   behind?: boolean; separation?: number; echo?: string; sheen?: boolean;
-  plateSheen?: boolean; depth?: string; shear?: number; fringe?: [string, string];
+  plateSheen?: boolean; depth?: string; depthScale?: number; distressed?: boolean; shear?: number; fringe?: [string, string];
   ornament?: 'orbit' | 'sparkle';
 };
 export type Layer = 'all' | 'behind' | 'front' | 'mask';

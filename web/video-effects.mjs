@@ -1,7 +1,29 @@
 import { layouts, layoutIds, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
+import { clipSlot } from './timeline-clips.mjs'
 
 const labels = new Map([...layouts, ...videoEffects])
 const bound = (n,min,max) => Math.max(min,Math.min(max,n))
+const decoration = (kind,serial,index) => {
+  if (kind==='quote') return '<span class="layout-quote-mark"></span>'
+  if (kind==='torn') return '<svg class="layout-torn-strip" viewBox="0 0 120 28" preserveAspectRatio="none">'+
+    textBackgroundArtwork('red-tear',serial,0,3,120,22)+'</svg>'
+  if (index===undefined) return '<canvas class="layout-collage" width="288" height="212"></canvas>'
+  return '<span class="layout-collage layout-card-collage">'+Array.from({length:3},(_,tile)=>
+    '<img src="/editor-portraits/'+((index+tile+1)%6)+'.webp" alt="" loading="lazy">').join('')+'</span>'
+}
+function paintCollage(canvas, video) {
+  if (video.readyState<2 || !video.videoWidth || !video.videoHeight) return
+  const ctx=canvas.getContext('2d')
+  const tiles=[[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
+  ctx.fillStyle='#07070b'
+  ctx.fillRect(0,0,canvas.width,canvas.height)
+  for (const [x,y,w,h,ax,ay,zoom] of tiles) {
+    const scale=Math.max(w/video.videoWidth,h/video.videoHeight)*zoom
+    const sw=w/scale, sh=h/scale
+    ctx.drawImage(video,(video.videoWidth-sw)*ax,(video.videoHeight-sh)*ay,sw,sh,x,y,w,h)
+  }
+}
 export function setupVideoEffects({ project, time, duration, seek, change, repaint, openPanel, locked }) {
   const panel = document.getElementById('inspector-content')
   const timeline = document.getElementById('timeline-effects')
@@ -13,14 +35,20 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const treatment = document.getElementById('video-treatment')
   const tint = treatment.querySelector('.effect-tint')
   const grain = treatment.querySelector('.effect-grain')
+  const decor = document.getElementById('layout-decor')
+  let previousDecor, collageFrame
+  video.addEventListener('seeked',()=>{
+    collageFrame=undefined
+    if (previousDecor==='collage' && !decor.hidden) paintCollage(decor.firstElementChild,video)
+  })
   let selectedId
   let drag
   let painted = false
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const place = (node, clip) => {
-    node.style.left = clip.start / duration() * 100 + '%'
-    node.style.width = (clip.end - clip.start) / duration() * 100 + '%'
+    node.parentElement.style.left = clip.start / duration() * 100 + '%'
+    node.parentElement.style.width = (clip.end - clip.start) / duration() * 100 + '%'
   }
   function renderLane() {
     timeline.replaceChildren(...entries().map(clip => {
@@ -38,8 +66,12 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         handle.setAttribute('aria-hidden','true')
         node.append(handle)
       }
+      const slot=document.createElement('template')
+      slot.innerHTML=clipSlot('top:5px;','', 'data-delete-effect-clip="'+clip.id+'"','Delete effect')
+      const wrapper=slot.content.firstElementChild
+      wrapper.prepend(node)
       place(node,clip)
-      return node
+      return wrapper
     }))
   }
   function renderPanel() {
@@ -51,16 +83,25 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         '<img src="/editor-portraits/' + ((index + offset) % 6) + '.webp" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
         (look.overlay ? '<span class="effect-art-tint" style="background:' + look.overlay + ';opacity:' + look.opacity + '"></span>' : '') +
         (look.grain ? '<span class="effect-grain" style="opacity:' + look.grain.opacity + ';background-size:' + look.grain.backgroundSize + '"></span>' : '') +
-        (look.bars ? '<span class="effect-art-bars" style="--bar:' + look.bars * 100 + '%"></span>' : '') + '</span><span>' + label + '</span></button>'
+        (look.bars ? '<span class="effect-art-bars" style="--bar:' + look.bars * 100 + '%"></span>' : '') +
+        (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
-    panel.innerHTML = '<div class="video-effects-panel"><h3>Layouts</h3><p>Add a five-second layout at the playhead.</p><div class="video-effect-grid">' + cards(layouts) +
+    panel.innerHTML = '<div class="video-effects-panel"><h3>Layouts</h3><p>Add a five-second layout at the playhead.</p><div class="video-effect-grid">' + cards(layouts.filter(([id])=>id!=='torn-headline')) +
       '</div><h3>Video effects</h3><p>Add at the playhead. Drag clips to move them or drag an edge to trim.</p><div class="video-effect-grid">' + cards(videoEffects, 2) +
       '</div>' + (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
       '"></label><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') + '</div>'
   }
   function commit() { change(); renderLane(); renderPanel(); repaint() }
+  function remove(id) {
+    project().document.videoEffects=entries().filter(clip=>clip.id!==id)
+    if (selectedId===id) selectedId=undefined
+    change()
+    renderLane()
+    if (panel.querySelector('.video-effects-panel')) renderPanel()
+    repaint()
+  }
   panel.addEventListener('click', event => {
     if (locked()) return
     const add = event.target.closest('[data-add-effect]')
@@ -77,9 +118,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       commit()
     }
     if (event.target.closest('[data-remove-effect]') && selected()) {
-      project().document.videoEffects = entries().filter(clip => clip.id !== selectedId)
-      selectedId = undefined
-      commit()
+      remove(selectedId)
     }
   })
   panel.addEventListener('input', event => {
@@ -132,6 +171,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   timeline.addEventListener('pointercancel',finish)
   timeline.addEventListener('lostpointercapture',finish)
   timeline.addEventListener('click', event => {
+    const deletion=event.target.closest('[data-delete-effect-clip]')
+    if (deletion && !locked()) return remove(deletion.dataset.deleteEffectClip)
     if (event.detail !== 0 || locked()) return
     const target = event.target.closest('[data-effect-clip]')
     if (!target) return
@@ -156,6 +197,18 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     tint.style.background = look.overlay
     tint.style.opacity = look.opacity
     treatment.style.setProperty('--effect-bar',look.bars * 100 + '%')
+    const kind=look.decor?.kind
+    decor.hidden=!kind
+    decor.style.opacity=look.decor?.opacity ?? 0
+    if (previousDecor!==kind) {
+      decor.innerHTML=kind ? decoration(kind,'effect-preview') : ''
+      previousDecor=kind
+      collageFrame=undefined
+    }
+    if (kind==='collage' && collageFrame!==Math.floor(ms/66) && video.readyState>=2) {
+      paintCollage(decor.firstElementChild,video)
+      collageFrame=Math.floor(ms/66)
+    }
   }
   return {renderLane,renderPanel,paint}
 }

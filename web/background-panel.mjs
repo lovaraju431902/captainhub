@@ -3,7 +3,7 @@ import { localImage } from './local-media.mjs'
 
 export function setupBackgroundPanel({panel, frame, project, change, repaint, locked, notice, icon, escape, importCaptions}) {
   const artwork = frame.querySelector('#canvas-artwork')
-  let previous, previousTime, previousAspect
+  let previous, previousTime, previousAspect, previousFont
   let category = 'Animated'
   let backgroundUpload
   const empty = {}
@@ -12,12 +12,14 @@ export function setupBackgroundPanel({panel, frame, project, change, repaint, lo
     const canvas = controls()
     const time = canvas.overlays?.length ? ms : canvas.background?.startsWith('animated-') ? Math.floor(ms / 40) * 40 : 0
     const aspect = project().width / project().height || 9/16
-    if (previous === canvas && previousTime === time && previousAspect === aspect) return
+    const uploadedFont = project().document.style.uploadedFont
+    if (previous === canvas && previousTime === time && previousAspect === aspect && previousFont === uploadedFont) return
     previous = canvas
     previousTime = time
     previousAspect = aspect
     frame.classList.toggle('has-canvas-background', Boolean(canvas.background || canvas.backgroundImage))
-    artwork.innerHTML = canvasArtwork(canvas,'preview-canvas',time,aspect)
+    previousFont = uploadedFont
+    artwork.innerHTML = canvasArtwork(canvas,'preview-canvas',time,aspect,uploadedFont)
     artwork.toggleAttribute('hidden',!artwork.childElementCount)
   }
   function render() {
@@ -141,5 +143,5 @@ export function setupBackgroundPanel({panel, frame, project, change, repaint, lo
     drop.removeAttribute('data-dragging')
     void uploadImage('backgroundImage',event.dataTransfer.files[0])
   })
-  return {render,paint}
+  return {render,paint,invalidate:()=>{previous=undefined}}
 }

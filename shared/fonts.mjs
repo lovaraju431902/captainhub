@@ -1,4 +1,28 @@
 // Labels match the editor picker. Files are bundled for both preview and rendering.
+const teluguFaces = {
+  'Noto Sans Telugu': ['NotoSansTelugu-wght.ttf'],
+  'Anek Telugu': ['AnekTelugu-wght.ttf'],
+  'Baloo Tammudu 2': ['BalooTammudu2-wght.ttf'],
+  'Chathura': ['Chathura-Regular.ttf'],
+  'Dhurjati': ['Dhurjati-Regular.ttf'],
+  'Gidugu': ['Gidugu-Regular.ttf'],
+  'Gurajada': ['Gurajada-Regular.ttf'],
+  'Hind Guntur': ['HindGuntur-Regular.ttf'],
+  'Lakki Reddy': ['LakkiReddy-Regular.ttf'],
+  'Mallanna': ['Mallanna-Regular.ttf'],
+  'Mandali': ['Mandali-Regular.ttf'],
+  'NTR': ['NTR-Regular.ttf'],
+  'Noto Serif Telugu': ['NotoSerifTelugu-wght.ttf'],
+  'Peddana': ['Peddana-Regular.ttf'],
+  'Ramabhadra': ['Ramabhadra-Regular.ttf'],
+  'Ramaraja': ['Ramaraja-Regular.ttf'],
+  'Ravi Prakash': ['RaviPrakash-Regular.ttf'],
+  'Suranna': ['Suranna-Regular.ttf'],
+  'Suravaram': ['Suravaram-Regular.ttf'],
+  'Tenali Ramakrishna': ['TenaliRamakrishna-Regular.ttf'],
+  'Timmana': ['Timmana-Regular.ttf'],
+}
+export const teluguFontFiles = new Set(Object.values(teluguFaces).flat())
 const files = {
   Arial: ['Arimo-wght.ttf'],
   Lato: ['Lato-Regular.ttf', 'Lato-Bold.ttf'],
@@ -49,7 +73,7 @@ const files = {
   'Playfair Display': ['PlayfairDisplay-wght.ttf'],
   Righteous: ['Righteous-Regular.ttf'],
   'Shadows Into Light Two': ['ShadowsIntoLightTwo-Regular.ttf'],
-  'Noto Sans Telugu': ['NotoSansTelugu-wght.ttf'],
+  ...teluguFaces,
   'Noto Sans Tamil': ['NotoSansTamil-wght.ttf'],
   'Noto Sans Devanagari': ['NotoSansDevanagari-wght.ttf'],
   'Noto Sans Bengali': ['NotoSansBengali-wght.ttf'],

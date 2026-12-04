@@ -5,12 +5,15 @@ import { entrances, exits } from './caption-transitions.mjs'
 import { regionalLanguages } from './regional.mjs'
 import { soundIds, soundTriggers } from './caption-sounds.mjs'
 import { canvasBackgrounds, isRaster } from './canvas-backgrounds.mjs'
+import { imageEffects, textBackgrounds } from './overlay-styles.mjs'
+import { referenceDesignSchema } from './reference-design.mjs'
 export { defaultStyle, typefaces } from './styles.mjs'
 
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
 const assetName = z.string().min(1).max(100)
 const binary = max => z.string().min(4).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/)
-const imageAsset = z.object({ name:assetName, data:z.string().max(650_000).refine(isRaster) })
+const imageAsset = z.object({ name:assetName, data:z.string().max(650_000).refine(isRaster),
+  width:z.number().int().min(1).max(960).optional(),height:z.number().int().min(1).max(960).optional() })
 const regionalEnglishNames = { te:'Tenglish', ta:'Tamil-English', hi:'Hinglish', kn:'Kanglish', ml:'Manglish', bn:'Benglish' }
 const regionalEnglish = regionalLanguages.map(([code, language]) =>
   [regionalEnglishNames[code] || language + '-English', code, language])
@@ -32,6 +35,8 @@ export const styleSchema = z.object({
   background: z.enum(['none', 'solid']).optional(),
   effect: z.enum(['outline', 'glow']).optional(),
   hidden: z.boolean().optional(),
+  referenceDesign:referenceDesignSchema.optional(),
+  referenceName:z.string().trim().min(1).max(40).optional(),
   scale: z.number().int().min(50).max(250).optional(),
   caseMode: z.enum(['original', 'lower', 'upper', 'title']).optional(),
   lines: z.number().int().min(1).max(3).optional(),
@@ -71,7 +76,10 @@ export const documentSchema = z.object({
     overlays:z.array(z.object({
       id:z.string().uuid(), kind:z.enum(['image','text']), image:imageAsset.optional(), text:z.string().trim().min(1).max(300).optional(),
       start:time,end:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100),size:z.number().min(3).max(100),color:color.optional(),
-      font:z.enum(typefaces).optional(),
+      font:z.enum([...typefaces,'uploaded']).optional(),
+      widthScale:z.number().int().min(25).max(300).optional(),heightScale:z.number().int().min(25).max(300).optional(),
+      textBackground:z.enum(textBackgrounds.map(item=>item.id)).optional(),
+      imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),
       in:z.enum(entrances.map(([id])=>id)),out:z.enum(exits.map(([id])=>id)),
     }).refine(item=>item.end>item.start && (item.kind==='image' ? Boolean(item.image) : Boolean(item.text)),'Invalid overlay')).max(24)
       .refine(items=>items.reduce((size,item)=>size+(item.image?.data.length||0),0)<=2_000_000,'Overlay images are too large together.').optional(),

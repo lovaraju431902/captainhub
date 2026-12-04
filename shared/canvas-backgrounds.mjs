@@ -1,5 +1,6 @@
 import { cueMotion } from './caption-transitions.mjs'
-import { fontChoice, typefaces } from './fonts.mjs'
+import { fontChoice, typefaces, uploadedFontChoice } from './fonts.mjs'
+import { imageTreatment, textBackgroundArtwork } from './overlay-styles.mjs'
 // Colors and pattern parameters are shared between the editor and the export renderer.
 const animated = [
   ['Aurora','glow','#101d3e','#8758e8','#3bc7c2'],['Retro Grid','retro','#180d36','#fe46a6','#ffad71'],
@@ -55,7 +56,8 @@ const byId = new Map(canvasBackgrounds.map(item => [item.id,item]))
 export const canvasInset = .075
 export const isRaster = value => typeof value === 'string' && /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
 export const hasCanvasArtwork = canvas => Boolean(canvas?.background || canvas?.backgroundImage || canvas?.overlay || canvas?.overlays?.length)
-export const overlayFont = font => typefaces.includes(font) ? fontChoice(font) : undefined
+export const overlayFont = (font, uploaded) => font === 'uploaded' && uploaded
+  ? uploadedFontChoice(uploaded) : typefaces.includes(font) ? fontChoice(font) : undefined
 
 export function backgroundArtwork(id, serial, ms, solid) {
   const item = byId.get(id)
@@ -114,7 +116,37 @@ export function backgroundArtwork(id, serial, ms, solid) {
   return full + (shapes[type] || '')
 }
 
-export function canvasArtwork(canvas, serial, ms, aspect = 1) {
+// Older overlays were saved as WebP before we stored their dimensions.
+function imageRatio(image) {
+  if (image.width && image.height) return image.width/image.height
+  if (image.data.startsWith('data:image/png;base64,') && image.data.length>=54) {
+    const bytes=atob(image.data.slice(22,54))
+    const size=i=>bytes.charCodeAt(i)*16777216+bytes.charCodeAt(i+1)*65536+bytes.charCodeAt(i+2)*256+bytes.charCodeAt(i+3)
+    return size(16)/size(20)
+  }
+  if (!image.data.startsWith('data:image/webp;base64,') || image.data.length<71) return null
+  const bytes = atob(image.data.slice(23,71))
+  const u16 = i=>bytes.charCodeAt(i) + 256*bytes.charCodeAt(i+1)
+  const u24 = i=>u16(i) + 65536*bytes.charCodeAt(i+2)
+  switch (bytes.slice(12,16)) {
+    case 'VP8X': return (1+u24(24))/(1+u24(27))
+    case 'VP8 ': return (u16(26)&16383)/(u16(28)&16383)
+    case 'VP8L': return (1+(u16(21)&16383))/(1+(u24(22)>>6&16383))
+    default: return null
+  }
+}
+
+let measurement
+function textWidth(line,family,weight,size) {
+  if (typeof document!=='undefined') {
+    measurement ??= document.createElement('canvas').getContext('2d')
+    measurement.font = `${weight} ${size*10}px ${family}`
+    return measurement.measureText(line).width/10
+  }
+  return Array.from(line).length*size*.62
+}
+
+export function canvasArtwork(canvas, serial, ms, aspect = 1, uploadedFont = undefined) {
   if (!canvas) return ''
   const parts = []
   if (canvas.background || isRaster(canvas.backgroundImage?.data)) {
@@ -136,13 +168,30 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1) {
     const x = item.x*aspect
     const size = item.size
     const color = /^#[0-9a-f]{6}$/i.test(item.color || '') ? item.color : '#ffffff'
-    const face = overlayFont(item.font)
-    const family = face ? `'${face.family}',sans-serif` : 'sans-serif'
-    const content = item.kind==='image' && isRaster(item.image?.data)
-      ? `<image href="${item.image.data}" x="${-size*aspect/2}" y="${-size/2}" width="${size*aspect}" height="${size}" preserveAspectRatio="xMidYMid meet"/>`
-      : typeof item.text==='string' ? `<text text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="${face?.weight ?? 700}" font-size="${size}" fill="${color}">${item.text.split('\n').map((line,i)=>`<tspan x="0" dy="${i?'1.12em':'0'}">${escape(line)}</tspan>`).join('')}</text>` : ''
+    let content = ''
+    if (item.kind==='image' && isRaster(item.image?.data)) {
+      const measured = imageRatio(item.image)
+      const ratio = Number.isFinite(measured) && measured>0 ? measured : null
+      const width = ratio ? Math.min(size*aspect,size*ratio) : size*aspect
+      const height = ratio ? width/ratio : size
+      const effect = imageTreatment(item.imageEffect,ms-item.start)
+      content = `<g transform="${effect.transform ?? ''}"><image href="${item.image.data}" x="${-width/2}" y="${-height/2}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" style="filter:${effect.filter ?? 'none'}"/></g>`
+    } else if (typeof item.text==='string') {
+      const face = overlayFont(item.font,uploadedFont)
+      const family = [face?.family,'Noto Sans Telugu','sans-serif'].filter(Boolean).map(name=>name==='sans-serif'?name:`'${name}'`).join(',')
+      const weight = face?.weight ?? 700
+      const lines = item.text.split('\n')
+      const step = 1.22*size
+      const top = -(lines.length-1)*step/2
+      if (item.textBackground) {
+        const width = Math.max(...lines.map(line=>textWidth(line,family,weight,size)))+size*.9
+        const height = step*lines.length+size*.25
+        content += textBackgroundArtwork(item.textBackground,uid+'-back',-width/2,-height/2,width,height)
+      }
+      content += `<text text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="${weight}" font-size="${size}" fill="${color}">${lines.map((line,i)=>`<tspan x="0" y="${top+i*step}">${escape(line)}</tspan>`).join('')}</text>`
+    }
     const clip = pose.reveal<1 ? `<defs><clipPath id="${uid}"><rect x="${-50*aspect}" y="-100" width="${100*aspect*pose.reveal}" height="200"/></clipPath></defs>` : ''
-    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${item.y+pose.y*size*.35}) rotate(${pose.rotation}) scale(${pose.sx} ${pose.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}>${content}</g></g>`)
+    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${item.y+pose.y*size*.35}) rotate(${pose.rotation}) scale(${pose.sx} ${pose.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
   }
   return parts.join('')
 }
