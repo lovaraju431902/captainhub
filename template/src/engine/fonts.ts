@@ -1,5 +1,6 @@
 import {staticFile} from 'remotion';
-import type {FontSpec, Style} from './types';
+import type {CaptionsFile, FontSpec, Style} from './types';
+import {overlayFont} from '../../../shared/canvas-backgrounds.mjs';
 
 const loaded = new Map<string, Promise<void>>();
 
@@ -69,6 +70,7 @@ export const letters = (text: string): string[] => (scriptFont(text) ? [text] : 
 
 /** `font`, or its fallback when `text` has a character the font lacks (an Indian script, Urdu, or a missing ₹). */
 export function fontWithGlyphs(font: FontSpec, text: string): FontSpec {
+  if (font.data) return font;
   const sc = scriptFont(text);
   if (sc) return {family: sc.family, file: sc.file, weight: Math.min(sc.max, Math.max(sc.min, font.weight ?? 400))};
   const g = GLYPH_GAPS[font.file];
@@ -76,13 +78,21 @@ export function fontWithGlyphs(font: FontSpec, text: string): FontSpec {
 }
 
 /** Loads the style's fonts, plus the script fonts `text` (every caption word) needs. */
-export async function loadFonts(style: Style, text = '', fontUrl = staticFile) {
+export function loadCaptionFonts(style:Style,captions:CaptionsFile,fontUrl = staticFile) {
+  const sections = captions.sections ?? [];
+  const data = [captions,...sections.map(section=>section.captions)];
+  const overlays = captions.canvas?.overlays ?? [];
+  const text = [...data.flatMap(item=>[...item.pages.flatMap(page=>page.words.map(word=>word.text)),...(item.big??[]).map(word=>word.text)]),...overlays.map(item=>item.text??'')].join(' ');
+  return loadFonts([style,...sections.map(section=>section.style),...overlays.map(item=>overlayFont(item.font))],text,fontUrl);
+}
+
+export async function loadFonts(style: unknown, text = '', fontUrl = staticFile) {
   const specs = fontSpecs(style);
   for (const f of [...specs]) if (GLYPH_GAPS[f.file]) specs.push(GLYPH_GAPS[f.file].fallback);
   for (const sc of SCRIPT_FONTS) if (sc.test.test(text)) specs.push({family: sc.family, file: sc.file, weight: sc.min});
   await Promise.all(
     specs.map(async (f) => {
-      const url = fontUrl(f.file);
+      const url = f.data ? 'local-file' : fontUrl(f.file);
       const key = `${f.family}|${url}|${f.weight}`;
       const existing = loaded.get(key);
       if (existing) return existing;
@@ -90,7 +100,8 @@ export async function loadFonts(style: Style, text = '', fontUrl = staticFile) {
       // instance; with a single weight the browser keeps the font's default (lightest) instance.
       const weight = /wght/.test(f.file) ? '100 900' : String(f.weight);
       const local = f.local ? `local(${JSON.stringify(f.local)}), ` : '';
-      const face = new FontFace(f.family, `${local}url(${JSON.stringify(url)})`, {weight});
+      const source = f.data ? Uint8Array.from(atob(f.data), value=>value.charCodeAt(0)) : `${local}url(${JSON.stringify(url)})`;
+      const face = new FontFace(f.family, source, {weight});
       const pending = face.load().then(() => { document.fonts.add(face); });
       loaded.set(key, pending);
       try { await pending; } catch (error) { loaded.delete(key); throw error; }

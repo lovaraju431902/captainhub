@@ -25,9 +25,9 @@ export const localTelugu = teluguModel && teluguTokens &&
   existsSync(path.resolve(root, teluguModel)) && existsSync(path.resolve(root, teluguTokens))
   ? { model: path.resolve(root, teluguModel), tokens: path.resolve(root, teluguTokens) }
   : undefined
-const foregroundModelPath = process.env.FOREGROUND_MODEL_PATH
-export const foregroundModel = foregroundModelPath && existsSync(path.resolve(root, foregroundModelPath))
-  ? path.resolve(root, foregroundModelPath) : undefined
+const foregroundModelPath = path.resolve(root, process.env.PERSON_SEGMENTATION_MODEL_PATH || 'models/pphumanseg/person.onnx')
+export const foregroundModel = existsSync(foregroundModelPath) ? foregroundModelPath : undefined
+export const foregroundMaskVersion = 'person-v1'
 process.env.DATABASE_URL ||= 'file:./studio.db'
 
 if (!secret || secret.length < 32) throw new Error('Set BETTER_AUTH_SECRET to at least 32 characters.')

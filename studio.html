@@ -9,42 +9,49 @@
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Caption Studio home"><span class="brand-icon" data-icon="captions"></span><span>caption<span class="brand-accent">studio</span></span></a>
+      <a class="brand" href="/" aria-label="CaptainHub home"><span class="brand-icon" data-icon="captions"></span><span>captain<span class="brand-accent">hub.</span></span></a>
       <span class="divider"></span>
       <button class="button quiet workspace" id="projects"><span data-icon="layout-grid"></span> Projects</button>
+      <div class="title-line"><h1 id="project-name"></h1><button class="icon rename" id="rename" aria-label="Rename project"><span data-icon="pencil"></span></button></div>
       <div class="header-actions">
         <span id="save-state" class="save-state"></span>
+        <button class="button quiet" id="your-exports" aria-label="Your exports" title="Your exports"><span data-icon="film"></span><span>Your exports</span></button>
         <button class="button primary" id="export"><span data-icon="download"></span> Export</button>
         <button class="avatar" id="account" aria-label="Account"><span data-icon="user-round"></span></button>
       </div>
     </header>
     <main>
-      <section class="project-header" aria-labelledby="project-name">
-        <div class="project-title">
-          <div class="breadcrumb"><span data-icon="folder-open"></span> Workspace <span data-icon="chevron-right"></span> Subtitle editor</div>
-          <div class="title-line"><h1 id="project-name"></h1><button class="icon rename" id="rename" aria-label="Rename project"><span data-icon="pencil"></span></button></div>
-        </div>
+      <div id="job-status" class="job-status" aria-live="polite"></div>
+      <section class="studio" aria-label="Subtitle workspace">
+        <aside class="tool-rail" aria-label="Editor tools">
+          <div class="rail-heading"><h2>Tools</h2><button id="toggle-tools" class="icon" type="button" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="tool-options"><span data-icon="chevron-right"></span></button></div>
+          <div id="tool-options" class="tabs workspace-tabs" role="group" aria-label="Caption tools">
+            <span class="tools-group">Words</span>
+            <button id="transcript-tab" data-view="transcript" title="Transcript" aria-label="Transcript" aria-pressed="false"><span data-icon="captions"></span><span>Transcript</span></button>
+            <button id="text-tab" data-view="text" title="Customize captions" aria-label="Customize captions" aria-pressed="true"><span data-icon="type"></span><span>Customize</span></button>
+            <span class="tools-group">Style</span>
+            <button id="templates-tab" data-view="templates" title="Templates" aria-label="Templates" aria-pressed="false"><span data-icon="palette"></span><span>Templates</span></button>
+            <button id="transition-tab" data-view="transition" title="Transitions" aria-label="Transitions" aria-pressed="false"><span data-icon="sparkles"></span><span>Transitions</span></button>
+            <button id="backdrop-tab" data-view="backdrop" title="Background" aria-label="Background" aria-pressed="false"><span data-icon="film"></span><span>Background</span></button>
+            <span class="tools-group">Media</span>
+            <button id="sounds-tab" data-view="sounds" title="Sounds" aria-label="Sounds" aria-pressed="false"><span data-icon="volume-2"></span><span>Sounds</span></button>
+            <button id="effects-tab" data-view="effects" title="Effects" aria-label="Effects" aria-pressed="false"><span data-icon="sliders-horizontal"></span><span>Effects</span></button>
+            <button id="overlays-tab" data-view="overlays" title="Overlays" aria-label="Overlays" aria-pressed="false"><span data-icon="layout-grid"></span><span>Overlays</span></button>
+          </div>
+        </aside>
+        <div class="project-header" aria-labelledby="project-name">
         <div class="project-actions">
           <button id="new-reel" class="button primary"><span data-icon="plus"></span> New reel</button>
           <button id="translate" class="button secondary"><span data-icon="languages"></span> Translate</button>
           <button id="generate" class="button generate"><span id="generate-icon" data-icon="sparkles"></span> <span id="generate-label">Generate captions</span></button>
         </div>
-      </section>
-
-      <section class="studio" aria-label="Subtitle workspace">
+        </div>
         <section class="panel inspector" aria-labelledby="workspace-heading">
           <div class="panel-heading"><div class="panel-identity"><span class="panel-icon" data-icon="sliders-horizontal"></span><h2 id="workspace-heading">Caption workspace</h2></div><span class="current-style" id="current-style"></span></div>
-          <div class="tabs workspace-tabs" role="group" aria-label="Caption tools">
-            <button id="text-tab" data-view="text" aria-pressed="true"><span data-icon="type"></span> Edit</button>
-            <button id="templates-tab" data-view="templates" aria-pressed="false"><span data-icon="palette"></span> Templates</button>
-            <button id="transition-tab" data-view="transition" aria-pressed="false"><span data-icon="sparkles"></span> Transitions</button>
-            <button id="sounds-tab" data-view="sounds" aria-pressed="false"><span data-icon="volume-2"></span> Sounds</button>
-            <button id="backdrop-tab" data-view="backdrop" aria-pressed="false"><span data-icon="film"></span> Background</button>
-            <button id="effects-tab" data-view="effects" aria-pressed="false"><span data-icon="sliders-horizontal"></span> Effects</button>
-          </div>
           <div class="workspace-content">
             <div id="template-panel" class="template-panel">
               <div class="template-toolbar">
+                <div id="template-scope" class="template-scope"></div>
                 <div id="style-filters" class="style-filters" aria-label="Filter styles"></div>
                 <select class="regional-language" id="regional-language" aria-label="Regional preview language" hidden></select>
                 <label class="style-search"><span data-icon="search"></span><input id="style-search" type="search" aria-label="Search templates" placeholder="Search styles"></label>
@@ -68,9 +75,11 @@
               <div id="behind-layer" class="animated-layer" tabindex="0" aria-label="Place the text behind the subject" hidden></div>
               <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
               <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
+              <svg id="canvas-artwork" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
               <div id="animated-layer" class="animated-layer" tabindex="0" aria-label="Animated caption placement. Drag the text or use arrow keys." hidden></div>
               <div id="empty-frame" class="empty-frame"><span data-icon="upload"></span><button class="button secondary" id="upload">Upload video</button><small>MP4, MOV or WebM · Up to 150 MB</small></div>
               <div class="overlay" id="overlay" tabindex="0" aria-label="Caption placement. Drag or use arrow keys."></div>
+              <div id="overlay-placement" class="overlay-placement" aria-label="Overlay placement" hidden></div>
             </div>
           </div>
           <div id="foreground-status" class="foreground-status" hidden><span id="foreground-message" role="status"></span> <button id="foreground-retry" type="button" class="link-button" hidden>Retry</button></div>
@@ -94,7 +103,7 @@
             </div>
           </div>
           <div class="timeline-body">
-            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span></div>
+            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span><span>Overlays</span></div>
             <div id="timeline-scroll" class="timeline-scroll">
               <div id="timeline-track" class="timeline-track">
                 <div class="timeline-scale" id="timeline-scale"></div>
@@ -104,15 +113,15 @@
                 <div class="timeline-lane wave-lane"><svg id="waveform" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true"><path id="waveform-path"></path></svg></div>
                 <span class="timeline-marker" id="timeline-marker"></span>
                 <div class="timeline-lane" id="timeline-effects" aria-label="Video effect clips"></div>
+                <div class="timeline-lane" id="timeline-overlays" aria-label="Overlay clips"></div>
               </div>
             </div>
           </div>
         </section>
       </section>
-      <div id="job-status" class="job-status" aria-live="polite"></div>
     </main>
     <input type="file" id="file" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden>
-    <input type="file" id="srt-file" accept=".srt,text/plain" hidden>
+    <input type="file" id="srt-file" accept=".srt,.txt,text/plain" hidden>
     <dialog id="dialog"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>
     <div id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/web/main.mjs"></script>

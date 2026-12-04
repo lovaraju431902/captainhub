@@ -1,15 +1,22 @@
 import React from 'react';
-import {AbsoluteFill, OffthreadVideo, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {videoLook} from '../../shared/video-effects.mjs';
 
 export type VideoEffectClip = { id: string; type: string; start: number; end: number };
-export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean}> = ({clips, mask}) => {
-  const frame = useCurrentFrame();
+export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]}> =
+({clips, mask, sourceFps, ranges}) => {
+  let frame = useCurrentFrame();
+  for (const [start, end] of ranges) {
+    if (frame < end - start) { frame += start; break; }
+    frame -= end - start;
+  }
   const {width,height,fps} = useVideoConfig();
   const look = videoLook(clips,frame*1000/fps,width,height,mask);
+  const picture = Math.floor(frame * sourceFps / fps);
+  const file = 'effects-frames/' + String(picture).padStart(6, '0') + (mask ? '.png' : '.jpg');
   return <AbsoluteFill style={{background:look.background}}>
     <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
-      <OffthreadVideo muted src={staticFile('effects-source.mp4')} style={{
+      <Img key={picture} src={staticFile(file)} style={{
         width:'100%',height:'100%',objectFit:'cover',...look.media,
       }}/>
     </div>

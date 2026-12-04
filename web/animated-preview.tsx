@@ -1,11 +1,13 @@
 import React, {useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import { CaptionLayer, CaptionLayerProps } from '../template/src/CaptionLayer';
-import { loadFonts } from '../template/src/engine/fonts';
+import { loadCaptionFonts, loadFonts } from '../template/src/engine/fonts';
 
 const fonts = import.meta.glob('../fonts/*.ttf', { eager: true, import: 'default', query: '?url' }) as Record<string, string>;
 const fontUrl = (file: string) => fonts['../fonts/' + file];
 export const loadRegionalPreviewFonts = (text: string) => loadFonts({} as CaptionLayerProps['style'], text, fontUrl);
+export const loadFontPickerFaces = (faces: ReturnType<typeof import('../shared/fonts.mjs').fontChoice>[]) =>
+  loadFonts({faces} as unknown as CaptionLayerProps['style'], '', fontUrl);
 
 type Animation = Omit<CaptionLayerProps, 'width' | 'height' | 'fps' | 'frame' | 'motionFrame' | 'reducedMotion'>;
 
@@ -35,8 +37,7 @@ export function mountAnimatedPreview(element: HTMLElement | ShadowRoot, onError:
         loaded = false;
         lastFrame = -1;
         if (!next) { root.render(null); return; }
-        const text = next.captions.pages.flatMap(page => page.words.map(word => word.text)).join(' ');
-        loadFonts(next.style, text, fontUrl).then(() => {
+        loadCaptionFonts(next.style, next.captions, fontUrl).then(() => {
           if (props !== next) return;
           loaded = true;
           paint();

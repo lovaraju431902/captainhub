@@ -43,19 +43,19 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     }))
   }
   function renderPanel() {
-    const cards = items => items.map(([id,label]) => {
+    const cards = (items, offset = 0) => items.map(([id,label], index) => {
       const look = videoLook([{type:id,start:0,end:1000}],500,68,96)
       const box = look.viewport
       return '<button type="button" class="video-effect-card" data-add-effect="' + id + '"><span class="effect-art" style="background:' + look.background + '">' +
         '<span class="effect-card-frame" style="left:' + box.left + ';top:' + box.top + ';width:' + box.width + ';height:' + box.height + ';border-radius:' + box.borderRadius + ';box-shadow:' + box.boxShadow + ';transform:' + box.transform + '">' +
-        '<img src="/reel.jpg" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
+        '<img src="/editor-portraits/' + ((index + offset) % 6) + '.webp" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
         (look.overlay ? '<span class="effect-art-tint" style="background:' + look.overlay + ';opacity:' + look.opacity + '"></span>' : '') +
         (look.grain ? '<span class="effect-grain" style="opacity:' + look.grain.opacity + ';background-size:' + look.grain.backgroundSize + '"></span>' : '') +
         (look.bars ? '<span class="effect-art-bars" style="--bar:' + look.bars * 100 + '%"></span>' : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
     panel.innerHTML = '<div class="video-effects-panel"><h3>Layouts</h3><p>Add a five-second layout at the playhead.</p><div class="video-effect-grid">' + cards(layouts) +
-      '</div><h3>Video effects</h3><p>Add at the playhead. Drag clips to move them or drag an edge to trim.</p><div class="video-effect-grid">' + cards(videoEffects) +
+      '</div><h3>Video effects</h3><p>Add at the playhead. Drag clips to move them or drag an edge to trim.</p><div class="video-effect-grid">' + cards(videoEffects, 2) +
       '</div>' + (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
       '"></label><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') + '</div>'

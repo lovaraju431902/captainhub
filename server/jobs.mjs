@@ -1,15 +1,17 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { cloudCaptions, localCaptions, localTelugu } from './config.mjs'
+import { cloudCaptions, foregroundMaskVersion, localCaptions, localTelugu } from './config.mjs'
 import { db } from './db.mjs'
 import { download, remove, store } from './storage.mjs'
-import { AppError, addCaptionAudio, burn, createForeground, inScratch, renderVideoEffects, transcribe, translate } from './media.mjs'
+import { AppError, burn, createForeground, inScratch, transcribe, translate } from './media.mjs'
 import { documentSchema, romanizedAudio, wordsFromText } from '../shared/captions.mjs'
-import { usesForeground } from '../shared/styles.mjs'
-import { captionSoundEvents, defaultCaptionSound } from '../shared/caption-sounds.mjs'
+import { usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
+import { defaultCaptionSound } from '../shared/caption-sounds.mjs'
+import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 
-export const completedForeground = (projectId) => db.job.findFirst({
-  where: { projectId, type: 'foreground', state: 'done' }, orderBy: { createdAt: 'desc' },
+export const foregroundJob = (projectId, states = ['done'], client = db) => client.job.findFirst({
+  where: { projectId, type: 'foreground', input: { equals: { maskVersion: foregroundMaskVersion } }, state: { in: states } },
+  orderBy: { createdAt: 'desc' },
 })
 
 const leaseMs = 90_000
@@ -32,51 +34,51 @@ async function saveMedia(job, file, suffix, finish) {
   }
 }
 
-async function execute(job, finish) {
+async function execute(job, finish, publish, signal) {
   const project = job.project
   if (job.type === 'foreground') {
     await inScratch(async folder => {
       const input = path.join(folder, 'input.mp4')
       const output = path.join(folder, 'foreground.mp4')
-      await download(project.mediaKey, input)
+      await download(project.mediaKey, input, signal)
       await createForeground(input, output)
       await saveMedia(job, output, '-foreground', finish)
     })
     return
   }
-  const { revision, trackId, target, language, replaceTrackId } = job.input
+  const { revision, trackId, target, replaceTrackId } = job.input
+  const romanized = target && Object.hasOwn(romanizedAudio, target.name) ? romanizedAudio[target.name] : undefined
+  const language = job.input.language || romanized
   const document = project.document
   let resultTrackId = job.type === 'translate' ? job.id : document.tracks[0].id
   let provider
   const active = document.tracks.find(track => track.id === trackId)
   if (project.revision !== revision || !active) throw new AppError(409, 'The project changed. Save it and run this action again.')
   if (job.type === 'translate') {
-    const cues = await translate(active.cues, target.label, wordsFromText)
+    const cues = await translate(active.cues, target.label, wordsFromText, {romanized})
     document.tracks.push({ id: job.id, label: target.name, cues })
   } else {
     await inScratch(async folder => {
       const input = path.join(folder, 'input.mp4')
-      await download(project.mediaKey, input)
+      if (job.type === 'export') publish('source', 1)
+      await download(project.mediaKey, input, signal)
       if (job.type === 'transcribe') {
-        const generate = async local => {
-          const { cues, romanizedCues } = await transcribe(input, folder, project, language, { local, romanize: local && Boolean(target) })
-          if (target && !romanizedCues && cues.length > 300) throw new AppError(422, 'Automatic translation supports up to 300 cues. Generate captions in the spoken language first.')
-          const translated = target && (romanizedCues || await translate(cues, target.label, wordsFromText))
-          return { cues, translated, provider: local ? 'local' : 'cloud' }
-        }
-        const localTarget = !target || (language && romanizedAudio[target.name] === language)
-        const preferLocal = !cloudCaptions || Boolean(localTarget && language === 'te' && localTelugu)
-        const generated = await generate(preferLocal).catch(async error => {
-          if (preferLocal || !localCaptions || !localTarget || !(error instanceof AppError) || error.status < 500) throw error
+        const generate = local => transcribe(input, folder, project, language, {local, romanize:local && Boolean(romanized)})
+        const sameLanguage = Boolean(romanized && romanized === language)
+        const localAvailable = localCaptions || (language === 'te' && localTelugu)
+        provider = cloudCaptions ? 'cloud' : 'local'
+        const { cues, romanizedCues } = await generate(!cloudCaptions).catch(async error => {
+          if (!cloudCaptions || !localAvailable || target || !(error instanceof AppError) || error.status < 500) throw error
           try {
+            provider = 'local'
             return await generate(true)
           } catch (localError) {
             if (!(localError instanceof AppError)) throw localError
             throw new AppError(error.status, error.message + ' ' + localError.message)
           }
         })
-        const { cues, translated } = generated
-        provider = generated.provider
+        if (target && !romanizedCues && cues.length > 300) throw new AppError(422, 'Automatic translation supports up to 300 cues. Generate captions in the spoken language first.')
+        const translated = target && (romanizedCues || await translate(cues, target.label, wordsFromText, {romanized, sameLanguage}))
         document.tracks[0] = { ...document.tracks[0], cues }
         document.captionSound ??= defaultCaptionSound
         if (translated) {
@@ -89,18 +91,26 @@ async function execute(job, finish) {
         return
       }
       const output = path.join(folder, 'output.mp4')
-      let foreground
-      if (usesForeground(document.style)) {
-        foreground = path.join(folder, 'foreground.mp4')
-        const mask = await completedForeground(project.id)
-        if (mask?.result?.key) await download(mask.result.key, foreground)
-        else await createForeground(input, foreground)
+      const foregroundNeeded = trackUsesForeground(document.style,active.cues)
+      const captionsNeeded = hasCanvasArtwork(document.canvas) || (!document.style.hidden && active.cues.length && usesAnimatedStyle(document.style, active.cues))
+      const captionStart = foregroundNeeded ? 17 : 6
+      const encodeStart = captionsNeeded ? 65 : captionStart
+      const ranges = { captions: [captionStart, 65], encoding: [encodeStart, 96] }
+      const report = (stage, fraction) => {
+        const [start, end] = ranges[stage]
+        publish(stage, start + (end - start) * Math.max(0, Math.min(1, fraction)))
       }
-      const scene = await renderVideoEffects(input, folder, project, document.videoEffects, foreground)
-      const sounds = document.style.hidden ? [] : captionSoundEvents(active.cues, document.captionSound, project.durationMs)
-      const rendered = sounds.length ? path.join(folder, 'captioned.mp4') : output
-      await burn(scene.input, rendered, folder, project, document.style, active.cues, scene.foreground)
-      if (sounds.length) await addCaptionAudio(rendered, input, output, folder, sounds, project.durationMs)
+      let foreground
+      if (foregroundNeeded) {
+        publish('foreground', 6)
+        foreground = path.join(folder, 'foreground.mp4')
+        const mask = await foregroundJob(project.id)
+        if (mask?.result?.key) await download(mask.result.key, foreground, signal)
+        else await createForeground(input, foreground, signal)
+      }
+      await burn(input, output, folder, project, document.style, active.cues, foreground, report, job.input.resolution, signal, document.canvas)
+      signal?.throwIfAborted()
+      publish('storage', 98)
       await saveMedia(job, output, '', finish)
     })
   }
@@ -131,11 +141,43 @@ export async function runJob(id, types) {
     return
   }
   const owned = () => ({ id, state: 'running', leaseToken, leaseUntil: { gt: new Date() } })
+  const startedAt = new Date().toISOString()
+  let progress
+  let baseline
+  let msPerPercent
+  let lastUpdate = 0
+  let writes = Promise.resolve()
+  const publish = (stage, percent) => {
+    const now = Date.now()
+    const next = Math.max(progress?.percent ?? 0, Math.round(percent))
+    if (stage === progress?.stage && (next === progress.percent || now - lastUpdate < 900)) return
+    if (stage !== progress?.stage) {
+      baseline = { percent: next, at: now }
+      msPerPercent = undefined
+    }
+    const gained = next - baseline.percent
+    const measuredMs = now - baseline.at
+    if (gained >= 2 && measuredMs >= 2000) {
+      const sample = measuredMs / gained
+      msPerPercent = msPerPercent === undefined ? sample : msPerPercent * .65 + sample * .35
+      baseline = { percent: next, at: now }
+    }
+    lastUpdate = now
+    const etaMs = msPerPercent === undefined ? undefined : Math.round(msPerPercent * (100 - next))
+    progress = { stage, percent: next, startedAt, ...(etaMs === undefined ? {} : { etaMs, estimatedAt: now }) }
+    const snapshot = progress
+    writes = writes.then(() => db.job.updateMany({ where: owned(), data: { result: { progress: snapshot } } }))
+      .catch(error => console.error('Could not persist export progress:', error.message))
+  }
   const heartbeat = setInterval(() => {
     void db.job.updateMany({ where: owned(), data: { leaseUntil: new Date(Date.now() + leaseMs) } })
       .catch(error => console.error('Job heartbeat failed:', error.message))
   }, leaseMs / 3).unref()
+  const cancellation = types.includes('export') ? new AbortController() : null
+  let cancellationCheck
   const finish = async (result, client = db) => {
+    await writes
+    if (progress) result = { ...result, progress: { stage: 'done', percent: 100, startedAt } }
     const finished = await client.job.updateMany({
       where: owned(), data: { state: 'done', result, leaseToken: null, leaseUntil: null },
     })
@@ -143,15 +185,40 @@ export async function runJob(id, types) {
   }
   try {
     const job = await db.job.findFirst({ where: owned(), include: { project: true } })
-    if (job) await execute(job, finish)
+    if (job?.type === 'export') {
+      let checking = false
+      cancellationCheck = setInterval(async () => {
+        if (checking || cancellation.signal.aborted) return
+        checking = true
+        try {
+          if (!await db.job.findFirst({ where: owned(), select: { id: true } })) cancellation.abort(new LostLease())
+        } catch (error) {
+          console.error('Could not check export cancellation:', error.message)
+        } finally {
+          checking = false
+        }
+      }, 2000).unref()
+    }
+    if (job) await execute(job, finish, publish, job.type === 'export' ? cancellation.signal : undefined)
   } catch (error) {
-    if (error instanceof LostLease) return
+    if (error instanceof LostLease || cancellation?.signal.aborted) return
     if (!(error instanceof AppError)) console.error('Caption job failed:', error.stderr || error.message)
+    await writes
+    const exportErrors = {
+      source: 'The source video could not be loaded. Check that it plays in the editor, then try again.',
+      foreground: 'Foreground detection failed. Try again or choose a template that keeps captions in front.',
+      effects: 'The video effects could not be rendered. Try again, or temporarily remove the effects.',
+      captions: 'The animated captions could not be rendered. Try again or choose another template.',
+      encoding: 'The video could not be encoded. Try again after checking the render worker.',
+      audio: 'Caption sounds could not be mixed. Try again or turn caption sounds off.',
+      storage: 'The rendered video could not be saved. Check your storage connection and try again.',
+    }
     await db.job.updateMany({
       where: owned(), data: { state: 'failed', leaseToken: null, leaseUntil: null,
-        error: error instanceof AppError ? error.message : 'Processing failed. Check that the file format and service configuration are supported.' },
+        error: error instanceof AppError ? error.message : exportErrors[progress?.stage] || 'Processing failed. Check that the file format and service configuration are supported.' },
     })
   } finally {
+    clearInterval(cancellationCheck)
     clearInterval(heartbeat)
   }
 }

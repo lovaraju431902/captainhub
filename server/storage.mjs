@@ -54,10 +54,11 @@ export async function remove(key) {
   if (client) await client.send(new DeleteObjectCommand(object(key)))
   else await unlink(objectPath(key)).catch(error => { if (error.code !== 'ENOENT') throw error })
 }
-export async function download(key, file) {
+export async function download(key, file, signal) {
+  signal?.throwIfAborted()
   if (!client || await hasLocalObject(key)) return copyFile(objectPath(key), file)
-  const { Body } = await client.send(new GetObjectCommand({ ...object(key), ...encryption }))
-  await pipeline(Body, createWriteStream(file))
+  const { Body } = await client.send(new GetObjectCommand({ ...object(key), ...encryption }), { abortSignal: signal })
+  await pipeline(Body, createWriteStream(file), { signal })
 }
 
 export async function serve(req, res, key) {

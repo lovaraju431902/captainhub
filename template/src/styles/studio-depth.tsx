@@ -17,9 +17,12 @@ const Big: React.FC<BigProps> = ({st, f, big, frame}) => {
   const text = movement === 'rise' ? cue.text : cue.text.toUpperCase();
   const font = fontWithGlyphs(config.bigFont ?? st.font, text);
   const spacing = movement === 'arc' ? 0.045 : -0.012;
-  const fit = fitTo(text, font, (config.bigWidth ?? 93) * f.W / 100, Math.min(f.H * 0.25, f.W * 0.25), spacing);
-  const cx = f.W / 2;
-  const cy = f.H * (config.bigY ?? 30) / 100;
+  const fit = fitTo(text, font, (config.bigWidth ?? 93) * f.W / 100, Math.min(f.H * 0.29, f.W * 0.34), spacing);
+  const x = (50 + (cue.offset?.x ?? 0)) * f.W / 100;
+  const y = ((config.bigY ?? 30) + (cue.offset?.y ?? 0)) * f.H / 100;
+  const margin = fit.w / 2 + f.W * .03;
+  const cx = Math.max(margin, Math.min(f.W - margin, x));
+  const cy = Math.max(fit.cap * .9, Math.min(f.H - fit.cap * .9, y));
   const box: WordBox = {i: 0, text, font, fs: fit.fs, ls: spacing, left: cx - fit.w / 2, w: fit.w, cx, line: 0, baseline: cy + fit.cap / 2};
   const start = toF(cue.startMs, f.fps);
   const end = Math.max(start + 1, toF(cue.endMs, f.fps));

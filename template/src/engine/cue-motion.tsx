@@ -10,7 +10,7 @@ const shaped = (prefs: CueTransitions) => prefs.in === 'arc' || prefs.in === 'wa
 
 export function layerMotion(pose: Pose, size: number, rtl = false, steps = 0): React.CSSProperties | undefined {
   if (pose === identity) return undefined;
-  const reveal = steps ? Math.ceil(steps * pose.reveal) / steps : pose.reveal;
+  const reveal = steps && !pose.smoothReveal ? Math.ceil(steps * pose.reveal) / steps : pose.reveal;
   const clipped = (1 - reveal) * 100;
   return {
     opacity: pose.opacity,

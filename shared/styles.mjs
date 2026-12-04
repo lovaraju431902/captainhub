@@ -37,7 +37,7 @@ import terminal from '../styles/terminal.json' with { type: 'json' }
 import ticket from '../styles/ticket.json' with { type: 'json' }
 import title from '../styles/title.json' with { type: 'json' }
 import whisper from '../styles/whisper.json' with { type: 'json' }
-import { fontChoice } from './fonts.mjs'
+import { fontChoice, uploadedFontChoice } from './fonts.mjs'
 import { referencePresets, arrangeReferenceRows } from './reference-styles.mjs'
 import { regionalPresets } from './regional.mjs'
 import { hookPresets } from './hook-styles.mjs'
@@ -105,12 +105,25 @@ export const catalog = [
     style: uiStyle(preset, id),
   })),
 ]
-export const nativePosition = style => ({ x: definitions[style.preset]?.position.x ?? 50, y: definitions[style.preset]?.position.y ?? 76 })
-export const cuePosition = (cue, style) => style.preset && !cue.positionOverride ? nativePosition(style) : { x: cue.x, y: cue.y }
+const templateById = new Map(catalog.map(preset=>[preset.id,preset.style]))
+export function captionStyleFor(style,cue) {
+  const template = templateById.get(cue?.template)
+  if (!template) return style
+  const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','useUploadedFont']
+    .filter(key=>style[key]!==undefined).map(key=>[key,style[key]]))
+  if (style.background==='solid') preserved.backdrop=style.backdrop
+  return {...template,...preserved}
+}
+export const trackUsesForeground = (style,cues) => !style.hidden && cues.some(cue=>usesForeground(captionStyleFor(style,cue)))
+export const nativePosition = () => ({ x: 50, y: 50 })
+export const cuePosition = cue => {
+  const oldDefault = cue.x === 50 && [50, 73, 76].includes(cue.y)
+  return (cue.positionOverride ?? !oldDefault) ? { x: cue.x, y: cue.y } : nativePosition()
+}
 
-export const usesAnimatedStyle = (style, cues) => Boolean(style.preset || style.transition || style.motion || style.effect || style.lines ||
+export const usesAnimatedStyle = (style, cues) => Boolean(style.preset || style.transition || style.motion || style.effect || style.lines || style.useUploadedFont ||
   style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
-  cues?.some(({transitions}) => !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word))
+  cues?.some(({transitions,template}) => template || !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word))
 
 export function captionSize(style, { width, height }) {
   const autoScale = width < height && (style.preset ? !style.overrides?.includes('size') : style.size === defaultStyle.size)
@@ -130,7 +143,8 @@ function rendererStyle(style, video) {
     position: { x: 50, y: 76, marginX: 5 }, recipe: { unit: 'page', emphasis: { scale: 1 }, upcoming: { opacity: 1 } } }
   const { variants: unused, ...base } = definitions[style.preset] || plain
   const overrides = new Set(style.preset ? style.overrides : styleFields)
-  const result = { ...base, studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100 } }
+  const result = { ...base, position: { ...base.position, ...nativePosition() },
+    studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100 } }
   result.size = captionSize({ ...style, scale: 100 }, video)
   if (overrides.has('uppercase')) result.case = style.uppercase ? 'upper' : 'sentence'
   if (style.caseMode) {
@@ -140,6 +154,7 @@ function rendererStyle(style, video) {
   if (overrides.has('font') || overrides.has('bold')) {
     result.font = fontChoice(style.font, style.bold)
   }
+  if (style.useUploadedFont && style.uploadedFont) result.font = uploadedFontChoice(style.uploadedFont)
   if (overrides.has('color')) result.color = style.color
   if (overrides.has('highlight')) {
     result.activeColor = style.highlight
@@ -169,12 +184,12 @@ function rendererStyle(style, video) {
   if (style.background === 'none') delete result.studio.backdrop
   if (style.lines) result.studio.lines = style.lines
   if (style.lineTypography) result.studio.lineTypography = style.lineTypography.map(row => row && ({
-    ...row, font: row.font ? fontChoice(row.font, style.bold) : undefined,
+    ...row, font: row.useUploadedFont && style.uploadedFont ? uploadedFontChoice(style.uploadedFont) : row.font ? fontChoice(row.font, style.bold) : undefined,
   }))
   if (base.reference) {
     result.reference = { ...base.reference, rows: base.reference.rows.map((row, index) => ({
       ...row,
-      ...(overrides.has('font') ? { font: result.font } : {}),
+      ...((overrides.has('font') || (style.useUploadedFont && style.uploadedFont)) ? { font: result.font } : {}),
       ...(style.caseMode ? { case: undefined } : overrides.has('uppercase') ? { case: style.uppercase ? 'upper' : undefined } : {}),
       ...(overrides.has('color') && index !== base.reference.focus ? { color: style.color } : {}),
       ...(overrides.has('highlight') && index === base.reference.focus ? { color: style.highlight, gradient: undefined } : {}),
@@ -223,21 +238,50 @@ export function captionWords(cue, style) {
   }
   return words
 }
-export function compositionFor(cues, style, video) {
+export function compositionFor(cues, style, video, { foreground = true } = {}) {
+  if (cues.some(cue=>cue.template)) {
+    const result = compositionFor([],style,video,{foreground})
+    const groups = new Map()
+    const sequence = [...cues].sort((a,b)=>a.start-b.start||a.end-b.end).map(cue=>{
+      const key = cue.template || ''
+      if (!groups.has(key)) groups.set(key,{index:groups.size,cues:[]})
+      const group = groups.get(key)
+      group.cues.push({...cue,template:undefined})
+      return {startMs:cue.start,endMs:cue.end,section:group.index}
+    })
+    result.captions.sequence = sequence
+    result.captions.sections = [...groups].map(([template,group])=>{
+      const section = compositionFor(group.cues,captionStyleFor(style,{template}),video,{foreground})
+      return {style:section.style,captions:section.captions}
+    })
+    return result
+  }
   const preset = rendererStyle(style, video)
+  const separateHeadline = preset.anim?.type === 'studio-depth'
+  const big = preset.behind?.enabled && (foreground || !separateHeadline) ? [] : undefined
   const pages = [...cues].sort((a, b) => a.start - b.start || a.end - b.end).flatMap(cue => {
-    const words = captionWords(cue, style)
+    let words = captionWords(cue, style)
     if (!words.length) return []
-    const position = cuePosition(cue, style)
-    return [{ startMs: cue.start, endMs: cue.end, words, transitions: cue.transitions, offset: { x: position.x - (preset.position.x ?? 50), y: position.y - preset.position.y } }]
+    const position = cuePosition(cue)
+    const timing = { startMs: cue.start, endMs: cue.end, transitions: cue.transitions,
+      offset: { x: position.x - (preset.position.x ?? 50), y: position.y - preset.position.y } }
+    if (big) {
+      const candidates = words.map((word, index) => ({ ...word, index,
+        token: word.text.replace(/^[^\p{L}\p{M}\p{N}$₹€£]+|[^\p{L}\p{M}\p{N}%]+$/gu, ''),
+      })).filter(word => word.token)
+      const marked = candidates.filter(word => word.emphasis)
+      const ranked = marked.length ? marked : candidates.sort((a, b) => Array.from(b.token).length - Array.from(a.token).length)
+      const chosen = ranked.slice(0, preset.behind.maxBigWords ?? 1).sort((a, b) => a.startMs - b.startMs)
+      if (chosen.length) {
+        big.push({ ...timing, text:chosen.map(word => word.token).join(' '), color:chosen[0].color, front:!usesForeground(style) })
+        if (separateHeadline) {
+          const headlineWords = new Set(chosen.map(word => word.index))
+          words = words.filter((_, index) => !headlineWords.has(index))
+        }
+      }
+    }
+    return words.length ? [{ ...timing, words }] : []
   })
-  const big = preset.behind?.enabled ? pages.flatMap(page => {
-    const marked = page.words.filter(word => word.emphasis)
-    const count = preset.behind.maxBigWords ?? 1
-    const candidates = marked.length ? marked : [...page.words].sort((a, b) => b.text.length - a.text.length).slice(0, count)
-    const text = candidates.slice(0, count).sort((a, b) => a.startMs - b.startMs).map(word => word.text.replace(/^[^\p{L}\p{M}\p{N}$₹€£]+|[^\p{L}\p{M}\p{N}%]+$/gu, '')).filter(Boolean).join(' ')
-    return text ? [{ text, startMs: page.startMs, endMs: page.endMs, front: !usesForeground(style), color: candidates[0]?.color, offset: page.offset, transitions: page.transitions }] : []
-  }) : undefined
   return { style: preset, layer: 'all', captions: { version: 1, video, style: preset.name, pages, big, studio: true } }
 }
 

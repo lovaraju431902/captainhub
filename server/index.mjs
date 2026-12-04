@@ -5,12 +5,15 @@ import { mkdir, unlink } from 'node:fs/promises'
 import { z } from 'zod'
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 import { auth, db, postgres } from './db.mjs'
-import { baseURL, cloudCaptions, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
+import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
 import { AppError, audioPeaks, inScratch, normalize } from './media.mjs'
 import { download, remove, serve, store } from './storage.mjs'
-import { completedForeground, startWorker } from './jobs.mjs'
-import { defaultStyle, documentSchema, languages, romanizedAudio, toSrt } from '../shared/captions.mjs'
+import { foregroundJob, startWorker } from './jobs.mjs'
+import { defaultStyle, documentSchema, languages, offlineRomanization, romanizedAudio, toSrt } from '../shared/captions.mjs'
 import { projectPagePattern } from '../shared/project-route.mjs'
+import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
+import { catalog } from '../shared/styles.mjs'
+import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 
 const app = express()
 app.disable('x-powered-by')
@@ -19,9 +22,10 @@ const uploadFolder = path.join(runtime, 'uploads')
 await mkdir(uploadFolder, { recursive: true })
 const upload = multer({ dest: uploadFolder, limits: { fileSize: maxUpload, files: 1, fields: 1, fieldSize: 512 } })
 const titleSchema = z.string().trim().min(1).max(100)
+const projectSchema = z.object({ title: titleSchema, preset: z.enum(catalog.map(style => style.id)).optional() })
 const updateSchema = z.object({ revision: z.number().int().nonnegative(), title: titleSchema, document: documentSchema })
 const captionOptions = z.object({
-  language: z.string().regex(/^[a-z]{2}$/).optional(),
+  language: z.string().regex(/^[a-z]{2,3}$/).optional(),
   target: z.string().trim().min(2).max(80).optional(),
 }).strict()
 const jobSchema = z.object({
@@ -30,6 +34,7 @@ const jobSchema = z.object({
   trackId: z.string().min(1).max(64),
   ...captionOptions.shape,
   regenerate: z.boolean().optional(),
+  resolution: z.enum(Object.keys(exportResolutions)).optional(),
 })
 const packed = project => {
   const { mediaKey, userId, ...data } = project
@@ -38,14 +43,23 @@ const packed = project => {
 const publicJob = job => ({
   id: job.id, state: job.state, type: job.type, error: job.error,
   ...(job.type === 'transcribe' ? { language: job.input.language, target: job.input.target?.name, provider: job.result?.provider, regenerate: job.input.regenerate } : {}),
-  trackId: job.result?.trackId, download: job.type === 'export' && job.result?.key ? `/api/projects/${job.projectId}/jobs/${job.id}/download` : undefined,
+  trackId: job.result?.trackId,
+  ...(job.type === 'export' ? {
+    resolution: job.input.resolution,
+    cancel: ['queued', 'running'].includes(job.state) ? `/api/projects/${job.projectId}/jobs/${job.id}/cancel` : undefined,
+    createdAt: job.createdAt,
+    finishedAt: ['done', 'failed', 'cancelled'].includes(job.state) ? job.updatedAt : undefined,
+    progress: job.result?.progress,
+    download: job.state === 'done' && job.result?.key ? `/api/projects/${job.projectId}/jobs/${job.id}/download` : undefined,
+  } : {}),
 })
 const captionTarget = name => ({ name, label: languages.find(([label]) => label === name)?.[1] || name })
 function checkCaptionProvider({ language, target }) {
   if (cloudCaptions) return
+  language ||= Object.hasOwn(romanizedAudio, target) ? romanizedAudio[target] : undefined
   const supported = localCaptions || (language === 'te' && localTelugu)
   if (!supported) throw new AppError(503, 'Caption generation needs an OpenAI key or a local speech model.')
-  if (target && (!language || romanizedAudio[target] !== language)) {
+  if (target && (!offlineRomanization.has(language) || romanizedAudio[target] !== language)) {
     throw new AppError(422, 'Choose the matching spoken language for romanized captions, or choose Same as the audio. Other translations require OpenAI.')
   }
 }
@@ -91,17 +105,34 @@ app.use('/api', async (req, res, next) => {
 app.get('/api/projects', async (req, res) => {
   const projects = await db.project.findMany({
     where: { userId: req.user.id }, orderBy: { updatedAt: 'desc' },
-    select: { id: true, title: true, updatedAt: true, durationMs: true },
+    select: { id: true, title: true, updatedAt: true, durationMs: true, mediaKey: true },
   })
-  res.json(projects)
+  res.json(projects.map(({mediaKey,...project})=>({...project,hasMedia:Boolean(mediaKey)})))
+})
+app.get('/api/exports', async (req, res) => {
+  const after = z.string().uuid().optional().parse(req.query.after)
+  const where = { type: 'export', project: { userId: req.user.id } }
+  if (after && !await db.job.findFirst({ where: { ...where, id: after }, select: { id: true } })) {
+    throw new AppError(404, 'Export history changed. Reopen Your exports.')
+  }
+  const jobs = await db.job.findMany({
+    where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
+    ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+    include: { project: { select: { title: true } } },
+  })
+  res.json({
+    exports: jobs.slice(0, 20).map(job => ({ ...publicJob(job), title: job.project.title })),
+    next: jobs.length > 20 ? jobs[19].id : null,
+  })
 })
 app.post('/api/projects', async (req, res) => {
-  const title = titleSchema.parse(req.body.title)
+  const { title, preset } = projectSchema.parse(req.body)
+  const style = catalog.find(item => item.id === preset)?.style ?? defaultStyle
   const project = await db.$transaction(async tx => {
     if (await tx.project.count({ where: { userId: req.user.id } }) >= 25) throw new AppError(429, 'Your workspace can hold 25 projects.')
     return tx.project.create({ data: {
       title, userId: req.user.id,
-      document: { style: defaultStyle, tracks: [{ id: 'original', label: 'Original', cues: [] }] },
+      document: { style, tracks: [{ id: 'original', label: 'Original', cues: [] }] },
     } })
   })
   res.status(201).json(packed(project))
@@ -184,20 +215,17 @@ app.post('/api/projects/:id/foreground', async (req, res) => {
   const project = await requireProject(req)
   if (!project.mediaKey) throw new AppError(422, 'Upload a video first.')
   const job = await db.$transaction(async tx => {
-    const existing = await tx.job.findFirst({
-      where: { projectId: project.id, type: 'foreground', state: { in: ['queued', 'running', 'done'] } },
-      orderBy: { createdAt: 'desc' },
-    })
+    const existing = await foregroundJob(project.id, ['queued', 'running', 'done'], tx)
     if (existing) return existing
     if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
     await checkJobCapacity(tx, req.user.id)
-    return tx.job.create({ data: { projectId: project.id, type: 'foreground', input: {} } })
+    return tx.job.create({ data: { projectId: project.id, type: 'foreground', input: { maskVersion: foregroundMaskVersion } } })
   })
   res.status(job.state === 'done' ? 200 : 202).json(publicJob(job))
 })
 app.get('/api/projects/:id/foreground/video', async (req, res) => {
   const project = await requireProject(req)
-  const job = await completedForeground(project.id)
+  const job = await foregroundJob(project.id)
   if (!job?.result?.key) throw new AppError(404, 'Foreground detection is not ready.')
   await serve(req, res, job.result.key)
 })
@@ -239,7 +267,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   const track = project.document.tracks.find(item => item.id === input.trackId)
   if (input.revision !== project.revision) throw new AppError(409, 'Save your edits before starting this job.')
   if (!track) throw new AppError(404, 'Subtitle track not found.')
-  if (input.type !== 'transcribe' && !track.cues.length) throw new AppError(422, 'Add captions first.')
+  if (input.type !== 'transcribe' && !track.cues.length && !(input.type==='export' && hasCanvasArtwork(project.document.canvas))) throw new AppError(422, 'Add captions first.')
   if (input.type !== 'translate' && !project.mediaKey) throw new AppError(422, 'Upload a video first.')
   if (input.type === 'translate' && !cloudCaptions) throw new AppError(503, 'Translation between languages requires OpenAI to be configured.')
   if (input.type === 'transcribe') checkCaptionProvider(input)
@@ -262,12 +290,23 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   const job = await db.$transaction(async tx => {
     await checkJobCapacity(tx, req.user.id)
     return tx.job.create({ data: { projectId: project.id, type: input.type, input: {
-      ...input, ...(target ? { target } : {}), ...(replaceTrackId ? { replaceTrackId } : {}),
+      ...input, ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
+      ...(target ? { target } : {}), ...(replaceTrackId ? { replaceTrackId } : {}),
     } } })
   })
   res.status(202).json(publicJob(job))
 })
 app.get('/api/projects/:id/jobs/:job', async (req, res) => res.json(publicJob(await requireJob(req, await requireProject(req)))))
+app.post('/api/projects/:id/jobs/:job/cancel', async (req, res) => {
+  const project = await requireProject(req)
+  const job = await requireJob(req, project)
+  if (job.type !== 'export') throw new AppError(404, 'Export not found.')
+  await db.job.updateMany({
+    where: { id: job.id, projectId: project.id, state: { in: ['queued', 'running'] } },
+    data: { state: 'cancelled', leaseToken: null, leaseUntil: null, dispatchAfter: null, error: null },
+  })
+  res.json(publicJob(await requireJob(req, project)))
+})
 app.get('/api/projects/:id/jobs/:job/download', async (req, res) => {
   const job = await requireJob(req, await requireProject(req))
   if (job.type !== 'export' || job.state !== 'done' || !job.result?.key) throw new AppError(404, 'Export not found.')
@@ -277,6 +316,7 @@ app.get('/api/projects/:id/jobs/:job/download', async (req, res) => {
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.' }))
 app.use(express.static(path.join(root, 'dist')))
 app.get(['/studio', projectPagePattern], (req, res) => res.sendFile(path.join(root, 'dist', 'studio.html')))
+app.get('/projects', (req, res) => res.sendFile(path.join(root, 'dist', 'projects.html')))
 app.get('/', (req, res) => res.status(503).send('Build the Caption Studio frontend with npm run build.'))
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)

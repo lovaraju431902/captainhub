@@ -1,8 +1,9 @@
-import React, {useMemo} from 'react';
+import React, {useId, useMemo} from 'react';
 import {CaptionsFile, Layer, Style, f30, frameInfo, layoutPage, pageStyle, pageTimings, wordStates, Legible, legibilityFor, resolvePalette, Plate, Word, WordPaint, layerMotion, needsWordClock, WordClockContext, isRtl} from './engine';
 import {REGISTRY} from './styles';
 import {cueMotion} from '../../shared/caption-transitions.mjs';
 import {captionSettle} from '../../shared/caption-settle.mjs';
+import {canvasArtwork} from '../../shared/canvas-backgrounds.mjs';
 
 // These layouts combine a phrase into a single title or lyric graphic. Word timing needs individual glyph runs.
 const phraseOnly = new Set(['title','billboard','downbeat']);
@@ -10,7 +11,18 @@ const lyrics = new Set(['billboard', 'downbeat', 'chalkline', 'singalong']);
 
 export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: Layer; frame: number; motionFrame?: number; reducedMotion?: boolean; width: number; height: number; fps: number};
 
-export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: preset, layer, frame, motionFrame = frame, reducedMotion, width, height, fps}) => {
+export const CaptionLayer: React.FC<CaptionLayerProps> = props => {
+  const {captions,layer,frame,motionFrame=frame,width,height,fps}=props;
+  const canvasId = useId().replace(/[^a-z\d-]/gi,'');
+  const artwork = captions.canvas && (layer === 'all' || layer === 'front') ? canvasArtwork(captions.canvas,'canvas-'+canvasId,motionFrame*1000/fps,width/height) : '';
+  const entry = captions.sequence?.find(item => frame>=msFrame(item.startMs,fps) && frame<Math.max(msFrame(item.startMs,fps)+1,msFrame(item.endMs,fps)));
+  const section = entry && captions.sections?.[entry.section];
+  return <>
+    {artwork && <Plate f={frameInfo(width,height,fps)} responsive={captions.studio}><g transform={`scale(${width/100} ${height/100})`} dangerouslySetInnerHTML={{__html:artwork}}/></Plate>}
+    {section ? <CaptionPage {...props} {...section}/> : !captions.sequence && <CaptionPage {...props}/>}
+  </>;
+};
+const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, layer, frame, motionFrame = frame, reducedMotion, width, height, fps}) => {
   const st = useMemo(() => resolvePalette(preset, (captions as any).palette), [preset, captions]);
   const f = useMemo(() => frameInfo(width, height, fps), [width, height, fps]);
   const def = REGISTRY[st.anim?.type] ?? REGISTRY[st.name];
@@ -80,7 +92,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({captions, style: pres
     height*.16,isRtl(currentBig.text),currentBig.text.length) : undefined;
   return (
     <Plate f={f} mask={mask} responsive={captions.studio}>
-      {big.length > 0 && Big && st.behind?.enabled ? <g data-caption-big="" transform={[shift(currentBig?.offset), move(bigMotion.y * height * .11, bigMotion.scale, width / 2, height * (st.behind.bigY ?? 50) / 100)].filter(Boolean).join(' ')} opacity={enter * bigMotion.opacity} style={{filter: effect}}>
+      {big.length > 0 && Big && st.behind?.enabled ? <g data-caption-big="" transform={[st.anim?.type === 'studio-depth' ? undefined : shift(currentBig?.offset), move(bigMotion.y * height * .11, bigMotion.scale, width / 2, height * (st.behind.bigY ?? 50) / 100)].filter(Boolean).join(' ')} opacity={enter * bigMotion.opacity} style={{filter: effect}}>
         <g style={scaleStyle}>
         <g style={bigPose}>
         <WordPaint.Provider value={currentBig?.color ? [{text: currentBig.text, color: currentBig.color}] : []}>

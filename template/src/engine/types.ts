@@ -14,6 +14,10 @@ export type CaptionsFile = {
   studio?: boolean;
   pages: CPage[];
   big?: CBig[];
+  sequence?: {startMs:number;endMs:number;section:number}[];
+  sections?: {style:Style; captions:CaptionsFile}[];
+  canvas?: {background?: string; color?: string; backgroundImage?: {data:string}; overlay?: {data:string; x:number; y:number; size:number};
+    overlays?: {kind:string; image?:{data:string};text?:string;font?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string}[]};
   shots?: CShot[];
   subject?: CSubject[];
   /** Music styles: tempo, every beat and every bar start in ms (from scripts/beats.py). Absent when the audio has no clear pulse. */
@@ -21,7 +25,7 @@ export type CaptionsFile = {
   /** Hard cuts in the picture (ms, first frame of the new shot): no page straddles one. */
   cuts?: number[];
 };
-export type FontSpec = {family: string; file: string; weight: number; local?: string};
+export type FontSpec = {family: string; file: string; weight: number; local?: string; data?: string};
 export type LineTypography = {font?: FontSpec; scale?: number; caseMode?: 'original' | 'lower' | 'upper' | 'title'};
 export type ReferenceRow = {
   font: FontSpec; scale: number; color?: string; gradient?: string[]; gradientAcross?: boolean;

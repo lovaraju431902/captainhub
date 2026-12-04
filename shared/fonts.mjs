@@ -64,6 +64,7 @@ const files = {
   'Noto Sans Tirhuta': ['NotoSansTirhuta-Regular.ttf'],
 }
 export const typefaces = Object.keys(files)
+export const uploadedFontChoice = font => ({family:'Local Caption '+font.id,file:'',weight:400,data:font.data})
 export function fontChoice(name, bold = false) {
   const [regular, heavy] = files[name]
   const file = (bold && heavy) || regular

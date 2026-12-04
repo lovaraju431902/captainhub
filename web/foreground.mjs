@@ -30,13 +30,13 @@ export function foregroundPreview(video, canvas, repaint) {
     }
     const t = Math.min(ms / 1000, matte.duration)
     const delta = Math.abs(matte.currentTime - t)
-    if (delta > (video.paused ? 0.035 : 0.16) && !matte.seeking) {
+    if (delta > (video.paused ? 0.035 : 0.09) && !matte.seeking) {
       matte.currentTime = t
       frameTime = -1
     }
     if (video.paused) matte.pause()
     else if (matte.paused && !matte.ended) void matte.play().catch(() => {})
-    if (matte.seeking || (delta > 0.18 && !matte.ended)) {
+    if (video.seeking || matte.seeking || (delta > 0.09 && !matte.ended)) {
       canvas.hidden = true
       return false
     }
