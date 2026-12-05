@@ -6,7 +6,7 @@ import {loadCaptionFonts} from './engine/fonts';
 export const Captions: React.FC<Pick<CaptionLayerProps, 'captions' | 'style' | 'layer'>> = props => {
   const {width, height, fps} = useVideoConfig();
   const frame = useCurrentFrame();
-  const [handle] = useState(() => delayRender('subtle: loading fonts', {timeoutInMilliseconds: 60000}));
+  const [handle] = useState(() => delayRender('CaptainHub: loading fonts', {timeoutInMilliseconds: 60000}));
   const [ready, setReady] = useState(false);
   useEffect(() => {
     loadCaptionFonts(props.style, props.captions).then(() => {

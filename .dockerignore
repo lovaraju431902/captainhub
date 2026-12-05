@@ -4,11 +4,10 @@
 node_modules
 **/node_modules
 .studio
-.subtle
+.captainhub
 .render-bundle
 dist
 prisma/*.db*
 **/__pycache__
 tests/clips
 tests/out
-site

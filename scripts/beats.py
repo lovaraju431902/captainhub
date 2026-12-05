@@ -155,7 +155,7 @@ def main():
     if not src.exists():
         sys.exit(f"beats.py: no such file: {src}")
     digest = sha256(src)
-    cache_dir = Path(os.environ.get("SUBTLE_CACHE", Path.home() / ".cache" / "subtle")) / "beats"
+    cache_dir = Path(os.environ.get("CAPTAINHUB_CACHE", Path.home() / ".cache" / "captainhub")) / "beats"
     cache = cache_dir / f"{digest}-v{CACHE_VERSION}.json"
     cached = cache.exists() and not a.no_cache
     if cached:

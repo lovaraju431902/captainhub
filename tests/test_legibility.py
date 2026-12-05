@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 try:
     import numpy as np
 except ImportError:
-    print("skip: numpy is not installed (scripts/legibility.py needs it; subtle.py runs it through uv)")
+    print("skip: numpy is not installed (scripts/legibility.py needs it; captainhub.py runs it through uv)")
     sys.exit(0)
 import legibility as lg  # noqa: E402
 

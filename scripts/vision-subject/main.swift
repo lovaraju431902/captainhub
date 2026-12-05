@@ -5,7 +5,7 @@ import CoreImage
 import CoreVideo
 
 // vision-subject: where are the faces, the hands and the person at given moments of a video?
-// Used by Subtle's caption placement (scripts/placement.py). Apple frameworks only.
+// Used by the caption placement CLI (scripts/placement.py). Apple frameworks only.
 
 func eprint(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 func fail(_ s: String) -> Never { eprint("vision-subject: error: " + s); exit(1) }

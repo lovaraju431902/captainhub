@@ -95,7 +95,7 @@ the styles that animate one letter at a time.
 
 ## Legibility and palette
 
-Footage decides whether thin, light type reads. `scripts/legibility.py` (run by `subtle.py` after grouping, before the render; `--legibility off`
+Footage decides whether thin, light type reads. `scripts/legibility.py` (run by `captainhub.py` after grouping, before the render; `--legibility off`
 and `--palette off` skip the two halves) measures the footage and writes three keys into `captions.json`:
 
 ```json
@@ -529,7 +529,7 @@ their own rules). Stability: a page keeps the previous page's y while it is stil
 captions move only when the subject moves under them; at a cut the position is decided again from the preset. `y` is
 rounded to half a percent. Flag `--placement off` skips it. Without macOS, Xcode command line tools or a readable picture
 (a song on a black canvas, music styles) every page keeps the style's y and `notes` says so. Results are cached next to the
-transcript, in `~/.cache/subtle/<sha256>/subject.v1.json` (`SUBTLE_CACHE` moves it).
+transcript, in `~/.cache/captainhub/<sha256>/subject.v1.json` (`CAPTAINHUB_CACHE` moves it).
 
 ### vision-subject CLI (`scripts/vision-subject/`)
 

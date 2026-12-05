@@ -8,7 +8,7 @@
     uv run tests/styles_sheet.py --caps DIR --video clip.mp4 --matte matte.mp4 --moment wide --out sheet.jpg
         [--styles a,b,c] [--cols 6] [--tile 300] [--full-dir DIR] [--shot-wide 0-23.7 --shot-close 23.7-27.8]
 
-DIR holds <style>.json: the captions.json of each style for this clip (what `subtle.py --stop-after group` writes). For every
+DIR holds <style>.json: the captions.json of each style for this clip (what `captainhub.py --stop-after group` writes). For every
 style the three layers are rendered as stills with template/stills.mjs (one bundle), then stacked like the real composite:
 source frame, behind layer, person cut-out (source x matte), front layer. `--moment wide` / `close` / seconds: with a number
 every style is drawn at that time; with `wide` or `close` each style is drawn at the first moment of that kind of shot where its

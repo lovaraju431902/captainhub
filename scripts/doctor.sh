@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks everything Subtle needs and prints a one-line install for whatever is missing.
+# Checks the CaptainHub CLI dependencies and prints a one-line install for whatever is missing.
 # Exit code 0: captions can be made. Exit code 1: something required is missing.
 # Pass --from-timings to check a workflow that starts from --words or --captions.
 set -u
@@ -10,7 +10,7 @@ ok()   { printf "  ok       %-13s %s\n" "$1" "$2"; }
 bad()  { printf "  MISSING  %-13s %s\n" "$1" "$2"; missing=1; }
 note() { printf "  optional %-13s %s\n" "$1" "$2"; }
 
-echo "Subtle doctor"
+echo "CaptainHub doctor"
 os="$(uname -s)"; arch="$(uname -m)"
 
 if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then

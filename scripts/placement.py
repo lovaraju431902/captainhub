@@ -203,7 +203,7 @@ def ensure_tool():
 
 def subject_frames(video, times_ms, cache_dir=None):
     """{ms: frame} for the times, from the cache when it has them. The cache lives next to the transcript cache."""
-    cdir = Path(cache_dir or os.environ.get("SUBTLE_CACHE", str(Path.home() / ".cache" / "subtle"))) / video_key(video)
+    cdir = Path(cache_dir or os.environ.get("CAPTAINHUB_CACHE", str(Path.home() / ".cache" / "captainhub"))) / video_key(video)
     cdir.mkdir(parents=True, exist_ok=True)
     path = cdir / f"subject.v{CACHE_VERSION}.json"
     have = {}

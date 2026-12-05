@@ -116,6 +116,6 @@ Verify a new export reaches the Hetzner worker before stopping an older worker. 
 - Use fast local scratch storage for intermediate files. Render worker logs report caption-layer and final-encode timings separately. Benchmark the same reel before scaling or switching encoders.
 - Container builds precompile the caption renderer and fonts so workers can reuse the same bundle across exports. For a deployment without containers, build a fresh bundle from the same checkout with `node template/render.mjs --build-bundle .studio/caption-bundle` and set `RENDER_CAPTION_BUNDLE=.studio/caption-bundle`. Builds for video effects still use a private directory for the current project's media.
 
-## Source attribution
+## Licenses
 
-Caption Studio reuses Subtle's caption grouping, emphasis logic, fonts, and animated styles from the source archive. The original code and third-party assets retain their existing notices. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).
+See [LICENSE](LICENSE) for the software license and [THIRD_PARTY.md](THIRD_PARTY.md) for component, model, and font notices.

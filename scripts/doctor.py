@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Subtle dependencies from Windows, macOS, or Linux."""
+"""Check CaptainHub CLI dependencies from Windows, macOS, or Linux."""
 import argparse
 import importlib.util
 import platform
@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--from-timings", action="store_true", help="check a render using supplied word timings")
     args = parser.parse_args()
     missing = False
-    print("Subtle doctor")
+    print("CaptainHub doctor")
 
     def check(name, okay, detail, install=""):
         nonlocal missing

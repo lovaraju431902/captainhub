@@ -11,7 +11,7 @@ const fontsDir = path.resolve(here, '..', 'fonts');
 const jobs = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), process.argv[2]), 'utf8'));
 const {bundle} = await import('@remotion/bundler');
 const {renderStill, selectComposition} = await import('@remotion/renderer');
-const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtle-bundle-'));
+const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'captainhub-bundle-'));
 const cleanup = () => { try { fs.rmSync(bundleDir, {recursive: true, force: true}); } catch {} };
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });

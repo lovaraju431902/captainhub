@@ -4,7 +4,7 @@
     python3 scripts/cuts.py video.mp4 [--out cuts.json] [--threshold 0.34]
 
 Prints (and optionally writes) {"cuts": [ms, ...], "candidates": n}. A cut is the time of the first frame of the new
-shot. group.py imports `split_pages` and `clamp_pages`; scripts/subtle.py calls `detect`. Standard library only.
+shot. group.py imports `split_pages` and `clamp_pages`; scripts/captainhub.py calls `detect`. Standard library only.
 """
 import argparse
 import bisect

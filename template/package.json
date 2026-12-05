@@ -1,8 +1,8 @@
 {
-  "name": "subtle-captions-renderer",
+  "name": "captainhub-captions-renderer",
   "private": true,
   "type": "module",
-  "description": "Remotion caption-layer renderer for the Subtle skill (transparent ProRes 4444).",
+  "description": "Remotion caption-layer renderer for CaptainHub video exports.",
   "scripts": { "render": "node render.mjs" },
   "dependencies": {
     "@remotion/bundler": "4.0.534",

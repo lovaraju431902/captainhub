@@ -432,12 +432,12 @@ def main():
     ap.add_argument("--engine", choices=["whisper", "sarvam"], default="whisper",
                     help="sarvam: Sarvam AI writes the words for an Indian language (needs SARVAM_API_KEY; Whisper still times them)")
     ap.add_argument("--hinglish", action="store_true", help="short for --lang hi --script roman")
-    ap.add_argument("--model", default=os.environ.get("SUBTLE_MODEL"), help="model name (default large-v3-turbo; use small on a slow CPU)")
+    ap.add_argument("--model", default=os.environ.get("CAPTAINHUB_MODEL"), help="model name (default large-v3-turbo; use small on a slow CPU)")
     ap.add_argument("--backend", choices=["auto", "faster", "mlx"], default="auto")
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     ap.add_argument("--compute-type", choices=["auto", "int8", "int8_float16", "float16", "float32"], default="auto")
     ap.add_argument("--vad", action="store_true", help="skip silence (speech only; not for singing)")
-    ap.add_argument("--cache-dir", default=os.environ.get("SUBTLE_CACHE", str(Path.home() / ".cache" / "subtle")))
+    ap.add_argument("--cache-dir", default=os.environ.get("CAPTAINHUB_CACHE", str(Path.home() / ".cache" / "captainhub")))
     ap.add_argument("--no-cache", action="store_true")
     a = ap.parse_args()
 

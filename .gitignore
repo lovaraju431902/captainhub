@@ -1,7 +1,7 @@
 # local test material never goes in the repo
 tests/clips/
 tests/out/
-.subtle/
+.captainhub/
 # build and install output
 node_modules/
 scripts/vision-matte/.build/
@@ -13,10 +13,6 @@ template/build/
 __pycache__/
 *.pyc
 scripts/vision-subject/.build/
-
-# showcase demo media (third-party clip): not in the repo
-site/public/demo/
-site/public/og.jpg
 
 # Caption Studio runtime data
 .env

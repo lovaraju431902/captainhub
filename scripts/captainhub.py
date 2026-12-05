@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Subtle: beautiful captions for any video. One command, all local.
+"""CaptainHub command-line caption renderer.
 
-    python3 scripts/subtle.py video.mp4                       # default style: glide
-    python3 scripts/subtle.py video.mp4 --style keyword       # a giant keyword behind the speaker (macOS)
-    python3 scripts/subtle.py video.mp4 --style glass --emphasis "gold,three"
-    python3 scripts/subtle.py --list-styles
-    python3 scripts/subtle.py video.mp4 --stop-after transcribe   # only write words.json and print the transcript
-    python3 scripts/subtle.py video.mp4 --captions edited.json    # re-render from captions you edited
+    python3 scripts/captainhub.py video.mp4                       # default style: glide
+    python3 scripts/captainhub.py video.mp4 --style keyword       # a giant keyword behind the speaker (macOS)
+    python3 scripts/captainhub.py video.mp4 --style glass --emphasis "gold,three"
+    python3 scripts/captainhub.py --list-styles
+    python3 scripts/captainhub.py video.mp4 --stop-after transcribe   # only write words.json and print the transcript
+    python3 scripts/captainhub.py video.mp4 --captions edited.json    # re-render from captions you edited
 
 Outputs next to the video: <name>.captioned.mp4, <name>.captions.json, <name>.srt, <name>.preview.jpg
 Standard library only. The steps it runs are separate tools in this folder; see docs/ARCHITECTURE.md.
@@ -53,7 +53,7 @@ def run(cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
     if r.returncode != 0:
         sys.stderr.write(r.stdout[-2000:] + r.stderr[-4000:])
-        sys.exit(f"subtle: step failed: {' '.join(str(c) for c in cmd[:3])} ...")
+        sys.exit(f"captainhub: step failed: {' '.join(str(c) for c in cmd[:3])} ...")
     return r.stdout
 
 
@@ -140,7 +140,7 @@ def main():
     ap.add_argument("--words", help="use this words.json and skip transcription")
     ap.add_argument("--captions", help="use this captions.json and skip grouping")
     ap.add_argument("--out", help="output video path")
-    ap.add_argument("--work", help="work folder (default: .subtle/<name> next to the video)")
+    ap.add_argument("--work", help="work folder (default: .captainhub/<name> next to the video)")
     ap.add_argument("--stop-after", choices=["transcribe", "group"])
     ap.add_argument("--palette", choices=["auto", "off"], default="auto",
                     help="auto: styles whose accent colour is {auto: ...} take it from the footage (a colour that suits the scene and reads on it); off: the preset's colours")
@@ -166,8 +166,8 @@ def main():
         a.lang, a.script = a.lang or "hi", "roman"
     src = Path(a.video).expanduser().resolve()
     if not src.exists():
-        sys.exit(f"subtle: no such file: {src}")
-    work = Path(a.work).expanduser().resolve() if a.work else src.parent / ".subtle" / src.stem
+        sys.exit(f"captainhub: no such file: {src}")
+    work = Path(a.work).expanduser().resolve() if a.work else src.parent / ".captainhub" / src.stem
     work.mkdir(parents=True, exist_ok=True)
     out = Path(a.out).expanduser().resolve() if a.out else src.with_name(src.stem + ".captioned.mp4")
     times = {}
@@ -185,12 +185,12 @@ def main():
     style_path = Path(a.style) if a.style.endswith(".json") else ROOT / "styles" / f"{style_name}.json"
     if not style_path.exists():
         names = sorted(p.stem for p in (ROOT / "styles").glob("*.json"))
-        sys.exit(f"subtle: unknown style '{style_name}'. Styles: {', '.join(names)}")
+        sys.exit(f"captainhub: unknown style '{style_name}'. Styles: {', '.join(names)}")
     style = json.loads(style_path.read_text(encoding="utf-8"))
     if variant:  # a colourway: the preset with a few keys replaced
         variants = style.get("variants") or {}
         if variant not in variants:
-            sys.exit(f"subtle: style '{style_name}' has no variant '{variant}'. " + (f"Variants: {', '.join(variants)}" if variants else "It has no variants."))
+            sys.exit(f"captainhub: style '{style_name}' has no variant '{variant}'. " + (f"Variants: {', '.join(variants)}" if variants else "It has no variants."))
         style = deep_merge(style, variants[variant])
         style["variant"] = variant
         style_path = work / "style.json"
@@ -212,7 +212,7 @@ def main():
     # ---- aspect: centre-crop a working copy when asked ----
     if a.aspect != "source" and not audio_only:
         if a.aspect not in ASPECTS:
-            sys.exit(f"subtle: --aspect must be source or one of {', '.join(ASPECTS)}")
+            sys.exit(f"captainhub: --aspect must be source or one of {', '.join(ASPECTS)}")
         w, h = probe_size(src)
         aw, ah = ASPECTS[a.aspect]
         if abs(w / h - aw / ah) > 0.01:

@@ -97,7 +97,7 @@ if (prebuilt && !fs.existsSync(path.join(prebuilt, 'index.html'))) die('RENDER_C
 if (!videoEffects && prebuilt) {
   serveUrl = prebuilt;
 } else {
-  bundleDir = fs.mkdtempSync(path.join(args['bundle-parent'] ? rp(args['bundle-parent']) : os.tmpdir(), 'subtle-bundle-'));
+  bundleDir = fs.mkdtempSync(path.join(args['bundle-parent'] ? rp(args['bundle-parent']) : os.tmpdir(), 'captainhub-bundle-'));
   const cleanup = () => { try { fs.rmSync(bundleDir, {recursive: true, force: true}); } catch {} };
   process.on('exit', cleanup);
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
