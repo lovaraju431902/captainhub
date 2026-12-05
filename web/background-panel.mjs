@@ -1,147 +1,129 @@
-import { backgroundArtwork, canvasArtwork, canvasBackgrounds, isRaster } from '../shared/canvas-backgrounds.mjs'
+import { backgroundAt, backgroundArtwork, canvasArtwork, canvasBackgrounds } from '../shared/canvas-backgrounds.mjs'
 import { localImage } from './local-media.mjs'
+import { clipSlot } from './timeline-clips.mjs'
 
-export function setupBackgroundPanel({panel, frame, project, change, repaint, locked, notice, icon, escape, importCaptions}) {
-  const artwork = frame.querySelector('#canvas-artwork')
-  let previous, previousTime, previousAspect, previousFont
-  let category = 'Animated'
-  let backgroundUpload
-  const empty = {}
-  const controls = () => project().document.canvas ?? empty
+export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,time,change,repaint,locked,notice,escape,open,isOpen}) {
+  const artwork=frame.querySelector('#canvas-artwork')
+  const labels=new Map(canvasBackgrounds.map(item=>[item.id,item.name]))
+  const empty={}
+  let cache, selectedId, drag, category='Animated'
+  const controls=()=>project().document.canvas ?? empty
+  const clips=()=>controls().backgrounds ?? []
+  const selected=()=>clips().find(clip=>clip.id===selectedId)
+  const name=clip=>clip.image?.name ?? labels.get(clip.background)
+  const bound=(value,min,max)=>Math.min(max,Math.max(min,Math.round(value)))
   function paint(ms) {
-    const canvas = controls()
-    const time = canvas.overlays?.length ? ms : canvas.background?.startsWith('animated-') ? Math.floor(ms / 40) * 40 : 0
-    const aspect = project().width / project().height || 9/16
-    const uploadedFont = project().document.style.uploadedFont
-    if (previous === canvas && previousTime === time && previousAspect === aspect && previousFont === uploadedFont) return
-    previous = canvas
-    previousTime = time
-    previousAspect = aspect
-    frame.classList.toggle('has-canvas-background', Boolean(canvas.background || canvas.backgroundImage))
-    previousFont = uploadedFont
-    artwork.innerHTML = canvasArtwork(canvas,'preview-canvas',time,aspect,uploadedFont)
+    const canvas=controls(), style=project().document.style
+    const active=backgroundAt(canvas,ms)
+    const stamp=canvas.overlays?.length ? ms : active.id?.startsWith('animated-') ? Math.floor(ms/40)*40 : 0
+    const aspect=project().width/project().height||9/16
+    const key=[canvas,stamp,active.id,active.image,active.color,aspect,style.uploadedFont,style.uploadedFonts]
+    if (cache?.every((value,index)=>value===key[index])) return
+    cache=key
+    frame.classList.toggle('has-canvas-background',Boolean(active.id||active.image))
+    artwork.innerHTML=canvasArtwork(canvas,'preview-canvas',ms,aspect,style)
     artwork.toggleAttribute('hidden',!artwork.childElementCount)
   }
+  function renderLane() {
+    const rows=[], total=duration()
+    lane.innerHTML=[...clips()].sort((a,b)=>a.start-b.start).map(clip=>{
+      let row=rows.findIndex(end=>end<=clip.start)
+      if(row<0)row=rows.length
+      rows[row]=clip.end
+      const label=escape(name(clip))
+      return clipSlot('top:'+(5+25*row)+'px;left:'+clip.start*100/total+'%;width:'+(clip.end-clip.start)*100/total+'%',
+        '<button type="button" class="timeline-cue background-clip '+(clip.id===selectedId?'selected':'')+'" data-bg-clip="'+clip.id+'">'+label+
+        '<span class="effect-handle start" data-bg-edge="start"></span><span class="effect-handle end" data-bg-edge="end"></span></button>',
+        'data-bg-remove="'+clip.id+'"','Delete background')
+    }).join('')
+    lane.closest('.timeline').style.setProperty('--background-lane-height',Math.max(34,9+25*rows.length)+'px')
+  }
   function render() {
-    const canvas = controls()
-    const image = isRaster(canvas.backgroundImage?.data) ? canvas.backgroundImage : null
-    panel.innerHTML = '<section class="canvas-tools"><h3>Custom background</h3>' +
-      '<div class="background-upload"><label class="background-drop" data-background-drop>' +
-      (image ? '<img src="' + image.data + '" alt="" class="background-upload-thumb">' :
-        '<span class="background-upload-icon" aria-hidden="true">' + icon('upload') + '</span>') +
-      '<span class="background-upload-copy"><strong>' + (image ? escape(image.name) : 'Drop a background image') + '</strong>' +
-      '<span>' + (image ? 'Custom background applied' : 'PNG, JPG or WebP · Up to 15 MB') + '</span></span>' +
-      '<span class="background-upload-action">' + (image ? 'Replace image' : 'Choose file') + '</span>' +
-      '<input type="file" data-canvas-image="backgroundImage" aria-label="' + (image ? 'Replace background image' : 'Upload background image') +
-      '" accept="image/png,image/jpeg,image/webp"></label>' +
-      (image ? '<button type="button" class="icon background-remove" title="Remove custom background" aria-label="Remove custom background" data-clear-background>' + icon('x') + '</button>' : '') +
-      '<p class="background-upload-status" role="status"></p></div><h3>Background presets</h3>' +
-      '<div class="canvas-category">' + ['Animated','Textures','Static'].map(name =>
-        '<button type="button" class="button secondary" data-bg-category="' + name + '" aria-pressed="' + (category===name) + '">' + name + '</button>').join('') + '</div>' +
-      '<div class="canvas-grid">' + canvasBackgrounds.filter(item => item.group===category).map(item =>
-        '<button type="button" class="canvas-card" data-background="' + item.id + '" aria-pressed="' + (canvas.background===item.id) + '">' +
-        '<span class="canvas-thumbnail"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
-        backgroundArtwork(item.id,'card-'+item.id,1000,canvas.color) + '</svg></span><span>' + item.name + '</span></button>').join('') + '</div>' +
-      '<div class="canvas-actions">' + (canvas.background
-        ? '<button type="button" class="button secondary" data-clear-background>Clear background</button>' : '') +
-      '<label>Solid color <input aria-label="Video background color" type="color" data-background-color value="' + (canvas.color || '#111826') + '"></label></div>' +
-      '<h3>Local media</h3><div class="canvas-imports">' +
-      '<label>Upload image overlay<input aria-label="Upload image overlay" type="file" accept="image/png,image/jpeg,image/webp" data-canvas-image="overlay"></label>' +
-      (canvas.overlay ? '<small>' + escape(canvas.overlay.name) + '</small><div class="canvas-position">' + [['x','X'],['y','Y'],['size','Size']].map(([key,label]) =>
-        '<label>' + label + '<input type="range" min="' + (key==='size'?5:0) + '" max="100" value="' + canvas.overlay[key] + '" data-overlay-position="' + key + '"></label>').join('') +
-        '</div><button type="button" class="button secondary" data-clear-overlay>Remove image overlay</button>' : '') +
-      '<button type="button" class="button secondary" data-import-caption-text>Import TXT or SRT</button></div></section>'
+    const clip=selected(), canvas=controls()
+    panel.innerHTML='<section class="canvas-tools"><label class="button secondary timed-upload">Upload background<input type="file" data-bg-upload accept="image/png,image/jpeg,image/webp"></label>'+
+      '<p>Choose a background to add it at the playhead. Drag its edges in the timeline to resize.</p>'+
+      (clip?'<div class="timed-pair"><label>Start (seconds)<input type="number" min="0" step=".01" data-bg-field="start" value="'+clip.start/1000+'"></label>'+
+        '<label>End (seconds)<input type="number" min="0" step=".01" data-bg-field="end" value="'+clip.end/1000+'"></label></div>':'')+
+      (canvas.background||canvas.backgroundImage?'<button type="button" class="button secondary" data-clear-legacy-bg>Clear full-video background</button>':'')+
+      '<div class="canvas-category">'+['Animated','Textures','Static'].map(group=>'<button type="button" class="button secondary" data-bg-category="'+group+'" aria-pressed="'+(category===group)+'">'+group+'</button>').join('')+'</div>'+
+      '<div class="canvas-grid">'+canvasBackgrounds.filter(item=>item.group===category).map(item=>'<button class="canvas-card" type="button" data-bg-preset="'+item.id+'"><span class="canvas-thumbnail">'+
+        '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'+backgroundArtwork(item.id,'card-'+item.id,1000,clip?.color)+'</svg></span><span>'+item.name+'</span></button>').join('')+'</div>'+
+      (clip?.background==='static-solid-color'?'<label>Solid color <input type="color" data-bg-color value="'+(clip.color||'#111826')+'"></label>':'')+'</section>'
   }
-  function update(patch, refresh = true) {
-    project().document.canvas = {...controls(), ...patch}
-    change()
+  function write(items,commit=true) {
+    project().document.canvas={...controls(),backgrounds:items}
+    if(commit)change()
+    renderLane()
     repaint()
-    if (refresh) render()
+    if(commit&&isOpen())render()
   }
-  panel.addEventListener('click',event => {
-    if (locked()) return
-    const target = event.target.closest('.canvas-tools button')
-    if (!target) return
-    if (target.dataset.bgCategory) {
-      category = target.dataset.bgCategory
-      render()
-    } else if (target.dataset.background) {
-      backgroundUpload = undefined
-      update({background:target.dataset.background,backgroundImage:undefined})
-      panel.querySelector('[data-background][aria-pressed="true"]')?.focus({preventScroll:true})
-    } else if (target.hasAttribute('data-clear-background')) {
-      backgroundUpload = undefined
-      update({background:undefined,backgroundImage:undefined})
-    }
-    else if (target.hasAttribute('data-clear-overlay')) update({overlay:undefined})
-    else if (target.hasAttribute('data-import-caption-text')) importCaptions()
-  })
-  panel.addEventListener('input',event => {
-    if (locked()) return
-    const field = event.target
-    if (field.hasAttribute('data-background-color')) {
-      backgroundUpload = undefined
-      update({color:field.value,background:'static-solid-color',backgroundImage:undefined},false)
-      panel.querySelectorAll('[data-background]').forEach(item=>item.setAttribute('aria-pressed',item.dataset.background==='static-solid-color'))
-    }
-    if (field.dataset.overlayPosition && controls().overlay) {
-      update({overlay:{...controls().overlay,[field.dataset.overlayPosition]:Number(field.value)}},false)
-    }
-  })
-  function updateUploadStatus(message, busy = false) {
-    const upload = panel.querySelector('.background-upload')
-    if (!upload) return
-    upload.setAttribute('aria-busy',busy)
-    upload.querySelector('.background-upload-status').textContent = message
+  function add(properties) {
+    const max=project().durationMs
+    if(!project().hasMedia||!max) return notice('Upload a video to add a timed background.')
+    if(clips().length>=20 || clips().reduce((size,clip)=>size+(clip.image?.data.length??0),properties.image?.data.length??0)>1_000_000) return notice('This project reached its background clip or image limit.')
+    const start=bound(time(),0,Math.max(0,max-250))
+    const clip={id:crypto.randomUUID(),start,end:Math.min(max,start+3000),...properties}
+    selectedId=clip.id
+    write([...clips(),clip])
+    seek(start)
   }
-  async function uploadImage(key, file) {
-    if (!file || locked()) return
-    const current = project().document
-    const token = {}
-    if (key==='backgroundImage') {
-      backgroundUpload = token
-      updateUploadStatus('Preparing image…',true)
+  panel.addEventListener('click',event=>{
+    if(locked())return
+    const target=event.target.closest('[data-bg-category],[data-bg-preset],[data-clear-legacy-bg]')
+    if(!target)return
+    if(target.dataset.bgCategory){category=target.dataset.bgCategory;render()}
+    else if(target.dataset.bgPreset)add({background:target.dataset.bgPreset})
+    else{project().document.canvas={...controls(),background:undefined,backgroundImage:undefined};write(clips())}
+  })
+  panel.addEventListener('change',async event=>{
+    if(locked())return
+    const target=event.target, clip=selected()
+    if(target.matches('[data-bg-upload]')&&target.files[0]){
+      const owner=project()
+      try{const image=await localImage(target.files[0]);if(owner===project()&&!locked())add({image})}
+      catch(error){notice(error.message)}
+    }else if(clip&&target.matches('[data-bg-color]')){clip.color=target.value;write([...clips()])}
+    else if(clip&&target.dataset.bgField&&Number.isFinite(target.valueAsNumber)){
+      const ms=target.valueAsNumber*1000
+      if(target.dataset.bgField==='start')clip.start=bound(ms,0,clip.end-1)
+      else clip.end=bound(ms,clip.start+1,project().durationMs)
+      write([...clips()])
+      seek(clip.start)
     }
-    try {
-      const image = await localImage(file)
-      if (project().document !== current || locked() || (key==='backgroundImage' && backgroundUpload!==token)) return
-      const artwork = key==='overlay' ? {overlay:{...image,x:50,y:50,size:38}} : {backgroundImage:image,background:undefined}
-      update(artwork,Boolean(panel.querySelector('.canvas-tools')))
-    } catch (error) {
-      if (key==='overlay') notice(error.message)
-      else if (backgroundUpload===token && project().document===current) updateUploadStatus(error.message)
-    } finally {
-      if (key==='backgroundImage' && backgroundUpload===token) {
-        backgroundUpload = undefined
-        panel.querySelector('.background-upload')?.removeAttribute('aria-busy')
-      }
-    }
-  }
-  panel.addEventListener('change',event => {
-    if (event.target.hasAttribute('data-background-color') && !locked()) { render(); return }
-    const key = event.target.dataset.canvasImage
-    if (!key) return
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    void uploadImage(key,file)
   })
-  panel.addEventListener('dragover',event => {
-    const drop = event.target.closest('[data-background-drop]')
-    if (!drop || !event.dataTransfer.types.includes('Files')) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = locked() ? 'none' : 'copy'
-    drop.toggleAttribute('data-dragging',!locked())
+  lane.addEventListener('pointerdown',event=>{
+    const node=event.target.closest('[data-bg-clip]')
+    if(!node||locked()||event.button!==0)return
+    const clip=clips().find(item=>item.id===node.dataset.bgClip)
+    drag={owner:project(),pointer:event.pointerId,clip,start:clip.start,end:clip.end,x:event.clientX,edge:event.target.dataset.bgEdge,scale:duration()/lane.clientWidth}
+    lane.setPointerCapture(event.pointerId)
   })
-  panel.addEventListener('dragleave',event => {
-    const drop = event.target.closest('[data-background-drop]')
-    if (drop && !drop.contains(event.relatedTarget)) drop.removeAttribute('data-dragging')
+  lane.addEventListener('pointermove',event=>{
+    if(drag?.pointer!==event.pointerId||drag.owner!==project()||locked())return
+    const dx=event.clientX-drag.x
+    if(!drag.moved&&Math.abs(dx)<3)return
+    drag.moved=true
+    const {clip,start,end,edge}=drag, delta=dx*drag.scale, max=project().durationMs
+    if(edge==='start')clip.start=bound(start+delta,0,end-1)
+    else if(edge==='end')clip.end=bound(end+delta,start+1,max)
+    else{clip.start=bound(start+delta,0,max-(end-start));clip.end=clip.start+end-start}
+    write([...clips()],false)
   })
-  panel.addEventListener('drop',event => {
-    const drop = event.target.closest('[data-background-drop]')
-    if (!drop) return
-    event.preventDefault()
-    drop.removeAttribute('data-dragging')
-    void uploadImage('backgroundImage',event.dataTransfer.files[0])
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) lane.addEventListener(type,event=>{
+    if(drag?.pointer!==event.pointerId)return
+    const done=drag;drag=undefined
+    if(done.owner!==project())return
+    if(type!=='pointerup'||locked()){Object.assign(done.clip,{start:done.start,end:done.end});write([...clips()],false);return}
+    selectedId=done.clip.id
+    if(done.moved)write([...clips()])
+    seek(done.clip.start);open();renderLane()
   })
-  return {render,paint,invalidate:()=>{previous=undefined}}
+  lane.addEventListener('click',event=>{
+    if(locked())return
+    const remove=event.target.closest('[data-bg-remove]')
+    if(remove){if(selectedId===remove.dataset.bgRemove)selectedId=undefined;write(clips().filter(clip=>clip.id!==remove.dataset.bgRemove));return}
+    const button=event.target.closest('[data-bg-clip]')
+    if(button&&event.detail===0){selectedId=button.dataset.bgClip;seek(selected().start);open();renderLane()}
+  })
+  return {render,renderLane,paint,invalidate:()=>{cache=undefined}}
 }

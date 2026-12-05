@@ -17,6 +17,22 @@ model User {
   sessions      Session[]
   accounts      Account[]
   projects      Project[]
+  creditBalance Int @default(10)
+  creditOrders CreditOrder[]
+}
+model CreditOrder {
+  id String @id
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  providerOrderId String @unique
+  paymentId String? @unique
+  pack String
+  mode String @default("unknown")
+  amount Int
+  credits Int
+  paidAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
 }
 model Session {
   id        String   @id
@@ -81,6 +97,8 @@ model Job {
   result    Json?
   error     String?
   attempt   Int      @default(0)
+  creditCost Int @default(0)
+  creditRefunded Boolean @default(false)
   leaseToken String?
   leaseUntil DateTime?
   dispatchAfter DateTime?

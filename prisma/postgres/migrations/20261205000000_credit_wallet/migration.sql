@@ -1,0 +1,15 @@
+ALTER TABLE "User" ADD COLUMN "creditBalance" INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE "Job" ADD COLUMN "creditCost" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "Job" ADD COLUMN "creditRefunded" BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE "CreditOrder" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
+  "providerOrderId" TEXT NOT NULL UNIQUE,
+  "paymentId" TEXT UNIQUE,
+  "pack" TEXT NOT NULL,
+  "amount" INTEGER NOT NULL,
+  "credits" INTEGER NOT NULL,
+  "paidAt" TIMESTAMP(3),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX "CreditOrder_userId_createdAt_idx" ON "CreditOrder"("userId","createdAt");

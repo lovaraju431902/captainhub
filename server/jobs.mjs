@@ -2,11 +2,12 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { cloudCaptions, foregroundMaskVersion, localCaptions, localTelugu } from './config.mjs'
 import { db } from './db.mjs'
+import { refundJobCredits } from './billing.mjs'
 import { download, remove, store } from './storage.mjs'
-import { AppError, burn, createForeground, inScratch, transcribe, translate } from './media.mjs'
+import { AppError, addCaptionAudio, appendThumbnail, burn, createForeground, inScratch, renderVideoEffects, transcribe, translate } from './media.mjs'
 import { documentSchema, romanizedAudio, wordsFromText } from '../shared/captions.mjs'
 import { usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
-import { defaultCaptionSound } from '../shared/caption-sounds.mjs'
+import { defaultCaptionSound, randomCaptionClips, soundEffectEvents } from '../shared/caption-sounds.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 
 export const foregroundJob = (projectId, states = ['done'], client = db) => client.job.findFirst({
@@ -80,7 +81,8 @@ async function execute(job, finish, publish, signal) {
         if (target && !romanizedCues && cues.length > 300) throw new AppError(422, 'Automatic translation supports up to 300 cues. Generate captions in the spoken language first.')
         const translated = target && (romanizedCues || await translate(cues, target.label, wordsFromText, {romanized, sameLanguage}))
         document.tracks[0] = { ...document.tracks[0], cues }
-        document.captionSound ??= defaultCaptionSound
+        document.soundEffects=randomCaptionClips(translated||cues,project.durationMs,document.captionSound||defaultCaptionSound,document.soundEffects)
+        document.captionSound={...(document.captionSound||defaultCaptionSound),id:'none'}
         if (translated) {
           const replacement = document.tracks.findIndex(track => track.id === replaceTrackId)
           const generatedTrack = { id: replaceTrackId || job.id, label: target.name, cues: translated }
@@ -91,11 +93,17 @@ async function execute(job, finish, publish, signal) {
         return
       }
       const output = path.join(folder, 'output.mp4')
-      const foregroundNeeded = trackUsesForeground(document.style,active.cues)
-      const captionsNeeded = hasCanvasArtwork(document.canvas) || (!document.style.hidden && active.cues.length && usesAnimatedStyle(document.style, active.cues))
-      const captionStart = foregroundNeeded ? 17 : 6
-      const encodeStart = captionsNeeded ? 65 : captionStart
-      const ranges = { captions: [captionStart, 65], encoding: [encodeStart, 96] }
+      const sounds = soundEffectEvents(document.soundEffects).filter(event=>event.ms<project.durationMs)
+      const main = document.thumbnail ? path.join(folder,'main.mp4') : output
+      const rendered = sounds.length ? path.join(folder, 'rendered.mp4') : main
+      const fast = job.input.renderMode === 'fast'
+      const foregroundNeeded = !fast && trackUsesForeground(document.style,active.cues)
+      const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (!document.style.hidden && active.cues.length && usesAnimatedStyle(document.style, active.cues)))
+      const effects = document.videoEffects?.filter(clip => clip.start < project.durationMs) || []
+      const effectsStart = foregroundNeeded ? 17 : 6
+      const captionStart = effects.length ? (captionsNeeded ? 47 : 65) : effectsStart
+      const encodeStart = captionsNeeded ? 75 : captionStart
+      const ranges = { effects: [effectsStart, captionStart], captions: [captionStart, encodeStart], encoding: [encodeStart, 96] }
       const report = (stage, fraction) => {
         const [start, end] = ranges[stage]
         publish(stage, start + (end - start) * Math.max(0, Math.min(1, fraction)))
@@ -108,7 +116,16 @@ async function execute(job, finish, publish, signal) {
         if (mask?.result?.key) await download(mask.result.key, foreground, signal)
         else await createForeground(input, foreground, signal)
       }
-      await burn(input, output, folder, project, document.style, active.cues, foreground, report, job.input.resolution, signal, document.canvas)
+      const scene = await renderVideoEffects(input, folder, project, effects, foreground, report, signal)
+      await burn(scene.input, rendered, folder, project, document.style, active.cues, scene.foreground, report, job.input.resolution, signal, document.canvas,job.input.renderMode)
+      if (sounds.length) {
+        publish('audio', 97)
+        await addCaptionAudio(rendered, input, main, folder, sounds, project.durationMs, signal)
+      }
+      if (document.thumbnail) {
+        publish('thumbnail',97)
+        await appendThumbnail(main,output,folder,document.thumbnail,signal)
+      }
       signal?.throwIfAborted()
       publish('storage', 98)
       await saveMedia(job, output, '', finish)
@@ -134,9 +151,12 @@ export async function runJob(id, types) {
     data: { state: 'running', error: null, attempt: { increment: 1 }, dispatchAfter: null, leaseToken, leaseUntil: new Date(Date.now() + leaseMs) },
   })
   if (!claimed.count) {
-    await db.job.updateMany({
+    await db.$transaction(async tx=>{
+    const failed=await tx.job.updateMany({
       where: { ...where, attempt: { gte: maxAttempts } },
       data: { state: 'failed', error: 'Processing was interrupted repeatedly. Run this action again.', leaseToken: null, leaseUntil: null },
+    })
+    if (failed.count) await refundJobCredits(tx,id)
     })
     return
   }
@@ -211,11 +231,15 @@ export async function runJob(id, types) {
       captions: 'The animated captions could not be rendered. Try again or choose another template.',
       encoding: 'The video could not be encoded. Try again after checking the render worker.',
       audio: 'Caption sounds could not be mixed. Try again or turn caption sounds off.',
+      thumbnail: 'The end thumbnail could not be rendered. Try replacing the image.',
       storage: 'The rendered video could not be saved. Check your storage connection and try again.',
     }
-    await db.job.updateMany({
+    await db.$transaction(async tx=>{
+    const failed=await tx.job.updateMany({
       where: owned(), data: { state: 'failed', leaseToken: null, leaseUntil: null,
         error: error instanceof AppError ? error.message : exportErrors[progress?.stage] || 'Processing failed. Check that the file format and service configuration are supported.' },
+    })
+    if (failed.count) await refundJobCredits(tx,id)
     })
   } finally {
     clearInterval(cancellationCheck)

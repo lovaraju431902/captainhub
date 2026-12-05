@@ -1,4 +1,5 @@
 import { timedWords } from './styles.mjs'
+import { importedSounds } from './imported-caption-sounds.mjs'
 
 export const soundSampleRate = 24000
 export const defaultCaptionSound = Object.freeze({ id: 'auto', trigger: 'caption', volume: 22 })
@@ -27,13 +28,27 @@ const sounds = [
   ['crystal-ding', 'Crystal Ding', 'Accents', 270, [[1308,1308,.49],[1962,1962,.24]], .008, .035],
   ['subtle-spark', 'Subtle Spark', 'Accents', 157, [[1120,2180,.36],[632,920,.15]], .26, .32],
 ]
-export const soundPresets = sounds.map(([id, label, group]) => ({ id, label, group }))
+export const soundPresets = [...importedSounds, ...sounds].map(([id, label, group]) => ({ id, label, group }))
 export const soundIds = ['none', 'auto', ...soundPresets.map(sound => sound.id)]
+export const effectSoundIds = soundPresets.map(sound=>sound.id)
+export const soundEffectEvents = (clips = []) => clips.filter(clip=>clip.volume>0)
+  .map(clip=>({id:clip.sound,ms:clip.start,gain:clip.volume/100})).sort((a,b)=>a.ms-b.ms)
 const recipes = new Map(sounds.map(sound => [sound[0], sound.slice(3)]))
+const imported = new Map(importedSounds.map(([id, , , pcm]) => [id, pcm]))
 const samples = new Map()
 
 export function soundSamples(id) {
   if (samples.has(id)) return samples.get(id)
+  if (imported.has(id)) {
+    const bytes = atob(imported.get(id))
+    const signal = new Float32Array(bytes.length / 2)
+    for (let i = 0; i < signal.length; i++) {
+      const value = bytes.charCodeAt(2*i) | (bytes.charCodeAt(2*i+1) << 8)
+      signal[i] = (value < 32768 ? value : value-65536) / 32768
+    }
+    samples.set(id, signal)
+    return signal
+  }
   const [ms, tones, noise, attack] = recipes.get(id)
   const signal = new Float32Array(Math.round(ms * soundSampleRate / 1000))
   let random = 92821, low = 0
@@ -82,4 +97,16 @@ export function captionSoundEvents(cues, settings, durationMs) {
     last = event.ms
     return true
   })
+}
+
+export function randomCaptionClips(cues,durationMs,settings=defaultCaptionSound,existing=[]) {
+  const manual=existing.filter(clip=>!clip.automatic)
+  const variety=['soft-tap','silk-click','mini-pop','muted-pluck','micro-whoosh','soft-glide']
+  const events=captionSoundEvents(cues,{...settings,id:'auto'},durationMs)
+  const limit=Math.max(0,80-manual.length)
+  const selected=events.length<=limit ? events : Array.from({length:limit},(_,index)=>events[Math.round(index*(events.length-1)/Math.max(1,limit-1))])
+  return [...manual,...selected.map(event=>({
+    id:crypto.randomUUID(),start:event.ms,volume:Math.round(event.gain*100),automatic:true,
+    sound:['warm-hit','velvet-pop'].includes(event.id) ? event.id : variety[Math.floor(Math.random()*variety.length)],
+  }))]
 }

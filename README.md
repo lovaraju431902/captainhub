@@ -4,6 +4,8 @@ CaptainHub is a browser-based subtitle editor for creators making short videos a
 
 ## Run locally
 
+See [billing and launch economics](BILLING.md) for Google OAuth, Razorpay setup, credit rates, and pricing assumptions.
+
 Install Node.js 22.12 or newer, Python 3, and FFmpeg with ffprobe, libx264, libass, and the libvpx decoder. Put `python`, `ffmpeg`, and `ffprobe` on your `PATH`, or set their executable paths in `.env`. Animated exports use Chrome or Chromium. On Linux, install fontconfig and fonts that cover the writing systems you plan to export.
 
 Clone the repository and install dependencies.
@@ -77,7 +79,37 @@ For a Linux host with a supported NVIDIA GPU, NVIDIA drivers, and NVIDIA Contain
 2. Supply the same PostgreSQL `DATABASE_URL`, `RABBITMQ_URL`, `REDIS_URL`, and `QUEUE_PREFIX` to the services. Use private networking and authenticated TLS endpoints when supported. Set `NODE_ENV=production`, the public HTTPS `BETTER_AUTH_URL`, and a shared auth secret. Set `STORAGE_DRIVER=r2` and the same private bucket configuration on every instance. Any media stored on disk by an older SQLite installation needs to be copied before workers on other hosts can use it.
 3. Run `npm start` for the API. Run `npm run worker` with `WORKER_ROLE=captions` on a CPU worker and with `WORKER_ROLE=render` on a render worker. Use `WORKER_CONCURRENCY=1` as the starting point for each render worker and scale worker replicas based on queue age. Mount the configured foreground model on render workers if customers use behind-object styles. Transcription credentials or local models belong on caption workers, and the API also needs their availability configuration to offer generation.
 
+### Run the render worker on Hetzner
+
+Start latency testing on a [Hetzner CCX43](https://www.hetzner.com/cloud/general-purpose/) where available. It has 16 dedicated x86 vCPUs, 64 GB RAM, and 360 GB NVMe. Use Ubuntu 24.04 with [Docker Engine and Compose](https://docs.docker.com/engine/install/ubuntu/). For a single server, use the regular Compose stack above.
+
+For a separate render server, use the same checkout as the API and connect it to the existing PostgreSQL, RabbitMQ and Redis endpoints over a private network. The worker publishes no ports. Set the same `DATABASE_URL`, `RABBITMQ_URL`, `REDIS_URL`, `QUEUE_PREFIX`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and private R2 settings in `.env.render`. Use service addresses reachable from this host. Names such as `postgres` from the default Compose stack resolve only within that stack. Run database migrations from the API deployment.
+
+Add these starting settings to `.env.render` on the worker:
+
+```dotenv
+WORKER_CONCURRENCY=1
+RENDER_ENCODER=cpu
+RENDER_FRAME_CONCURRENCY=6
+RENDER_EFFECT_CONCURRENCY=4
+RENDER_FILTER_THREADS=4
+RENDER_CPU_THREADS=6
+RENDER_OVERLAY_FPS=15
+```
+
+```bash
+chmod 600 .env.render
+docker compose -f compose.render.yaml up -d --build
+docker compose -f compose.render.yaml logs -f render
+```
+
+Verify a new export reaches the Hetzner worker before stopping an older worker. Keep Cloudflare R2 for source videos, foreground masks, and completed MP4s. Measure queue wait and the effects, captions, and encoding stages separately against representative clips before scaling.
+
 ### Tune export speed
+
+- Both export modes render timed video effects and layouts. **Fast subtitles** uses FFmpeg for static captions with timing, position, and colors. Both modes include timeline sounds and the end thumbnail. **Full style** also renders animated templates, backgrounds, and overlays. Its transparent caption layer defaults to 15 FPS. Set `RENDER_OVERLAY_FPS=30` for smoother caption motion. The source video cadence is handled separately.
+- For latency testing, use a dedicated x86 render worker and fast local scratch storage. A starting profile for 16 vCPUs and 32 GiB RAM is `WORKER_CONCURRENCY=1`, `RENDER_FRAME_CONCURRENCY=6`, `RENDER_CPU_THREADS=6`, `RENDER_FILTER_THREADS=4`, and `RENDER_OVERLAY_FPS=15`. Keep the API and caption workers separate from the renderer. Measure caption-layer time, final encode time, and queue wait separately before increasing concurrency.
+- An NVIDIA worker with NVENC speeds up the final H.264 encode. Compare caption-layer and encoding times before changing hardware. Test 38-second, 2-minute, and 15-minute clips at the actual resolutions and styles you sell, including behind-person templates. Use their measured completion times for customer estimates.
 
 - `RENDER_ENCODER=nvenc` requires NVIDIA hardware encoding. `auto` probes H.264 at the export dimensions and falls back to CPU if unavailable. `cpu` uses libx264.
 - Increase `RENDER_FRAME_CONCURRENCY` to render more caption frames at once. Start with three on a dedicated worker and measure memory use. `RENDER_EFFECT_CONCURRENCY`, `RENDER_FILTER_THREADS`, and `RENDER_CPU_THREADS` tune the video-effects pass, FFmpeg filters, and software encoder respectively.

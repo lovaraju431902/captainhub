@@ -3,7 +3,7 @@ import { presetIds, styleFields, typefaces } from './styles.mjs'
 import { effectIds } from './video-effects.mjs'
 import { entrances, exits } from './caption-transitions.mjs'
 import { regionalLanguages } from './regional.mjs'
-import { soundIds, soundTriggers } from './caption-sounds.mjs'
+import { effectSoundIds, soundIds, soundTriggers } from './caption-sounds.mjs'
 import { canvasBackgrounds, isRaster } from './canvas-backgrounds.mjs'
 import { imageEffects, textBackgrounds } from './overlay-styles.mjs'
 import { referenceDesignSchema } from './reference-design.mjs'
@@ -12,6 +12,7 @@ export { defaultStyle, typefaces } from './styles.mjs'
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
 const assetName = z.string().min(1).max(100)
 const binary = max => z.string().min(4).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/)
+const fontAsset = z.object({name:assetName,id:z.string().uuid(),data:binary(1_400_000)})
 const imageAsset = z.object({ name:assetName, data:z.string().max(650_000).refine(isRaster),
   width:z.number().int().min(1).max(960).optional(),height:z.number().int().min(1).max(960).optional() })
 const regionalEnglishNames = { te:'Tenglish', ta:'Tamil-English', hi:'Hinglish', kn:'Kanglish', ml:'Manglish', bn:'Benglish' }
@@ -40,11 +41,14 @@ export const styleSchema = z.object({
   scale: z.number().int().min(50).max(250).optional(),
   caseMode: z.enum(['original', 'lower', 'upper', 'title']).optional(),
   lines: z.number().int().min(1).max(3).optional(),
-  uploadedFont:z.object({ name:assetName, id:z.string().uuid(), data:binary(1_400_000) }).optional(),
+  uploadedFont:fontAsset.optional(),
+  uploadedFonts:z.array(fontAsset).max(12).refine(fonts=>fonts.reduce((size,font)=>size+font.data.length,0)<=3_500_000).optional(),
+  uploadedFontId:z.string().uuid().optional(),
   useUploadedFont:z.boolean().optional(),
   lineTypography: z.array(z.object({
     font: z.enum(typefaces).optional(),
     useUploadedFont:z.boolean().optional(),
+    uploadedFontId:z.string().uuid().optional(),
     scale: z.number().int().min(50).max(200).optional(),
     caseMode: z.enum(['original', 'lower', 'upper', 'title']).optional(),
   }).nullable()).max(2).optional(),
@@ -64,19 +68,26 @@ export const cueSchema = z.object({
 }).refine(cue => cue.end > cue.start, 'End must be after start')
 export const documentSchema = z.object({
   style: styleSchema,
+  thumbnail:z.object({image:imageAsset,duration:z.number().int().min(250).max(15000)}).optional(),
   captionSound: z.object({
     id: z.enum([...soundIds,'local']), trigger: z.enum(soundTriggers.map(([id]) => id)), volume: z.number().int().min(0).max(100),
   }).optional(),
   localSound:z.object({name:assetName,data:binary(256_000)}).optional(),
+  soundEffects:z.array(z.object({id:z.string().uuid(),sound:z.enum(effectSoundIds),start:time,volume:z.number().int().min(0).max(100),automatic:z.boolean().optional()})).max(80).optional(),
   canvas:z.object({
     background:z.enum(canvasBackgrounds.map(item=>item.id)).optional(),
     color:color.optional(),
     backgroundImage:imageAsset.optional(),
+    backgrounds:z.array(z.object({id:z.string().uuid(),start:time,end:time,
+      background:z.enum(canvasBackgrounds.map(item=>item.id)).optional(),image:imageAsset.optional(),color:color.optional(),
+    }).refine(clip=>clip.end>clip.start && Boolean(clip.background||clip.image),'Invalid background clip')).max(20)
+      .refine(clips=>clips.reduce((size,clip)=>size+(clip.image?.data.length??0),0)<=1_000_000,'Background images exceed the project limit').optional(),
     overlay:imageAsset.extend({x:z.number().min(0).max(100),y:z.number().min(0).max(100),size:z.number().min(5).max(100)}).optional(),
     overlays:z.array(z.object({
       id:z.string().uuid(), kind:z.enum(['image','text']), image:imageAsset.optional(), text:z.string().trim().min(1).max(300).optional(),
       start:time,end:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100),size:z.number().min(3).max(100),color:color.optional(),
       font:z.enum([...typefaces,'uploaded']).optional(),
+      fontId:z.string().uuid().optional(),
       widthScale:z.number().int().min(25).max(300).optional(),heightScale:z.number().int().min(25).max(300).optional(),
       textBackground:z.enum(textBackgrounds.map(item=>item.id)).optional(),
       imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),

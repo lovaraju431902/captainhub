@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { availableParallelism } from 'node:os'
 import { cloudCaptions, foregroundModel, localCaptions, localTelugu, maxDuration, root, runtime } from './config.mjs'
 import { ordered } from '../shared/captions.mjs'
 import { captionCase, captionSize, captionWords, compositionFor, cuePosition, usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
@@ -125,11 +126,14 @@ function renderThreads(name, fallback) {
   if (!Number.isInteger(value) || value < 1 || value > 32) throw new Error('Invalid ' + name + ' (expected 1–32).')
   return String(value)
 }
-const browserThreads = renderThreads('RENDER_FRAME_CONCURRENCY', 1)
+const browserThreads = renderThreads('RENDER_FRAME_CONCURRENCY', Math.max(1,Math.min(4,Math.floor(availableParallelism()/2))))
+const overlayFpsLimit = Number(process.env.RENDER_OVERLAY_FPS || 15)
+if (!Number.isInteger(overlayFpsLimit) || overlayFpsLimit<12 || overlayFpsLimit>60) throw new Error('Set RENDER_OVERLAY_FPS to an integer between 12 and 60.')
 const effectThreads = renderThreads('RENDER_EFFECT_CONCURRENCY', 2)
 const filterThreads = renderThreads('RENDER_FILTER_THREADS', 2)
 const cpuThreads = renderThreads('RENDER_CPU_THREADS', 2)
 const cpuEncode = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-threads', cpuThreads]
+const fastCpuEncode = ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '17', '-threads', cpuThreads]
 const gpuEncode = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-rc', 'vbr', '-cq', '17', '-b:v', '0']
 const exportMp4 = ['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
 const exportTimeout = 90 * 60_000
@@ -148,7 +152,7 @@ function supportsNvenc(width, height) {
   return nvencProbes.get(size)
 }
 
-async function encodeExport(args, output, width, height, durationMs, report, signal, cwd) {
+async function encodeExport(args, output, width, height, durationMs, report, signal, cwd, fast = false) {
   signal?.throwIfAborted()
   const gpu = encoder !== 'cpu' && await supportsNvenc(width, height)
   if (encoder === 'nvenc' && !gpu) throw new AppError(503, 'The render worker could not initialize NVIDIA H.264 encoding at this resolution.')
@@ -157,6 +161,7 @@ async function encodeExport(args, output, width, height, durationMs, report, sig
   const encode = flags => trackProcess(ffmpeg, ['-progress', 'pipe:1', '-nostats', ...args, ...flags, ...exportMp4, output],
     { cwd, timeout: exportTimeout, signal }, 'out_time_us=', value => report('encoding', value / (durationMs * 1000)))
   let used = 'libx264'
+  const cpuFlags=fast ? fastCpuEncode : cpuEncode
   if (gpu) {
     try {
       await encode(gpuEncode)
@@ -165,10 +170,10 @@ async function encodeExport(args, output, width, height, durationMs, report, sig
       signal?.throwIfAborted()
       if (encoder !== 'auto') throw error
       console.warn('NVENC export failed. Retrying the final encode on CPU.')
-      await encode(cpuEncode)
+      await encode(cpuFlags)
     }
   } else {
-    await encode(cpuEncode)
+    await encode(cpuFlags)
   }
   console.log('Video encode (' + used + ', ' + width + 'x' + height + '): ' + Math.round((performance.now() - started) / 1000) + 's')
 }
@@ -467,29 +472,38 @@ export async function createForeground(input, output, signal) {
     throw new AppError(502, 'Could not detect the foreground in this video.')
   }
 }
-export async function burn(input, output, folder, project, style, cues, foreground, report = () => {}, resolution = defaultExportResolution, signal, canvas) {
+export async function burn(input, output, folder, project, style, cues, foreground, report = () => {}, resolution = defaultExportResolution, signal, canvas, renderMode = 'styled') {
   const { width, height } = fitDimensions(project, exportResolutions[resolution])
   const scale = `scale=${width}:${height}:flags=lanczos,setsar=1`
   const source = [...inputFlags, '-threads', filterThreads, '-filter_threads', filterThreads, '-i', input]
-  const hasCanvas = hasCanvasArtwork(canvas)
+  const fast = renderMode === 'fast'
+  const hasCanvas = !fast && hasCanvasArtwork(canvas)
   if (!hasCanvas && (style.hidden || !cues.length)) {
-    await encodeExport([...source, '-vf', scale], output, width, height, project.durationMs, report, signal)
+    await encodeExport([...source, '-vf', scale], output, width, height, project.durationMs, report, signal,undefined,fast)
     return
   }
-  if (hasCanvas || usesAnimatedStyle(style, cues)) {
+  if (!fast && (hasCanvas || usesAnimatedStyle(style, cues))) {
     const captionsFile = path.join(folder, 'animated-captions.json')
     const styleFile = path.join(folder, 'animated-style.json')
     const { durationMs } = project
     const fps = Math.min(60, Math.max(30, Math.round(project.fps || 30)))
-    const insetX = canvas?.background || canvas?.backgroundImage ? Math.floor(width * canvasInset / 2) * 2 : 0
-    const insetY = canvas?.background || canvas?.backgroundImage ? Math.floor(height * canvasInset / 2) * 2 : 0
+    const overlayFps=Math.min(fps,overlayFpsLimit)
+    const fixedBackground=canvas?.background || canvas?.backgroundImage
+    const timedBackgrounds=canvas?.backgrounds || []
+    const insetX = fixedBackground || timedBackgrounds.length ? Math.floor(width * canvasInset / 2) * 2 : 0
+    const insetY = fixedBackground || timedBackgrounds.length ? Math.floor(height * canvasInset / 2) * 2 : 0
     const innerW = width-insetX*2, innerH = height-insetY*2
-    const padded = insetX || insetY ? `,pad=${width}:${height}:${insetX}:${insetY}:black` : ''
-    const paced = `fps=${fps},scale=${innerW}:${innerH}:flags=lanczos,setsar=1${padded}`
-    const composition = compositionFor(style.hidden ? [] : cues, style, { width, height, fps, durationMs })
+    const timing=!fixedBackground&&timedBackgrounds.length ? timedBackgrounds.map(clip=>`gte(t,${clip.start/1000})*lt(t,${clip.end/1000})`).join('+') : ''
+    const dimensions=timing?`w='if(${timing},${innerW},${width})':h='if(${timing},${innerH},${height})':eval=frame`:`${innerW}:${innerH}`
+    const padded = insetX || insetY ? `,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black:eval=frame` : ''
+    const paced = `fps=${fps},scale=${dimensions}:flags=lanczos,setsar=1${padded}`
+    const composition = compositionFor(style.hidden ? [] : cues, style, { width, height, fps:overlayFps, durationMs })
     if (hasCanvas) {
       composition.captions.canvas = canvas
-      if (canvas.overlays?.some(layer=>layer.font==='uploaded')) composition.captions.uploadedOverlayFont = style.uploadedFont
+      if (canvas.overlays?.some(layer=>layer.font==='uploaded')) {
+        composition.captions.uploadedOverlayFont = style.uploadedFont
+        composition.captions.uploadedOverlayFonts = style.uploadedFonts?.filter(font=>canvas.overlays.some(layer=>layer.fontId===font.id))
+      }
     }
     await Promise.all([writeFile(captionsFile, JSON.stringify(composition.captions)), writeFile(styleFile, JSON.stringify(composition.style))])
     const renderLayer = async (layer, offset = 0, weight = 1) => {
@@ -499,7 +513,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
       await runRenderTree(process.execPath, [path.join(root, 'template/render.mjs'), '--captions', captionsFile, '--style', styleFile,
         '--layer', layer, '--out', file, '--alpha-webm', '--concurrency', browserThreads, '--bundle-parent', folder, '--progress'],
       { cwd: root, timeout: exportTimeout, signal }, 'render_progress=', value => report('captions', offset + value * weight))
-      console.log('Caption render (' + layer + '): ' + Math.round((performance.now() - started) / 1000) + 's')
+      console.log('Caption render (' + layer + ', ' + overlayFps + ' FPS, ' + browserThreads + ' browser workers): ' + Math.round((performance.now() - started) / 1000) + 's')
       return file
     }
     if (trackUsesForeground(style,cues)) {
@@ -508,7 +522,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
       const frontLayer = await renderLayer('front', .5, .5)
       const graph = `[0:v]${paced},split[background][source];` +
         '[background][1:v]overlay=eof_action=pass:repeatlast=0[withtext];' +
-        `[3:v]fps=${fps},scale=${innerW}:${innerH}:out_range=full,format=gray${padded}[alpha];` +
+        `[3:v]fps=${fps},scale=${dimensions}:out_range=full,format=gray${padded}[alpha];` +
         '[source][alpha]alphamerge[subject];[withtext][subject]overlay=eof_action=pass[scene];' +
         '[scene][2:v]overlay=eof_action=pass:repeatlast=0[v]'
       await encodeExport([...source, '-c:v', 'libvpx', '-threads', filterThreads, '-i', behindLayer,
@@ -524,16 +538,16 @@ export async function burn(input, output, folder, project, style, cues, foregrou
   }
   const plain = style.background ? { ...style, box: style.background === 'solid' } : style
   await writeFile(path.join(folder, 'captions.ass'), toAss(cues, plain, width, height))
-  await encodeExport([...source, '-vf', `${scale},ass=filename=captions.ass:fontsdir=../../fonts`], output, width, height, project.durationMs, report, signal, folder)
+  await encodeExport([...source, '-vf', `${scale},ass=filename=captions.ass:fontsdir=../../fonts`], output, width, height, project.durationMs, report, signal, folder,fast)
 }
 
-export async function renderVideoEffects(input, folder, project, clips, foreground, report = () => {}) {
+export async function renderVideoEffects(input, folder, project, clips, foreground, report = () => {}, signal) {
   if (!clips?.length) return {input,foreground}
   const infoFile = path.join(folder,'effects-video.json')
   const styleFile = path.join(folder,'effects-style.json')
   const clipsFile = path.join(folder,'effects-timing.json')
   const {width,height,durationMs} = project
-  const fps = captionRenderFps
+  const fps = Math.min(captionRenderFps, Math.max(30, Math.round(project.fps || 30)))
   const frames = Math.max(1, Math.ceil(durationMs * fps / 1000 - 1e-6))
   const atFrame = ms => Math.min(frames, Math.max(0, Math.ceil(ms * fps / 1000 - 1e-6)))
   const ranges = []
@@ -557,8 +571,8 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
       '--source-fps',String(project.fps || fps),'--video-effects',clipsFile,
       '--out',painted,'--concurrency',effectThreads,'--bundle-parent',folder,'--progress']
     if (mask) flags.push('--mask-video')
-    await trackProcess(process.execPath,[path.join(root,'template/render.mjs'),...flags],
-      {cwd:root,timeout:45*60_000},'render_progress=', value => report('effects', offset + value * weight * .95))
+    await runRenderTree(process.execPath,[path.join(root,'template/render.mjs'),...flags],
+      {cwd:root,timeout:exportTimeout,signal},'render_progress=', value => report('effects', offset + value * weight * .95))
     if (sparse) {
       // Put each compacted effects segment back at its original frame numbers.
       let drawn = 0
@@ -574,14 +588,14 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
       await trackProcess(ffmpeg,[...inputFlags,'-progress','pipe:1','-nostats','-threads',filterThreads,'-i',source,
         '-threads',filterThreads,'-i',painted,'-filter_complex_threads',filterThreads,'-filter_complex',graph,'-map','[v]',
         '-c:v','libx264','-threads',cpuThreads,'-preset','veryfast','-crf','17','-pix_fmt','yuv420p',target],
-      {timeout:exportTimeout},'out_time_us=', value => report('effects', offset + weight * (.95 + .05 * value / (durationMs * 1000))))
+      {timeout:exportTimeout,signal},'out_time_us=', value => report('effects', offset + weight * (.95 + .05 * value / (durationMs * 1000))))
     }
     report('effects', offset + weight)
   }
   const stage = path.join(folder,'effects-stage.mp4')
   const withAudio = path.join(folder,'effects-with-audio.mp4')
   await render(input,stage,false,0,foreground ? .7 : 1)
-  await exec(ffmpeg,[...inputFlags,'-i',stage,'-i',input,'-map','0:v:0','-map','1:a:0?','-c','copy','-movflags','+faststart',withAudio],{timeout:120_000})
+  await exec(ffmpeg,[...inputFlags,'-i',stage,'-i',input,'-map','0:v:0','-map','1:a:0?','-c','copy','-movflags','+faststart',withAudio],{timeout:120_000,signal})
   if (foreground) {
     const timedMask = path.join(folder,'effects-mask.mp4')
     await render(foreground,timedMask,true,.7,.3)
@@ -590,15 +604,29 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
   return {input:withAudio,foreground}
 }
 
-export async function addCaptionAudio(video, source, output, folder, events, durationMs) {
+export async function addCaptionAudio(video, source, output, folder, events, durationMs, signal) {
   const sound = path.join(folder, 'caption-sounds.wav')
-  const [{ hasAudio }] = await Promise.all([probe(source), writeCaptionAudio(sound, events, durationMs)])
+  const [{ hasAudio }] = await Promise.all([probe(source), writeCaptionAudio(sound, events, durationMs, signal)])
   const stereo = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
   const limit = `alimiter=limit=0.95:level=0:latency=1,atrim=duration=${durationMs / 1000}[sound]`
   const graph = hasAudio ? `[1:a:0]${stereo}[speech];[2:a:0]${stereo}[effects];[speech][effects]amix=inputs=2:duration=longest:normalize=0:dropout_transition=0,${limit}`
     : `[1:a:0]${stereo},${limit}`
   await exec(ffmpeg, [...inputFlags, '-i', video, ...(hasAudio ? ['-i', source] : []), '-i', sound,
     '-filter_complex', graph, '-map', '0:v:0', '-map', '[sound]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output],
-  { timeout: 15 * 60_000 })
+  { timeout: 15 * 60_000, signal })
+}
+
+export async function appendThumbnail(input, output, folder, thumbnail, signal) {
+  const {video,fps,durationMs,hasAudio}=await probe(input)
+  const {width,height}=video
+  const [metadata,base64]=thumbnail.image.data.split(',')
+  const type=metadata.slice(11,metadata.indexOf(';'))
+  const image=path.join(folder,'thumbnail.'+type)
+  await writeFile(image,Buffer.from(base64,'base64'))
+  const graph = `[0:v]setsar=1,setpts=PTS-STARTPTS[body];[1:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[still];[body][still]concat=n=2:v=1:a=0[v]`
+  await encodeExport([...inputFlags,'-threads',filterThreads,'-i',input,'-f','image2','-loop','1','-framerate',String(fps),
+    '-t',String(thumbnail.duration/1000),'-i',image,'-filter_complex_threads',filterThreads,'-filter_complex',graph,
+    '-map','[v]',...(hasAudio?['-map','0:a:0','-af','apad','-shortest']:[])],output,width,height,
+  durationMs+thumbnail.duration,()=>{},signal)
 }
 

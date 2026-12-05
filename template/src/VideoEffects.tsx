@@ -1,6 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
-import {videoLook} from '../../shared/video-effects.mjs';
+import {collageTiles, videoLook} from '../../shared/video-effects.mjs';
+import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
 
 export type VideoEffectClip = { id: string; type: string; start: number; end: number };
 export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]}> =
@@ -14,9 +15,11 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const look = videoLook(clips,frame*1000/fps,width,height,mask);
   const picture = Math.floor(frame * sourceFps / fps);
   const file = 'effects-frames/' + String(picture).padStart(6, '0') + (mask ? '.png' : '.jpg');
+  const image = staticFile(file);
+  const decor = look.decor;
   return <AbsoluteFill style={{background:look.background}}>
     <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
-      <Img key={picture} src={staticFile(file)} style={{
+      <Img key={picture} src={image} style={{
         width:'100%',height:'100%',objectFit:'cover',...look.media,
       }}/>
     </div>
@@ -26,5 +29,19 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
     }}/>}
     {!mask && look.bars > 0 && ['top','bottom'].map(edge =>
       <div key={edge} style={{position:'absolute',left:0,right:0,[edge]:0,height:look.bars*100+'%',background:'#080609'}}/>)}
+    {decor?.kind === 'quote' && <div style={{position:'absolute',left:'8%',top:'14%',width:'12%',height:'1%',background:'#e7d995',borderRadius:10,boxShadow:'0 0 8px #f5ef9b7d',opacity:decor.opacity}}/>}
+    {decor?.kind === 'torn' && <svg viewBox="0 0 120 28" preserveAspectRatio="none"
+      style={{position:'absolute',left:0,top:'42%',width:'100%',height:'16%',opacity:decor.opacity}}
+      dangerouslySetInnerHTML={{__html:textBackgroundArtwork('red-tear','effect-render',0,3,120,22)}}/>}
+    {decor?.kind === 'collage' && <svg viewBox="0 0 288 212" preserveAspectRatio="none"
+      style={{position:'absolute',left:0,top:'57%',width:'100%',height:'43%',background:'#07070b',opacity:decor.opacity}}>
+      {collageTiles.map(([x,y,w,h,ax,ay,zoom]) => {
+        const scale = Math.max(w/width,h/height) * zoom;
+        const sw = w/scale, sh = h/scale;
+        return <svg key={x+':'+y} x={x} y={y} width={w} height={h} viewBox={[(width-sw)*ax,(height-sh)*ay,sw,sh].join(' ')}>
+          <image href={image} width={width} height={height}/>
+        </svg>;
+      })}
+    </svg>}
   </AbsoluteFill>;
 };

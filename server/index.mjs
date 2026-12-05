@@ -4,7 +4,10 @@ import path from 'node:path'
 import { mkdir, unlink } from 'node:fs/promises'
 import { z } from 'zod'
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
-import { auth, db, postgres } from './db.mjs'
+import { auth, db, googleReady, postgres } from './db.mjs'
+import { debitCredits, installBilling, razorpayWebhook, refundJobCredits } from './billing.mjs'
+import { jobCredits } from '../shared/billing.mjs'
+import { installAdmin } from './admin.mjs'
 import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
 import { AppError, audioPeaks, inScratch, normalize, openAI } from './media.mjs'
 import { download, remove, serve, store } from './storage.mjs'
@@ -12,7 +15,7 @@ import { foregroundJob, startWorker } from './jobs.mjs'
 import { defaultStyle, documentSchema, languages, offlineRomanization, romanizedAudio, toSrt } from '../shared/captions.mjs'
 import { projectPagePattern } from '../shared/project-route.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
-import { catalog } from '../shared/styles.mjs'
+import { catalog, trackUsesForeground } from '../shared/styles.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
 import { referenceDesignSchema } from '../shared/reference-design.mjs'
 
@@ -38,6 +41,7 @@ const jobSchema = z.object({
   ...captionOptions.shape,
   regenerate: z.boolean().optional(),
   resolution: z.enum(Object.keys(exportResolutions)).optional(),
+  renderMode: z.enum(['styled','fast']).optional(),
 })
 const packed = project => {
   const { mediaKey, userId, ...data } = project
@@ -47,8 +51,10 @@ const publicJob = job => ({
   id: job.id, state: job.state, type: job.type, error: job.error,
   ...(job.type === 'transcribe' ? { language: job.input.language, target: job.input.target?.name, provider: job.result?.provider, regenerate: job.input.regenerate } : {}),
   trackId: job.result?.trackId,
+  credits: job.creditCost || 0,
   ...(job.type === 'export' ? {
     resolution: job.input.resolution,
+    renderMode: job.input.renderMode || 'styled',
     cancel: ['queued', 'running'].includes(job.state) ? `/api/projects/${job.projectId}/jobs/${job.id}/cancel` : undefined,
     createdAt: job.createdAt,
     finishedAt: ['done', 'failed', 'cancelled'].includes(job.state) ? job.updatedAt : undefined,
@@ -87,11 +93,18 @@ const requireJob = async (req, project) => {
 app.use((req, res, next) => {
   req.headers['x-caption-client-ip'] = req.ip
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" })
+  if (['/billing','/billing.html','/dashboard','/dashboard/'].includes(req.path)) {
+    res.set('Content-Security-Policy',res.get('Content-Security-Policy')+"; script-src 'self' https://checkout.razorpay.com; frame-src https://*.razorpay.com; connect-src 'self' https://*.razorpay.com")
+  }
   next()
 })
 app.all('/api/auth/*splat', toNodeHandler(auth))
+app.post('/api/billing/webhook',express.raw({type:'application/json',limit:'256kb'}),razorpayWebhook)
+app.patch('/api/projects/:id',express.json({limit:'10mb'}))
 app.use('/api', express.json({ limit: '6mb' }))
 app.get('/api/config', (req, res) => res.json({
+  google: googleReady,
+  fastExport: true,
   captions: cloudCaptions ? 'cloud' : localCaptions || localTelugu ? 'local' : null,
   localTelugu: Boolean(localTelugu),
   foreground: Boolean(foregroundModel),
@@ -102,15 +115,21 @@ app.use('/api', async (req, res, next) => {
   const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
   if (!session) throw new AppError(401, 'Sign in to continue.')
   req.user = session.user
+  req.authSession = session.session
   res.set('Cache-Control', 'private, no-store')
   next()
 })
+installBilling(app)
+installAdmin(app)
 app.post('/api/template-reference', async (req,res)=>{
   const {image}=referenceUpload.parse(req.body)
   const userId=req.user.id
   if (pendingReferences.has(userId)) throw new AppError(409,'Your reference is already being analyzed.')
   pendingReferences.add(userId)
+  let charged=false
   try {
+    await debitCredits(db,userId,1)
+    charged=true
     const rules = z.toJSONSchema(referenceDesignSchema)
     const result=await openAI('chat/completions',{
       model:process.env.OPENAI_REFERENCE_MODEL || 'gpt-4.1-mini',
@@ -126,6 +145,9 @@ Focus identifies the main headline row (zero based). Set the average row scale n
     try { design=referenceDesignSchema.parse(JSON.parse(result.choices?.[0]?.message?.content)) }
     catch { throw new AppError(502,'AI could not read a usable text style from this image. Try a clearer crop of the lettering.') }
     res.json({design})
+  } catch(error) {
+    if (charged) await db.user.update({where:{id:userId},data:{creditBalance:{increment:1}}})
+    throw error
   } finally { pendingReferences.delete(userId) }
 })
 app.get('/api/projects', async (req, res) => {
@@ -213,8 +235,10 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
           })
           if (!attached.count) throw new AppError(409, 'The project changed during upload. Reopen it and try again.')
           const saved = await tx.project.findUniqueOrThrow({ where: { id: project.id } })
+          const creditCost=captions?jobCredits('transcribe',metadata.durationMs,captions):0
+          await debitCredits(tx,project.userId,creditCost)
           const job = captions && await tx.job.create({ data: {
-            projectId: saved.id, type: 'transcribe', input: {
+            projectId: saved.id, type: 'transcribe', creditCost, input: {
               revision: saved.revision, trackId: saved.document.tracks[0].id,
               ...(captions.language ? { language: captions.language } : {}),
               ...(captions.target ? { target: captionTarget(captions.target) } : {}),
@@ -237,15 +261,23 @@ app.get('/api/projects/:id/media', async (req, res) => {
   if (!project.mediaKey) throw new AppError(404, 'Upload a video first.')
   await serve(req, res, project.mediaKey)
 })
+app.get('/api/projects/:id/foreground',async(req,res)=>{
+  const project=await requireProject(req)
+  const existing=await foregroundJob(project.id,['queued','running','done'])
+  res.json(existing ? publicJob(existing) : null)
+})
 app.post('/api/projects/:id/foreground', async (req, res) => {
   const project = await requireProject(req)
   if (!project.mediaKey) throw new AppError(422, 'Upload a video first.')
   const job = await db.$transaction(async tx => {
+    if (postgres) await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${req.user.id} FOR UPDATE`
     const existing = await foregroundJob(project.id, ['queued', 'running', 'done'], tx)
     if (existing) return existing
     if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
     await checkJobCapacity(tx, req.user.id)
-    return tx.job.create({ data: { projectId: project.id, type: 'foreground', input: { maskVersion: foregroundMaskVersion } } })
+    const creditCost=jobCredits('foreground',project.durationMs)
+    await debitCredits(tx,req.user.id,creditCost)
+    return tx.job.create({ data: { projectId: project.id, type: 'foreground',creditCost, input: { maskVersion: foregroundMaskVersion } } })
   })
   res.status(job.state === 'done' ? 200 : 202).json(publicJob(job))
 })
@@ -293,10 +325,15 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   const track = project.document.tracks.find(item => item.id === input.trackId)
   if (input.revision !== project.revision) throw new AppError(409, 'Save your edits before starting this job.')
   if (!track) throw new AppError(404, 'Subtitle track not found.')
-  if (input.type !== 'transcribe' && !track.cues.length && !(input.type==='export' && hasCanvasArtwork(project.document.canvas))) throw new AppError(422, 'Add captions first.')
+  const hasExportArtwork = hasCanvasArtwork(project.document.canvas) ||
+    project.document.videoEffects?.some(clip => clip.start < project.durationMs)
+  if (input.type !== 'transcribe' && !track.cues.length && !(input.type==='export' && hasExportArtwork)) throw new AppError(422, 'Add captions first.')
   if (input.type !== 'translate' && !project.mediaKey) throw new AppError(422, 'Upload a video first.')
   if (input.type === 'translate' && !cloudCaptions) throw new AppError(503, 'Translation between languages requires OpenAI to be configured.')
   if (input.type === 'transcribe') checkCaptionProvider(input)
+  if(input.type==='export'&&input.renderMode!=='fast'&&trackUsesForeground(project.document.style,track.cues)&&!await foregroundJob(project.id)) {
+    throw new AppError(409,'Run foreground detection in the preview before exporting this style.')
+  }
   let target
   let replaceTrackId
   if (input.type === 'translate' || (input.type === 'transcribe' && input.target)) {
@@ -315,7 +352,9 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   }
   const job = await db.$transaction(async tx => {
     await checkJobCapacity(tx, req.user.id)
-    return tx.job.create({ data: { projectId: project.id, type: input.type, input: {
+    const creditCost=jobCredits(input.type,project.durationMs,input)
+    await debitCredits(tx,req.user.id,creditCost)
+    return tx.job.create({ data: { projectId: project.id, type: input.type, creditCost, input: {
       ...input, ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
       ...(target ? { target } : {}), ...(replaceTrackId ? { replaceTrackId } : {}),
     } } })
@@ -327,9 +366,12 @@ app.post('/api/projects/:id/jobs/:job/cancel', async (req, res) => {
   const project = await requireProject(req)
   const job = await requireJob(req, project)
   if (job.type !== 'export') throw new AppError(404, 'Export not found.')
-  await db.job.updateMany({
+  await db.$transaction(async tx=>{
+  const cancelled=await tx.job.updateMany({
     where: { id: job.id, projectId: project.id, state: { in: ['queued', 'running'] } },
     data: { state: 'cancelled', leaseToken: null, leaseUntil: null, dispatchAfter: null, error: null },
+  })
+  if (cancelled.count) await refundJobCredits(tx,job.id)
   })
   res.json(publicJob(await requireJob(req, project)))
 })
@@ -343,6 +385,8 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.
 app.use(express.static(path.join(root, 'dist')))
 app.get(['/studio', projectPagePattern], (req, res) => res.sendFile(path.join(root, 'dist', 'studio.html')))
 app.get('/projects', (req, res) => res.sendFile(path.join(root, 'dist', 'projects.html')))
+app.get(['/billing','/dashboard'], (req,res)=>res.sendFile(path.join(root,'dist','billing.html')))
+app.get('/admin',(req,res)=>res.sendFile(path.join(root,'dist','admin.html')))
 app.get('/', (req, res) => res.status(503).send('Build the Caption Studio frontend with npm run build.'))
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)

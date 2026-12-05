@@ -88,6 +88,8 @@ const files = {
   'Noto Sans Tirhuta': ['NotoSansTirhuta-Regular.ttf'],
 }
 export const typefaces = Object.keys(files)
+export const projectFonts = style => [...new Map([...(style?.uploadedFonts ?? []), ...(style?.uploadedFont ? [style.uploadedFont] : [])].map(font=>[font.id,font])).values()]
+export const projectFont = (style,id) => id ? projectFonts(style).find(font=>font.id===id) : style?.uploadedFont
 export const uploadedFontChoice = font => ({family:'Local Caption '+font.id,file:'',weight:400,data:font.data})
 export function fontChoice(name, bold = false) {
   const [regular, heavy] = files[name]

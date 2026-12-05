@@ -12,13 +12,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TemplateGallery } from './template-gallery'
 import { stageReel } from '../shared/reel-handoff.mjs'
 import { projectIdFromLocation } from '../shared/project-route.mjs'
+import { pricingCards, pricingFeatures } from '../shared/billing.mjs'
+import '../web/pricing.css'
 import './theme.css'
 import './page.css'
 
 const studio = '/studio'
 const newReel = `${studio}?action=reel`
 const account = `${studio}?action=account`
-const navigation = [['Templates', '#templates'], ['Features', '#languages'], ['How it works', '#workflow'], ['FAQ', '#faq']]
+const navigation = [['Templates', '#templates'], ['Features', '#languages'], ['How it works', '#workflow'], ['Pricing','/billing'], ['FAQ', '#faq']]
 const steps = [
   { Icon:Upload, title:'Drop in a clip', text:'Start with a reel, a podcast moment, or footage from your camera roll.' },
   { Icon:Captions, title:'Make it yours', text:'Generate captions, then switch styles, move the text, and pin a sound to the words.' },
@@ -162,6 +164,12 @@ function Landing() {
         <div><p className="eyebrow">FAQ</p><h2>A few <em>answers.</em></h2></div>
         <Accordion type="single" collapsible>{faqs.map(([question, answer]) => <AccordionItem key={question} value={question}><AccordionTrigger>{question}</AccordionTrigger><AccordionContent>{answer}</AccordionContent></AccordionItem>)}</Accordion>
       </motion.section>
+      <section className="shell pricing-section"><h2>Pricing</h2><p>Start with 10 free credits, then top up whenever you need more.</p><div className="pricing-grid">{pricingCards.map(pack=><article className="price-card" data-plan={pack.id} key={pack.id}>
+        <span className="price-icon" aria-hidden="true">{pack.name[0]}</span>{pack.id==='creator' && <span className="price-badge">Best for creators</span>}
+        <h3>{pack.name}</h3><p>{pack.description}</p><strong>₹{pack.amount/100}</strong><small>{pack.credits} credits · {pack.amount?'one-time pack':'new account'}</small>
+        <ul className="price-features">{pricingFeatures(pack).map(feature=><li key={feature}>{feature}</li>)}</ul>
+        <a className="price-action" href={pack.amount?'/billing?pack='+pack.id:account}>{pack.amount?'Buy credits':'Start free'}</a>
+      </article>)}</div></section>
       <section className="shell final-cta"><div><h2>Ready to roll?</h2><p>Turn your next clip into a captioned reel.</p></div><Button variant="secondary" asChild><a href={newReel}>Start a reel <ArrowUpRight data-icon="inline-end"/></a></Button></section>
     </main>
     <footer className="shell landing-footer"><Wordmark/><nav aria-label="Footer navigation">{navigation.map(([label,href]) => <a key={label} href={href}>{label}</a>)}<a href={studio}>Editor</a></nav><small>© {new Date().getFullYear()} CaptainHub</small></footer>

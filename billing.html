@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Credits · CaptainHub</title></head>
+<body><main class="billing"><nav class="billing-navbar" aria-label="Main navigation"><a class="billing-brand" href="/">CaptainHub</a><div><a href="/dashboard">Dashboard</a><a href="/billing">Pricing</a><a href="/projects">Projects</a><a class="billing-editor" href="/studio">Open editor</a></div></nav>
+<section class="wallet-dashboard" id="wallet-dashboard" aria-labelledby="wallet-title" hidden>
+<h1 id="wallet-title">Dashboard</h1>
+<div class="wallet-grid">
+<article><h2>Account</h2><strong id="account-name">—</strong><p id="account-email"></p></article>
+<article><h2>Latest pack</h2><strong id="account-plan">—</strong><p id="purchase-summary"></p></article>
+<article><h2>Remaining credits</h2><strong id="account-credits">—</strong><p>Available for AI tools and exports</p></article>
+</div></section>
+<section class="pricing-section" aria-labelledby="pricing-title"><h1 id="pricing-title">Pricing</h1><p>Start with 10 free credits, then top up whenever you need more.</p>
+<details class="billing-credit-warning" open><summary>Check credit rates before buying</summary><ul id="credit-rates"></ul><p>Video minutes round up per action. Generating translated captions costs 3 credits per minute. SRT downloads and manual editing are free.</p></details>
+<p id="billing-status" role="status">Checking your balance…</p><button id="google-signin" hidden>Continue with Google</button>
+<section id="packs" class="pricing-grid" aria-label="Credit packs"></section></section>
+</main><script type="module" src="/web/billing.mjs"></script></body></html>

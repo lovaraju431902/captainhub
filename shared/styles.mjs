@@ -37,7 +37,7 @@ import terminal from '../styles/terminal.json' with { type: 'json' }
 import ticket from '../styles/ticket.json' with { type: 'json' }
 import title from '../styles/title.json' with { type: 'json' }
 import whisper from '../styles/whisper.json' with { type: 'json' }
-import { fontChoice, uploadedFontChoice } from './fonts.mjs'
+import { fontChoice, projectFont, uploadedFontChoice } from './fonts.mjs'
 import { referencePresets, arrangeReferenceRows } from './reference-styles.mjs'
 import { referenceTypography } from './reference-design.mjs'
 import { regionalPresets } from './regional.mjs'
@@ -110,7 +110,7 @@ const templateById = new Map(catalog.map(preset=>[preset.id,preset.style]))
 export function captionStyleFor(style,cue) {
   const template = templateById.get(cue?.template)
   if (!template) return style
-  const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','useUploadedFont']
+  const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','uploadedFonts','uploadedFontId','useUploadedFont']
     .filter(key=>style[key]!==undefined).map(key=>[key,style[key]]))
   if (style.background==='solid') preserved.backdrop=style.backdrop
   return {...template,...preserved}
@@ -157,7 +157,8 @@ function rendererStyle(style, video) {
   if (overrides.has('font') || overrides.has('bold')) {
     result.font = fontChoice(style.font, style.bold)
   }
-  if (style.useUploadedFont && style.uploadedFont) result.font = uploadedFontChoice(style.uploadedFont)
+  const customFont = style.useUploadedFont && projectFont(style,style.uploadedFontId)
+  if (customFont) result.font = uploadedFontChoice(customFont)
   if (overrides.has('color')) result.color = style.color
   if (overrides.has('highlight')) {
     result.activeColor = style.highlight
@@ -186,13 +187,15 @@ function rendererStyle(style, video) {
   if (style.background === 'none' && result.recipe?.plate) result.recipe = { ...result.recipe, plate: null }
   if (style.background === 'none') delete result.studio.backdrop
   if (style.lines) result.studio.lines = style.lines
-  if (style.lineTypography) result.studio.lineTypography = style.lineTypography.map(row => row && ({
-    ...row, font: row.useUploadedFont && style.uploadedFont ? uploadedFontChoice(style.uploadedFont) : row.font ? fontChoice(row.font, style.bold) : undefined,
-  }))
+  if (style.lineTypography) result.studio.lineTypography = style.lineTypography.map(row => {
+    if (!row) return row
+    const local = row.useUploadedFont && projectFont(style,row.uploadedFontId)
+    return {...row,font:local ? uploadedFontChoice(local) : row.font ? fontChoice(row.font,style.bold) : undefined}
+  })
   if (base.reference) {
     result.reference = { ...base.reference, rows: base.reference.rows.map((row, index) => ({
       ...row,
-      ...((overrides.has('font') || (style.useUploadedFont && style.uploadedFont)) ? { font: result.font } : {}),
+      ...((overrides.has('font') || customFont) ? { font: result.font } : {}),
       ...(style.caseMode ? { case: undefined } : overrides.has('uppercase') ? { case: style.uppercase ? 'upper' : undefined } : {}),
       ...(overrides.has('color') && index !== base.reference.focus ? { color: style.color } : {}),
       ...(overrides.has('highlight') && index === base.reference.focus ? { color: style.highlight, gradient: undefined } : {}),

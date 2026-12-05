@@ -1,5 +1,5 @@
 import { cueMotion } from './caption-transitions.mjs'
-import { fontChoice, typefaces, uploadedFontChoice } from './fonts.mjs'
+import { fontChoice, projectFont, typefaces, uploadedFontChoice } from './fonts.mjs'
 import { imageTreatment, textBackgroundArtwork } from './overlay-styles.mjs'
 // Colors and pattern parameters are shared between the editor and the export renderer.
 const animated = [
@@ -55,9 +55,14 @@ export const canvasBackgrounds = [['Animated',animated],['Textures',textures],['
 const byId = new Map(canvasBackgrounds.map(item => [item.id,item]))
 export const canvasInset = .075
 export const isRaster = value => typeof value === 'string' && /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
-export const hasCanvasArtwork = canvas => Boolean(canvas?.background || canvas?.backgroundImage || canvas?.overlay || canvas?.overlays?.length)
+export const hasCanvasArtwork = canvas => Boolean(canvas?.background || canvas?.backgroundImage || canvas?.backgrounds?.length || canvas?.overlay || canvas?.overlays?.length)
+export function backgroundAt(canvas,ms) {
+  const clip=canvas?.backgrounds?.findLast(item=>ms>=item.start&&ms<item.end)
+  return clip ? {id:clip.background,image:clip.image,color:clip.color} : {id:canvas?.background,image:canvas?.backgroundImage,color:canvas?.color}
+}
 export const overlayFont = (font, uploaded) => font === 'uploaded' && uploaded
   ? uploadedFontChoice(uploaded) : typefaces.includes(font) ? fontChoice(font) : undefined
+export const overlayFontFor = (item,style) => overlayFont(item.font,projectFont(style,item.fontId))
 
 export function backgroundArtwork(id, serial, ms, solid) {
   const item = byId.get(id)
@@ -146,14 +151,15 @@ function textWidth(line,family,weight,size) {
   return Array.from(line).length*size*.62
 }
 
-export function canvasArtwork(canvas, serial, ms, aspect = 1, uploadedFont = undefined) {
+export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefined) {
   if (!canvas) return ''
   const parts = []
-  if (canvas.background || isRaster(canvas.backgroundImage?.data)) {
+  const background=backgroundAt(canvas,ms)
+  if (background.id || isRaster(background.image?.data)) {
     const inset = canvasInset*100
-    const art = isRaster(canvas.backgroundImage?.data)
-      ? `<image href="${canvas.backgroundImage.data}" width="${100*aspect}" height="100" transform="scale(${1/aspect} 1)" preserveAspectRatio="xMidYMid slice"/>`
-      : backgroundArtwork(canvas.background, serial+'-art', ms, canvas.color)
+    const art = isRaster(background.image?.data)
+      ? `<image href="${background.image.data}" width="${100*aspect}" height="100" transform="scale(${1/aspect} 1)" preserveAspectRatio="xMidYMid slice"/>`
+      : backgroundArtwork(background.id, serial+'-art', ms, background.color)
     parts.push(`<defs><clipPath id="${serial}"><path clip-rule="evenodd" d="M0 0H100V100H0ZM${inset} ${inset}H${100-inset}V${100-inset}H${inset}Z"/></clipPath></defs><g clip-path="url(#${serial})">${art}</g>`)
   }
   const image = canvas.overlay
@@ -177,7 +183,7 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, uploadedFont = und
       const effect = imageTreatment(item.imageEffect,ms-item.start)
       content = `<g transform="${effect.transform ?? ''}"><image href="${item.image.data}" x="${-width/2}" y="${-height/2}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" style="filter:${effect.filter ?? 'none'}"/></g>`
     } else if (typeof item.text==='string') {
-      const face = overlayFont(item.font,uploadedFont)
+      const face = overlayFontFor(item,fontStyle)
       const family = [face?.family,'Noto Sans Telugu','sans-serif'].filter(Boolean).map(name=>name==='sans-serif'?name:`'${name}'`).join(',')
       const weight = face?.weight ?? 700
       const lines = item.text.split('\n')

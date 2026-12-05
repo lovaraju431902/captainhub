@@ -16,10 +16,11 @@ export type CaptionsFile = {
   big?: CBig[];
   sequence?: {startMs:number;endMs:number;section:number}[];
   sections?: {style:Style; captions:CaptionsFile}[];
-  canvas?: {background?: string; color?: string; backgroundImage?: {data:string}; overlay?: {data:string; x:number; y:number; size:number};
-    overlays?: {kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
+  canvas?: {background?: string; color?: string; backgroundImage?: {data:string}; backgrounds?: {start:number;end:number;background?:string;image?:{data:string};color?:string}[]; overlay?: {data:string; x:number; y:number; size:number};
+    overlays?: {kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;fontId?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
       widthScale?:number;heightScale?:number;textBackground?:string;imageEffect?:string}[]};
   uploadedOverlayFont?: {id:string;data:string};
+  uploadedOverlayFonts?: {id:string;data:string}[];
   shots?: CShot[];
   subject?: CSubject[];
   /** Music styles: tempo, every beat and every bar start in ms (from scripts/beats.py). Absent when the audio has no clear pulse. */

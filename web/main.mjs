@@ -3,10 +3,11 @@ import './workspace.css'
 import { observePreview } from './visible-previews.mjs'
 import { setupBackgroundPanel } from './background-panel.mjs'
 import { setupTimedOverlays } from './timed-overlays.mjs'
+import { setupThumbnail } from './thumbnail.mjs'
 import { localFont, localImage } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
-import { fontChoice, teluguFontFiles, uploadedFontChoice } from '../shared/fonts.mjs'
+import { fontChoice, projectFont, projectFonts, teluguFontFiles, uploadedFontChoice } from '../shared/fonts.mjs'
 import { cueSchema, cueText, defaultStyle, fromSrt, languages, makeCue, offlineRomanization, ordered, romanizedAudio, styleSchema, toSrt, typefaces, wordsFromText } from '../shared/captions.mjs'
 import { captionCase, captionSize, captionWords, captionStyleFor, catalog, compositionFor, cuePosition, timedWords, trackUsesForeground, usesAnimatedStyle, usesForeground } from '../shared/styles.mjs'
 import { icons } from './icons.mjs'
@@ -16,11 +17,13 @@ import { setupCaptionTransitions } from './caption-transitions.mjs'
 import { regionalFamily, regionalLanguages, regionalPresets, regionalSample } from '../shared/regional.mjs'
 import { hasMotion } from '../shared/caption-transitions.mjs'
 import { projectIdFromLocation, projectPagePath } from '../shared/project-route.mjs'
-import { takeStagedReel } from '../shared/reel-handoff.mjs'
+import { stageReel, takeStagedReel } from '../shared/reel-handoff.mjs'
+import { googleSignIn } from './google-sign-in.mjs'
 import templateArtBounds from './template-art-bounds.json'
 import { captionRenderFps } from '../shared/caption-settle.mjs'
 import { setupCaptionSounds } from './caption-sounds.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
+import { jobCredits } from '../shared/billing.mjs'
 
 const $ = id => document.getElementById(id)
 const one = selector => document.querySelector(selector)
@@ -46,10 +49,11 @@ let animationInput
 let committedAnimation
 let animationFrame
 let transitionPreview
+let thumbnailFrame
 const dialog = $('dialog')
 const track = () => state.project.document.tracks.find(item => item.id === state.trackId)
 const selected = () => track().cues.find(cue => cue.id === state.cueId)
-const duration = () => Math.max(state.project.durationMs || 0, ...track().cues.map(cue => cue.end),
+const duration = () => Math.max((state.project.durationMs || 0)+(state.project.document.thumbnail?.duration ?? 0), ...track().cues.map(cue => cue.end),
   ...(state.project.document.canvas?.overlays ?? []).map(item=>item.end), 1000)
 const effects = setupVideoEffects({
   project: () => state.project, time: () => state.playingMs, duration, seek, change,
@@ -57,8 +61,17 @@ const effects = setupVideoEffects({
   openPanel: () => { state.view = 'effects'; renderInspector() }, locked: () => locked(),
 })
 const locked = () => Boolean(state.job || state.uploading)
-const backgrounds = setupBackgroundPanel({panel:$('inspector-content'),frame,project:()=>state.project,change,
-  repaint:()=>{paintPlayback();advanceAnimation()},locked,notice,icon,escape:esc,importCaptions:()=>$('srt-file').click()})
+const thumbnailImage=document.createElement('img')
+thumbnailImage.className='end-thumbnail'
+thumbnailImage.alt='End thumbnail'
+thumbnailImage.hidden=true
+frame.append(thumbnailImage)
+const thumbnail=setupThumbnail({panel:$('inspector-content'),lane:$('timeline-thumbnail'),image:thumbnailImage,
+  project:()=>state.project,duration,seek,change,refresh:()=>{renderCues();paintPlayback()},
+  isOpen:()=>state.view==='thumbnail',open:()=>{state.view='thumbnail';renderInspector()},locked,notice,escape:esc})
+const backgrounds = setupBackgroundPanel({panel:$('inspector-content'),frame,lane:$('timeline-backgrounds'),project:()=>state.project,change,
+  duration,seek,time:()=>state.playingMs,isOpen:()=>state.view==='backdrop',open:()=>{state.view='backdrop';renderInspector()},
+  repaint:()=>{paintPlayback();advanceAnimation()},locked,notice,escape:esc})
 const overlays = setupTimedOverlays({panel:$('inspector-content'),lane:$('timeline-overlays'),frame,video,project:()=>state.project,
   time:()=>state.playingMs,duration,change,seek,locked,notice,icon,escape:esc,
   repaint:()=>{paintPlayback();advanceAnimation()},refreshArtwork:()=>{backgrounds.invalidate();paintPlayback()},isOpen:()=>state.view==='overlays',
@@ -77,6 +90,8 @@ railToggle.onclick = () => {
 }
 const captionSounds = setupCaptionSounds({
   video, panel: $('inspector-content'), project: () => state.project, track, change,
+  lane:$('timeline-sound-effects'),duration,seek,time:()=>state.playingMs,
+  openEffects:()=>{state.view='sound-effects';renderInspector()},
   repaint: () => { paintPlayback(); advanceAnimation() }, locked, notice, icon, escape:esc,
 })
 const transitions = setupCaptionTransitions({
@@ -257,6 +272,9 @@ function renderCues() {
   }).join('')
   effects.renderLane()
   overlays.renderLane()
+  captionSounds.renderLane()
+  thumbnail.renderLane()
+  backgrounds.renderLane()
 }
 async function loadWaveform(project) {
   $('waveform-path').removeAttribute('d')
@@ -292,7 +310,13 @@ function chooseCue(id, edit = false) {
 async function prepareForeground(entry) {
   const url = '/api/projects/' + entry.id
   try {
-    let job = await api(url + '/foreground', 'POST', {})
+    let job = entry.approved ? await api(url + '/foreground', 'POST', {}) : await api(url+'/foreground')
+    if(!job){
+      entry.message='Foreground detection uses '+jobCredits('foreground',state.project.durationMs)+' credits.'
+      entry.retry=true
+      if(foregroundState===entry)paintPlayback()
+      return
+    }
     while (['queued', 'running'].includes(job.state) && foregroundState === entry) {
       await new Promise(resolve => setTimeout(resolve, 1200))
       if (foregroundState !== entry) return
@@ -324,9 +348,15 @@ function foregroundSource(enabled) {
   $('foreground-retry').hidden = !retry
   return url || ''
 }
-$('foreground-retry').onclick = () => { foregroundState = undefined; paintPlayback() }
+$('foreground-retry').onclick = () => {
+  if(locked()||!state.project.id||!confirm('Run foreground detection for '+jobCredits('foreground',state.project.durationMs)+' credits?'))return
+  foregroundState={id:state.project.id,approved:true,message:'Preparing the foreground…'}
+  void prepareForeground(foregroundState)
+  paintPlayback()
+}
 function paintPlayback() {
   const ms = state.playingMs
+  thumbnail.paint(ms)
   effects.paint(ms)
   backgrounds.paint(ms)
   overlays.paint()
@@ -421,15 +451,43 @@ new ResizeObserver(([entry]) => {
   frame.style.setProperty('--frame-unit', entry.contentRect.height / 100 + 'px')
 }).observe(frame)
 function seek(ms) {
+  stopThumbnailPlayback()
   state.playingMs = clamp(ms, 0, duration())
   if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, state.playingMs / 1000)
   paintPlayback()
 }
+function stopThumbnailPlayback() {
+  if (thumbnailFrame===undefined) return
+  cancelAnimationFrame(thumbnailFrame)
+  thumbnailFrame=undefined
+  $('play').innerHTML=icon('play')
+}
+function playThumbnail() {
+  const owner=state.project
+  const start=performance.now()-Math.max(0,state.playingMs-owner.durationMs)
+  video.pause()
+  $('play').innerHTML=icon('pause')
+  const tick=now=>{
+    if (state.project!==owner || !owner.document.thumbnail) return stopThumbnailPlayback()
+    const end=owner.durationMs+owner.document.thumbnail.duration
+    state.playingMs=Math.min(end,owner.durationMs+Math.round(now-start))
+    paintPlayback()
+    if (state.playingMs>=end) stopThumbnailPlayback()
+    else thumbnailFrame=requestAnimationFrame(tick)
+  }
+  thumbnailFrame=requestAnimationFrame(tick)
+}
 function pausePlay() {
   if (!state.project.hasMedia) { notice('Upload a video to play the preview.'); return }
+  if (thumbnailFrame!==undefined) return stopThumbnailPlayback()
+  const item=state.project.document.thumbnail
+  if (item && state.playingMs>=state.project.durationMs) {
+    if (state.playingMs<state.project.durationMs+item.duration) return playThumbnail()
+    seek(0)
+  }
   if (video.paused) {
     const sound = state.project.document.captionSound
-    if (sound?.id && sound.id !== 'none' && sound.volume) captionSounds.unlock()
+    if ((sound?.id && sound.id !== 'none' && sound.volume) || state.project.document.soundEffects?.length) captionSounds.unlock()
     video.play().catch(() => notice('This video could not be played.'))
   }
   else video.pause()
@@ -439,12 +497,19 @@ for (const event of ['loadeddata', 'seeked']) video.addEventListener(event, () =
   if (state.project && trackUsesForeground(state.project.document.style,track().cues)) paintPlayback()
 })
 video.addEventListener('timeupdate', () => {
+  const thumb=state.project?.document.thumbnail
+  if (thumb && state.playingMs>=state.project.durationMs) return
   if (Math.abs(video.currentTime * 1000 - state.playingMs) < 50 && video.paused) return
-  state.playingMs = Math.round(video.currentTime * 1000)
+  state.playingMs = Math.min(thumb ? state.project.durationMs-1 : Infinity,Math.round(video.currentTime * 1000))
   paintPlayback()
 })
+video.addEventListener('ended',()=>{
+  if (!state.project?.document.thumbnail || state.playingMs>=state.project.durationMs) return
+  state.playingMs=state.project.durationMs
+  playThumbnail()
+})
 for (const type of ['play', 'pause']) video.addEventListener(type, () => {
-  $('play').innerHTML = icon(video.paused ? 'play' : 'pause')
+  $('play').innerHTML = icon(video.paused && thumbnailFrame===undefined ? 'play' : 'pause')
   if (state.project) paintPlayback()
   if (type === 'play') advanceAnimation()
 })
@@ -454,8 +519,8 @@ function advanceAnimation() {
     animationFrame = undefined
     if (video.paused || video.ended) return
     const sound = state.project.document.captionSound
-    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.canvas?.background || state.project.document.canvas?.overlays?.length || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume)) {
-      state.playingMs = Math.round(video.currentTime * 1000)
+    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.canvas?.background || state.project.document.canvas?.backgrounds?.length || state.project.document.canvas?.overlays?.length || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume) || state.project.document.soundEffects?.length) {
+      state.playingMs = Math.min(state.project.document.thumbnail?state.project.durationMs-1:Infinity,Math.round(video.currentTime * 1000))
       paintPlayback()
       advanceAnimation()
     }
@@ -786,6 +851,7 @@ function applyPreset(id) {
   const previous = state.project.document.style
   state.project.document.style = { ...structuredClone(preset.style), transition: previous.transition, motion: previous.motion, background: previous.background, scale: previous.scale }
   if (previous.uploadedFont) state.project.document.style.uploadedFont = previous.uploadedFont
+  if (previous.uploadedFonts) state.project.document.style.uploadedFonts = previous.uploadedFonts
   if (previous.background === 'solid') state.project.document.style.backdrop = previous.backdrop
   change()
   for (const card of $('template-grid').querySelectorAll('[data-preset]')) card.setAttribute('aria-pressed', card.dataset.preset === id)
@@ -815,8 +881,11 @@ function savePersonalTemplate(entry) {
 }
 function applyPersonalTemplate(template) {
   if (!template) return
-  const uploadedFont = state.project.document.style.uploadedFont
-  state.project.document.style = {...template.style,uploadedFont:template.style.uploadedFont ?? uploadedFont}
+  const previous = state.project.document.style
+  const library = [...new Map([...(previous.uploadedFonts ?? []),...(template.style.uploadedFonts ?? [])].map(font=>[font.id,font])).values()]
+  const style = styleSchema.safeParse({...template.style,uploadedFont:template.style.uploadedFont ?? previous.uploadedFont,uploadedFonts:library})
+  if (!style.success) return notice('This template would exceed the project font library limit.')
+  state.project.document.style = style.data
   change()
   renderInspector()
   if (video.paused && selected()) seek(previewTime(selected()))
@@ -827,7 +896,7 @@ function applyPersonalTemplate(template) {
 function showImageTemplateDialog() {
   showDialog('Create template from image',field('Template name','name','text','required maxlength="40"')+
     field('Reference image','image','file','required accept="image/png,image/jpeg,image/webp"')+
-    '<p>AI studies the lettering, layout, gradients, and finishes to make an editable caption style.</p>','Analyze and save',async (form,button)=>{
+    '<p>AI studies the lettering, layout, gradients, and finishes to make an editable caption style. Costs 1 credit.</p>','Analyze and save',async (form,button)=>{
       const name=String(form.get('name')).trim()
       if (!name) throw new Error('Enter a template name.')
       const image=await localImage(form.get('image'),768)
@@ -850,11 +919,11 @@ function showImageTemplateDialog() {
 function fontPicker(style, index) {
   const base = index === undefined
   const row = base ? style : style.lineTypography?.[index] || {}
-  const own = style.uploadedFont
+  const own = row.useUploadedFont && projectFont(style,row.uploadedFontId)
   const inherited = base ? 'Template font' : 'Use caption font'
-  const selected = row.useUploadedFont && own ? 'local' : (base && (style.preset || style.referenceDesign) && !style.overrides?.includes('font') ? '' : row.font || '')
+  const selected = own ? 'local:'+own.id : (base && (style.preset || style.referenceDesign) && !style.overrides?.includes('font') ? '' : row.font || '')
   const fonts = [['', inherited, null],
-    ...(own ? [['local', own.name, uploadedFontChoice(own)]] : []),
+    ...projectFonts(style).map(font=>['local:'+font.id,font.name,uploadedFontChoice(font)]),
     ...typefaces.map(name => [name,name,fontChoice(name)])]
   const fontStyle = face => face ? ' style="font-family:&quot;' + esc(face.family) + '&quot;;font-weight:' + face.weight + '"' : ''
   const chosen = fonts.find(([value])=>value===selected) || fonts[0]
@@ -912,8 +981,8 @@ function renderEditTools(panel, cue, style) {
       '" title="' + label + '" data-case="' + key + '" aria-pressed="' + (selectedMode === key) + '">' + example + '</button>').join('') + '</div></div></div>',
     '<div class="line-font-controls">' + lineFontControls(style, modes) + '</div>',
     '<label class="font-upload font-file-card"><span class="font-file-icon" aria-hidden="true">'+icon('type')+'</span><span class="font-file-copy"><strong>'+
-      (style.uploadedFont ? esc(style.uploadedFont.name) : 'Add your font')+'</strong><small>TTF, OTF, WOFF or WOFF2 · Up to 1 MB</small></span>'+
-      '<span class="font-file-cta">'+(style.uploadedFont?'Replace font':'Choose font')+'</span><input aria-label="Upload a font" id="upload-caption-font" type="file" accept=".ttf,.otf,.woff,.woff2"></label>',
+      (projectFonts(style).length ? projectFonts(style).length+' project fonts' : 'Add your fonts')+'</strong><small>TTF, OTF, WOFF or WOFF2 · Up to 1 MB each</small></span>'+
+      '<span class="font-file-cta">Add fonts</span><input aria-label="Upload fonts" id="upload-caption-font" type="file" multiple accept=".ttf,.otf,.woff,.woff2"></label>',
     cue ? '<div class="cue-template-shortcut"><strong>Caption template</strong><button class="button secondary" type="button" id="edit-cue-template">'+
       esc(cue.template ? styleById.get(cue.template).label : 'Choose for this caption')+'</button></div>' : '',
     '<div class="field"><label for="line-layout">Lines</label><select id="line-layout" data-style="lines">' + lines.map(([value,label]) => '<option value="' + value + '"' +
@@ -942,7 +1011,7 @@ function renderInspector() {
   const editing = view === 'text'
   $('workspace-heading').textContent = {
     text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
-    transition:'Transitions', sounds:'Sounds', backdrop:'Background', effects:'Effects', overlays:'Overlays',
+    transition:'Transitions', 'sound-effects':'Sound Effects', backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',
   }[view]
   $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   document.querySelectorAll('.workspace-tabs [data-view]').forEach(button => {
@@ -963,7 +1032,8 @@ function renderInspector() {
   overlays.paint()
   if (view === 'overlays') { overlays.renderPanel(); return }
   if (view === 'transition') { transitions.render(); return }
-  if (view === 'sounds') { captionSounds.renderPanel(); return }
+  if (view === 'sound-effects') { captionSounds.renderEffects(); return }
+  if (view === 'thumbnail') { thumbnail.renderPanel(); return }
   if (view === 'backdrop') { backgrounds.render(); return }
 
   renderEditTools(panel, cue, style)
@@ -1007,8 +1077,7 @@ $('inspector-content').addEventListener('toggle', event => {
   for (const other of picker.parentElement.closest('.inspector-content').querySelectorAll('.font-picker[open]')) {
     if (other!==picker) other.open=false
   }
-  const custom = state.project.document.style.uploadedFont
-  const faces = [...typefaces.map(name=>fontChoice(name)), ...(custom ? [uploadedFontChoice(custom)] : [])]
+  const faces = [...typefaces.map(name=>fontChoice(name)), ...projectFonts(state.project.document.style).map(uploadedFontChoice)]
   void import('./animated-preview.tsx').then(module=>module.loadFontPickerFaces(faces)).catch(()=>{})
 }, true)
 $('inspector-content').addEventListener('click', event => {
@@ -1023,9 +1092,11 @@ $('inspector-content').addEventListener('click', event => {
   const picker = choice.closest('[data-font-picker]').dataset.fontPicker
   const value = choice.dataset.fontChoice
   const style = state.project.document.style
-  const local = value === 'local'
+  const local = value.startsWith('local:')
+  const uploadedFontId = local ? value.slice(6) : undefined
   if (picker === 'base') {
     style.useUploadedFont = local
+    style.uploadedFontId = uploadedFontId
     if (!local && value) style.font = value
     if (style.preset || style.referenceDesign) style.overrides = [...new Set((style.overrides || []).filter(key=>key!=='font').concat(!local && value ? ['font'] : []))]
     change()
@@ -1033,6 +1104,7 @@ $('inspector-content').addEventListener('click', event => {
   } else {
     updateLineTypography(Number(picker),'font',local ? undefined : value || undefined)
     updateLineTypography(Number(picker),'useUploadedFont',local || undefined)
+    updateLineTypography(Number(picker),'uploadedFontId',uploadedFontId)
   }
   renderInspector()
   $('inspector-content').querySelector('[data-font-picker="' + picker + '"] summary')?.focus()
@@ -1041,9 +1113,17 @@ $('inspector-content').addEventListener('change',async event => {
   if (event.target.id!=='upload-caption-font' || !event.target.files[0] || locked()) return
   const style = state.project.document.style
   try {
-    const font = await localFont(event.target.files[0])
+    const uploaded = await Promise.all([...event.target.files].map(localFont))
     if (style!==state.project.document.style || locked()) return
-    style.uploadedFont = font
+    const library=[...(style.uploadedFonts ?? [])]
+    let font
+    for (const item of uploaded) {
+      font=[...library,...(style.uploadedFont?[style.uploadedFont]:[])].find(existing=>existing.data===item.data) ?? item
+      if (font===item) library.push(item)
+    }
+    if (!styleSchema.safeParse({...style,uploadedFonts:library}).success) throw new Error('The project font library can hold 12 fonts and up to 2.6 MB of new font files.')
+    style.uploadedFonts = library
+    style.uploadedFontId = font.id
     style.useUploadedFont = true
     change()
     paintPlayback()
@@ -1132,7 +1212,7 @@ $('inspector-content').onclick = event => {
     })
     return
   } else if (button.id === 'reset-appearance') {
-    state.project.document.style = {...structuredClone(styleById.get(style.preset || 'clean').style),uploadedFont:style.uploadedFont}
+    state.project.document.style = {...structuredClone(styleById.get(style.preset || 'clean').style),uploadedFont:style.uploadedFont,uploadedFonts:style.uploadedFonts}
   } else if (button.id === 'center-caption' && cue) {
     video.pause()
     centerCaption(cue)
@@ -1214,6 +1294,12 @@ function showDialog(title, content, action, handler) {
       if (result !== false) dialog.close()
     } catch (error) {
       $('dialog-error').textContent = error.message
+      if (error.status===402) {
+        const link=document.createElement('a')
+        link.href='/billing'
+        link.textContent='Get credits'
+        $('dialog-error').append(' ',link)
+      }
     } finally {
       if (submitter) submitter.disabled = false
     }
@@ -1302,27 +1388,26 @@ async function signOut() {
   state.user = null
 }
 
-function showAccount(create = false, after, { projectLink = false } = {}) {
+function showAccount(_create = false, _after, { projectLink = false, draft } = {}) {
   if (state.user) {
-    showDialog('Account', '<p>Signed in as <strong>' + esc(state.user.name) + '</strong></p><p>' + esc(state.user.email) + '</p>', 'Sign out', async () => {
+    showDialog('Account', '<p>Signed in as <strong>' + esc(state.user.name) + '</strong></p><p>' + esc(state.user.email) +
+      '</p><p><a href="/billing">Credit balance and top-ups</a></p>', 'Sign out', async () => {
       await signOut()
       openWorkspace()
     })
     return
   }
-  const fields = (projectLink ? '<p>Sign in with the account that owns this project.</p>' : '') +
-    (create ? field('Name', 'name', 'text', 'required maxlength="100" autocomplete="name"') : '') +
-    field('Email', 'email', 'email', 'required autocomplete="email"') +
-    field('Password', 'password', 'password', 'required minlength="10" maxlength="128" autocomplete="' + (create ? 'new-password' : 'current-password') + '"') +
-    (projectLink ? '' : '<div class="dialog-switch">' + (create ? 'Already have an account?' : 'New to Caption Studio?') + ' <button type="button" class="link-button" id="toggle-account">' + (create ? 'Sign in' : 'Create an account') + '</button></div>')
-  showDialog(projectLink ? 'Sign in to open project' : create ? 'Create an account' : 'Sign in', fields, create ? 'Create account' : 'Sign in', async form => {
-    const result = await api('/api/auth/' + (create ? 'sign-up' : 'sign-in') + '/email', 'POST', Object.fromEntries(form))
-    state.user = result.user
-    render()
-    if (after) { await after(); return false }
-    return true
+  showDialog(projectLink ? 'Sign in to open project' : 'Sign in', '<p>Continue with your Google account.</p>', 'Continue with Google', async () => {
+    let callback = projectLink ? location.pathname + location.search + location.hash : '/projects'
+    if (draft?.file) {
+      const key=await stageReel(draft.file)
+      const {title,language,target,custom,preset}=draft
+      sessionStorage.setItem('captainhub-reel-'+key,JSON.stringify({title,language,target,custom,preset}))
+      callback='/studio?reel='+encodeURIComponent(key)
+    }
+    await googleSignIn(callback)
+    return false
   })
-  if (!projectLink) $('toggle-account').onclick = () => showAccount(!create, after)
 }
 $('account').onclick = () => {
   const id = linkedProjectId()
@@ -1429,7 +1514,7 @@ async function showReel(draft = {}) {
     '</button><div class="reel-drop-actions" id="reel-choose-panel"><button class="button secondary" type="button" id="reel-choose">' + icon('upload') + ' Choose or drop a video</button><small>MP4, MOV, WebM or MKV · Up to ' + (state.config?.maxUploadMb || 150) + ' MB</small></div></div>' +
     '<div id="reel-file-name" class="reel-file-name"></div>' + field('Project name','title','text','maxlength="100" value="' + esc(title) + '" placeholder="Use the video filename"') +
     languageFields(draft) + (preset ? '<p class="reel-help">Template · <strong>' + esc(preset.label) + '</strong></p>' : '') +
-    '<p class="reel-help">' + captionHelp() + '</p>', 'Upload & generate captions', async (form, button) => {
+    '<p class="reel-help">' + captionHelp() + '</p><p class="credit-warning">Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.</p>', 'Upload & generate captions', async (form, button) => {
       if (!draft.file && !draft.uploaded) throw new Error('Choose a video first.')
       const generate = button?.id !== 'reel-upload-only'
       const options = generate ? languageOptions(form) : undefined
@@ -1438,7 +1523,7 @@ async function showReel(draft = {}) {
       draft.target = form.get('target')
       draft.custom = form.get('custom')
       if (!state.user) {
-        showAccount(false, () => showReel(draft))
+        showAccount(false, undefined, {draft})
         return false
       }
       state.uploading = true
@@ -1542,7 +1627,7 @@ function exportDuration(job) {
 }
 const exportStages = {
   source: 'Preparing video', foreground: 'Detecting the foreground', effects: 'Rendering video effects',
-  captions: 'Rendering captions', encoding: 'Encoding MP4', audio: 'Mixing audio', storage: 'Saving video',
+  captions: 'Rendering captions', encoding: 'Encoding MP4', audio: 'Mixing audio',thumbnail:'Adding thumbnail', storage: 'Saving video',
 }
 const cancellingExports = new Set()
 function remainingTime(progress, now) {
@@ -1708,7 +1793,7 @@ $('generate').onclick = async () => {
       }
     } catch (error) { return notice(error.message) }
   }
-  const content = languageFields(draft) + '<p>' + captionHelp() + '</p>' +
+  const content = languageFields(draft) + '<p>' + captionHelp() + '</p><p class="credit-warning">Transcription costs 2 credits per video minute, or 3 with translation. Minutes round up.</p>' +
     (regenerate ? '<p>Replaces the Original track and the last generated track for the caption language you choose.</p>' : '')
   showDialog(regenerate ? 'Regenerate captions' : 'Generate captions', content, regenerate ? 'Regenerate' : 'Generate',
     form => startJob('transcribe', { ...languageOptions(form), regenerate }))
@@ -1723,7 +1808,7 @@ $('translate').onclick = async () => {
     languages.map(([name]) => '<option>' + esc(name) + '</option>').join('') +
     '<option value="custom">Other language or style</option></select></div>' +
     '<div id="custom-target" hidden>' + field('Language or code-mixed style', 'custom', 'text', 'maxlength="80" placeholder="e.g. French with English tech terms"') + '</div>' +
-    '<p>OpenAI translates the selected captions into a new track with the same timing.</p>'
+    '<p class="credit-warning">Translate into a new timed track for '+jobCredits('translate',state.project.durationMs)+' credits.</p>'
   showDialog('Translate captions', content, 'Translate', form => startJob('translate', { target: form.get('target') === 'custom' ? form.get('custom') : form.get('target') }))
   $('target-language').onchange = event => {
     $('custom-target').hidden = event.target.value !== 'custom'
@@ -1739,18 +1824,24 @@ function downloadSrt() {
   if (local) setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 $('export').onclick = () => {
-  if (!track().cues.length && !hasCanvasArtwork(state.project.document.canvas)) return notice('Add captions or artwork before exporting.')
+  if (!track().cues.length && !hasCanvasArtwork(state.project.document.canvas) && !state.project.document.videoEffects?.length) return notice('Add captions, artwork, or a video effect before exporting.')
   const options = Object.entries(exportResolutions).map(([id, { label }]) =>
     '<option value="' + id + '"' + (id === defaultExportResolution ? ' selected' : '') + '>' +
-    (id === '1440p' ? '2K (1440p)' : label) + '</option>').join('')
+    (id === '1440p' ? '2K (1440p)' : label) + ' · '+jobCredits('export',state.project.durationMs,{resolution:id})+' credits</option>').join('')
   showDialog('Export', '<div class="field"><label for="export-resolution">MP4 resolution</label>' +
     '<select id="export-resolution" name="resolution">' + options + '</select></div>' +
-    '<p>Includes styled captions and original audio. Video effects and caption sounds are skipped.</p>' +
+    (state.config?.fastExport ? '<div class="field"><label for="export-mode">Render mode</label><select id="export-mode" name="renderMode"><option value="styled">Full style</option><option value="fast">Fast subtitles</option></select></div>' : '') +
+    '<p class="credit-warning">MP4 export uses the credits shown above. SRT download is free.</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
     dialogButton('export-srt', 'file-text', 'Subtitle file', 'SRT with text and timing'), 'Export MP4', async form => {
     if (!gate()) return false
     if (!state.project.hasMedia) throw new Error('Upload a video to export an MP4.')
-    await startJob('export', { resolution: form.get('resolution') })
+    await startJob('export', { resolution: form.get('resolution'),renderMode:form.get('renderMode') || undefined })
   })
+  if ($('export-mode')) $('export-mode').onchange=event=>{
+    $('export-mode-help').textContent=event.target.value==='fast'
+      ? 'Includes video effects, static captions, timeline sounds, and the end thumbnail. For animated captions, behind-person text, overlays, and backgrounds, choose Full style.'
+      : 'Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.'
+  }
   $('export-srt').onclick = async () => {
     try { await save(); downloadSrt(); dialog.close() }
     catch (error) { $('dialog-error').textContent = error.message }
@@ -1769,7 +1860,10 @@ api('/api/auth/get-session').then(async session => {
   const template = entry.get('template')
   if (pendingReel) {
     const file = await takeStagedReel(pendingReel).catch(() => undefined)
-    await showReel({ file })
+    let details={}
+    const draftKey='captainhub-reel-'+pendingReel
+    try {details=JSON.parse(sessionStorage.getItem(draftKey)||'{}');sessionStorage.removeItem(draftKey)} catch {}
+    await showReel({ ...details, file })
   } else if (entry.get('action') === 'reel') {
     await showReel()
   } else if (entry.get('action') === 'account') {

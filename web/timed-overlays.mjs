@@ -1,6 +1,6 @@
 import { entrances, exits, transitionWindow } from '../shared/caption-transitions.mjs'
 import { overlayFont } from '../shared/canvas-backgrounds.mjs'
-import { teluguFontFiles, typefaces } from '../shared/fonts.mjs'
+import { projectFont, projectFonts, teluguFontFiles, typefaces } from '../shared/fonts.mjs'
 import { localImage } from './local-media.mjs'
 import { imageEffects, textBackgroundArtwork, textBackgrounds } from '../shared/overlay-styles.mjs'
 import { paperAsset,paperStyles } from './paper-overlays.mjs'
@@ -21,9 +21,11 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
   const limit = () => project().hasMedia ? project().durationMs : Math.max(duration(),3000)
   const setEntries = items => { project().document.canvas = {...project().document.canvas,overlays:items} }
   const options = (choices,value) => choices.map(([id,name])=>'<option value="'+id+'"'+(value===id?' selected':'')+'>'+name+'</option>').join('')
-  const uploaded = () => project().document.style.uploadedFont
-  const fontName = name => name==='uploaded' ? uploaded()?.name || 'Uploaded font' : name || 'Default font'
-  const resolveFace = name => overlayFont(name,uploaded())
+  const fontSettings = () => project().document.style
+  const fontKey = item => item.font==='uploaded' && (item.fontId || fontSettings().uploadedFont?.id) ? 'uploaded:'+(item.fontId || fontSettings().uploadedFont.id) : item.font || ''
+  const isUpload = name => name?.startsWith('uploaded:')
+  const fontName = name => isUpload(name) ? projectFont(fontSettings(),name.slice(9))?.name || 'Uploaded font' : name || 'Default font'
+  const resolveFace = name => isUpload(name) ? overlayFont('uploaded',projectFont(fontSettings(),name.slice(9))) : overlayFont(name)
   const fontStyle = name => {
     const face = resolveFace(name)
     return face ? ' style="font-family:&quot;'+escape(face.family)+'&quot;,sans-serif;font-weight:'+face.weight+'"' : ''
@@ -34,8 +36,8 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
   function paint() {
     if (!project()) return
     const items = entries()
-    const names = [...new Set(items.flatMap(item=>[item.font,/\p{Script=Telugu}/u.test(item.text??'')?'Noto Sans Telugu':null]).filter(Boolean))].sort()
-    const signature = names.join('|')+'|'+(uploaded()?.id??'')
+    const names = [...new Set(items.flatMap(item=>[fontKey(item),/\p{Script=Telugu}/u.test(item.text??'')?'Noto Sans Telugu':null]).filter(Boolean))].sort()
+    const signature = names.join('|')
     if (activeFonts !== signature) {
       activeFonts = signature
       if (names.length) void loadFaces(names).then(refreshArtwork).catch(()=>{})
@@ -117,9 +119,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         '<button type="button" class="link-button" data-center-overlay>Center</button></div>'+
         '<section class="timed-group timed-card"><h3>Appearance</h3>'+
         (item.kind==='text' ? '<label>Text<textarea rows="2" maxlength="300" data-overlay-field="text">'+escape(item.text)+'</textarea></label>'+
-          '<div class="timed-type-row"><details class="timed-font font-picker"><summary aria-label="Overlay font"><span'+fontStyle(item.font)+'>'+
-          escape(fontName(item.font))+'</span>'+icon('chevron-right')+'</summary><div class="font-menu">'+
-          ['',...(uploaded()?['uploaded']:[]),...typefaces].map(name=>'<button type="button" data-overlay-font="'+escape(name)+'" aria-pressed="'+(name===(item.font||''))+'"'+fontStyle(name)+'>'+escape(fontName(name))+
+          '<div class="timed-type-row"><details class="timed-font font-picker"><summary aria-label="Overlay font"><span'+fontStyle(fontKey(item))+'>'+
+          escape(fontName(fontKey(item)))+'</span>'+icon('chevron-right')+'</summary><div class="font-menu">'+
+          ['',...projectFonts(fontSettings()).map(font=>'uploaded:'+font.id),...typefaces].map(name=>'<button type="button" data-overlay-font="'+escape(name)+'" aria-pressed="'+(name===fontKey(item))+'"'+fontStyle(name)+'>'+escape(fontName(name))+
             (teluguFontFiles.has(resolveFace(name)?.file)?' <span class="font-script-sample" lang="te">తెలుగు</span>':'')+'</button>').join('')+
           '</div></details><label class="timed-color" title="Text color"><input type="color" aria-label="Overlay text color" data-overlay-field="color" value="'+(item.color??'#ffffff')+'"></label></div>'+backgrounds(item) :
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>')+
@@ -188,7 +190,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       Object.assign(selected(),{x:50,y:50})
       commit()
     } else if (button.hasAttribute('data-overlay-font') && selected()?.kind==='text') {
-      selected().font=button.dataset.overlayFont || undefined
+      const value=button.dataset.overlayFont
+      selected().font=isUpload(value)?'uploaded':value || undefined
+      selected().fontId=isUpload(value)?value.slice(9):undefined
       commit()
       renderPanel()
       panel.querySelector('.timed-font summary')?.focus()
@@ -368,6 +372,17 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     commit()
     if (isOpen()) renderPanel()
   })
+  function deselect() {
+    if (!selection || !isOpen() || placementDrag || drag) return
+    selection=undefined
+    renderLane()
+    renderPanel()
+  }
+  document.addEventListener('pointerdown',event=>{
+    if (event.target.closest('#overlay-placement button,#timeline-overlays,.timed-overlays-panel :is(button,input,textarea,select,label,summary,.font-menu)')) return
+    deselect()
+  })
+  document.addEventListener('keydown',event=>{if (event.key==='Escape' && !document.querySelector('dialog[open]')) deselect()})
   new ResizeObserver(paint).observe(frame)
   return {renderPanel,renderLane,paint}
 }

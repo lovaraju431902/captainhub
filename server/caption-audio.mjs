@@ -3,7 +3,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { soundSampleRate, soundSamples } from '../shared/caption-sounds.mjs'
 
-export async function writeCaptionAudio(file, events, durationMs) {
+export async function writeCaptionAudio(file, events, durationMs, signal) {
   const length = Math.round(durationMs * soundSampleRate / 1000)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
@@ -39,5 +39,5 @@ export async function writeCaptionAudio(file, events, durationMs) {
       yield pcm
     }
   }
-  await pipeline(Readable.from(chunks()), createWriteStream(file))
+  await pipeline(Readable.from(chunks()), createWriteStream(file), {signal})
 }

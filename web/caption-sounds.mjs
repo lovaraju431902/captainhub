@@ -1,5 +1,6 @@
-import { captionSoundEvents, defaultCaptionSound, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
+import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
 import { decodeLocalSound, localSound } from './local-media.mjs'
+import { clipSlot } from './timeline-clips.mjs'
 
 const soundCards = new Map()
 function soundCard(id, asset) {
@@ -19,13 +20,119 @@ function soundCard(id, asset) {
   return soundCards.get(id)
 }
 
-export function setupCaptionSounds({ video, panel, project, track, change, repaint, locked, notice, icon, escape }) {
+export function setupCaptionSounds({ video, panel, project, track, change, repaint, locked, notice, icon, escape, lane, time, duration, seek, openEffects }) {
   let context, audition, cachedTrack, events = [], cursor = 0, positioned = false
   let cachedLocalSound
   const buffers = new Map()
   const playing = new Set()
   const projectDocument = () => project().document
   const settings = () => projectDocument().captionSound ?? { ...defaultCaptionSound, id: 'none' }
+  const library=new Map(soundPresets.map(sound=>[sound.id,sound]))
+  const clips=()=>projectDocument().soundEffects ?? []
+  let selected, drag
+  const active=()=>clips().find(clip=>clip.id===selected)
+  const bound=value=>Math.max(0,Math.min(project().durationMs-1,Math.round(value)))
+  function renderLane() {
+    const rows=[]
+    const total=duration()
+    lane.innerHTML=[...clips()].sort((a,b)=>a.start-b.start).map(clip=>{
+      const length=Math.min(soundCard(clip.sound).duration,total-clip.start)
+      if (length<=0) return ''
+      let row=rows.findIndex(end=>end<=clip.start)
+      if (row<0) row=rows.length
+      rows[row]=clip.start+length
+      const label=escape(library.get(clip.sound).label)
+      return clipSlot('left:'+clip.start*100/total+'%;width:'+length*100/total+'%;top:'+(5+25*row)+'px',
+        '<button class="timeline-cue sound-effect-clip '+(clip.id===selected?'selected':'')+'" type="button" data-sfx-clip="'+clip.id+'" title="'+label+'">'+label+'</button>',
+        'data-sfx-delete="'+clip.id+'"','Delete sound effect')
+    }).join('')
+    lane.closest('.timeline').style.setProperty('--sound-fx-lane-height',Math.max(34,10+25*rows.length)+'px')
+  }
+  function renderEffects() { renderPanel() }
+  function commitEffects() {
+    change()
+    renderLane()
+    if (panel.querySelector('[data-sfx-add]')) renderEffects()
+    repaint()
+  }
+  panel.addEventListener('click',event=>{
+    if (event.target.closest('[data-sfx-auto]') && !locked()) {
+      if (!project().hasMedia || !track().cues.length) return notice('Add captions before generating timeline sound effects.')
+      const sound=settings()
+      const next=randomCaptionClips(track().cues,project().durationMs,sound,clips())
+      if(!next.some(clip=>clip.automatic))return notice('No automatic effects were generated. Check the volume, sync setting, or clip limit.')
+      projectDocument().soundEffects=next
+      projectDocument().captionSound={...sound,id:'none'}
+      selected=undefined
+      unlock()
+      commitEffects()
+      return
+    }
+    const add=event.target.closest('[data-sfx-add]')
+    if (!add || locked()) return
+    if (!project().hasMedia) return notice('Upload a video to add a sound effect.')
+    if (clips().length>=80) return notice('A project can have up to 80 sound effects.')
+    const clip={id:crypto.randomUUID(),sound:add.dataset.sfxAdd,start:bound(time()),volume:60}
+    projectDocument().soundEffects=[...clips(),clip]
+    selected=clip.id
+    unlock()
+    commitEffects()
+  })
+  panel.addEventListener('change',event=>{
+    const field=event.target.dataset.sfxField
+    const value=event.target.valueAsNumber
+    const clip=active()
+    if (!field || !clip || locked() || !Number.isFinite(value)) return
+    clip[field]=field==='start'?bound(value*1000):Math.round(Math.max(0,Math.min(100,value)))
+    commitEffects()
+  })
+  lane.addEventListener('pointerdown',event=>{
+    const button=event.target.closest('[data-sfx-clip]')
+    if (!button || locked() || event.button!==0) return
+    const clip=clips().find(item=>item.id===button.dataset.sfxClip)
+    drag={pointer:event.pointerId,x:event.clientX,start:clip.start,clip,slot:button.parentElement,total:duration(),owner:project()}
+    lane.setPointerCapture(event.pointerId)
+  })
+  lane.addEventListener('pointermove',event=>{
+    if (drag?.pointer!==event.pointerId || drag.owner!==project() || locked() || !lane.clientWidth) return
+    const dx=event.clientX-drag.x
+    if (!drag.moved && Math.abs(dx)<3) return
+    drag.moved=true
+    drag.clip.start=bound(drag.start+dx/lane.clientWidth*drag.total)
+    drag.slot.style.left=drag.clip.start*100/drag.total+'%'
+  })
+  function endDrag(event) {
+    if (drag?.pointer!==event.pointerId) return
+    const done=drag
+    drag=undefined
+    if (done.owner!==project()) return
+    if (event.type!=='pointerup' || locked()) {
+      done.clip.start=done.start
+      return renderLane()
+    }
+    selected=done.clip.id
+    if (!done.moved) seek(done.start)
+    openEffects()
+    if (done.moved) commitEffects()
+    else renderLane()
+  }
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) lane.addEventListener(name,endDrag)
+  lane.addEventListener('click',event=>{
+    if (locked()) return
+    const deletion=event.target.closest('[data-sfx-delete]')
+    if (deletion) {
+      const id=deletion.dataset.sfxDelete
+      projectDocument().soundEffects=clips().filter(clip=>clip.id!==id)
+      if (selected===id) selected=undefined
+      return commitEffects()
+    }
+    const button=event.target.closest('[data-sfx-clip]')
+    if (!button || event.detail!==0) return
+    selected=button.dataset.sfxClip
+    seek(active().start)
+    openEffects()
+    renderLane()
+  })
 
   function unlock() {
     try {
@@ -73,7 +180,8 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       stop()
       cachedTrack = activeTrack
       const sound = settings()
-      events = projectDocument().style.hidden || (sound.id==='local' && !projectDocument().localSound) ? [] : captionSoundEvents(activeTrack.cues, sound, project().durationMs)
+      const synced = projectDocument().style.hidden || (sound.id==='local' && !projectDocument().localSound) ? [] : captionSoundEvents(activeTrack.cues, sound, project().durationMs)
+      events=[...synced,...soundEffectEvents(clips())].sort((a,b)=>a.ms-b.ms)
     }
     if (!events.length || context?.state !== 'running' || video.paused || video.seeking || video.muted || !video.volume || video.readyState < 3 || video.playbackRate <= 0) return
     if (!positioned) {
@@ -96,6 +204,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
   }
   function renderPanel() {
     const current = settings()
+    const clip=active()
     const groups = new Map()
     const asset = projectDocument().localSound
     if (asset) groups.set('Uploaded', [{id:'local',label:asset.name}])
@@ -107,12 +216,15 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     panel.innerHTML = '<div class="sound-panel"><div class="sound-controls"><div class="sound-settings">' +
       '<label>Sync to<select id="caption-sound-trigger">' + soundTriggers.map(([id,label]) => '<option value="' + id + '"' + (id === current.trigger ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
       '<label>Sound volume <output id="caption-sound-volume-value">' + current.volume + '%</output><input id="caption-sound-volume" type="range" min="0" max="100" value="' + current.volume + '"></label></div>' +
-      '<div class="sound-defaults"><button type="button" class="button secondary" data-sound-select="none"' + pressed('none') + '>Off</button>' +
-      '<button type="button" class="button secondary" data-sound-select="auto"' + pressed('auto') + '>' + icon('sparkles') + ' Auto</button>' +
-      '<label class="sound-upload">' + icon('upload') + ' Upload sound<input id="upload-caption-sound" aria-label="Upload sound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm"></label></div></div>' +
+      '<div class="sound-defaults"><button type="button" class="button primary" data-sfx-auto>' + icon('sparkles') + ' Auto timeline</button>' +
+      '<label class="sound-upload">' + icon('upload') + ' Upload sync sound<input id="upload-caption-sound" aria-label="Upload sound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm"></label></div>' +
+      '<label class="sync-choice">Caption sync<select id="caption-sound-choice">'+
+      [['none','Off'],['auto','Auto preview'],...(asset?[['local',asset.name]]:[]),...soundPresets.map(sound=>[sound.id,sound.label])].map(([id,label])=>'<option value="'+id+'"'+(current.id===id?' selected':'')+'>'+escape(label)+'</option>').join('')+'</select></label>'+
+      (clip?'<div class="sound-settings"><label>Clip start (s)<input type="number" min="0" step=".01" data-sfx-field="start" value="'+(clip.start/1000).toFixed(3)+'"></label>'+
+      '<label>Clip volume <input aria-label="Effect volume" type="range" min="0" max="100" data-sfx-field="volume" value="'+clip.volume+'"></label></div>':'')+'</div>' +
       '<div class="sound-library">' + [...groups].map(([group,sounds]) => '<section><h3>' + group + '</h3><ul class="sound-list">' + sounds.map(({id,label}) => {
         const { bars, duration } = soundCard(id,id==='local'?asset:undefined)
-        return '<li class="sound-card"><button type="button" data-sound-select="' + id + '"' + pressed(id) + '>' +
+        return '<li class="sound-card"><button type="button" '+(id==='local'?'data-sound-select="local"'+pressed(id):'data-sfx-add="'+id+'" title="Add at playhead"')+'>' +
           '<span class="sound-name">' + escape(label) + '</span><span class="sound-selected" aria-hidden="true">' + icon('check') + '</span>' +
           '<span class="sound-wave" aria-hidden="true">' + bars + '</span><span class="sound-duration">' + duration + ' ms</span></button>' +
           '<button type="button" class="icon sound-preview" data-sound-preview="' + id + '" aria-label="Preview ' + escape(label) + '">' + icon('play') + '</button></li>'
@@ -157,6 +269,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     panel.querySelectorAll('[data-sound-select]').forEach(option => option.setAttribute('aria-pressed', option === button))
   })
   panel.addEventListener('change', async event => {
+    if(event.target.id==='caption-sound-choice'&&!locked()){unlock();update({id:event.target.value})}
     if (event.target.id === 'caption-sound-trigger' && !locked()) update({ trigger: event.target.value })
     if (event.target.id !== 'upload-caption-sound' || !event.target.files[0] || locked()) return
     const document = projectDocument()
@@ -176,5 +289,5 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     panel.querySelector('#caption-sound-volume-value').textContent = volume + '%'
     update({ volume })
   })
-  return { renderPanel, tick, invalidate, unlock }
+  return { renderPanel, renderEffects, renderLane, tick, invalidate, unlock }
 }

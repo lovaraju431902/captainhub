@@ -1,4 +1,4 @@
-import { layouts, layoutIds, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { collageTiles, layouts, layoutIds, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 
@@ -15,10 +15,9 @@ const decoration = (kind,serial,index) => {
 function paintCollage(canvas, video) {
   if (video.readyState<2 || !video.videoWidth || !video.videoHeight) return
   const ctx=canvas.getContext('2d')
-  const tiles=[[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
   ctx.fillStyle='#07070b'
   ctx.fillRect(0,0,canvas.width,canvas.height)
-  for (const [x,y,w,h,ax,ay,zoom] of tiles) {
+  for (const [x,y,w,h,ax,ay,zoom] of collageTiles) {
     const scale=Math.max(w/video.videoWidth,h/video.videoHeight)*zoom
     const sw=w/scale, sh=h/scale
     ctx.drawImage(video,(video.videoWidth-sw)*ax,(video.videoHeight-sh)*ay,sw,sh,x,y,w,h)

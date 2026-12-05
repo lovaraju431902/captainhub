@@ -1,0 +1,25 @@
+*{box-sizing:border-box}
+body{margin:0;background:#faf8f5;color:#272019;font:16px system-ui,sans-serif}
+.billing{max-width:1120px;margin:auto;padding:24px}
+.billing nav{display:flex;justify-content:space-between}
+.billing nav a{color:#593bb0}
+.billing nav div{display:flex;gap:16px}
+.billing-navbar{align-items:center;gap:12px;flex-wrap:wrap;background:white;border:1px solid #ede4dc;border-radius:15px;padding:10px 15px}
+.billing-navbar a{text-decoration:none;font-size:13px;font-weight:650}
+.billing-navbar div{flex-wrap:wrap;align-items:center}
+.billing-navbar .billing-brand{font-size:17px;color:#292039}
+.billing-navbar .billing-editor{background:#5d39bf;border-radius:9px;color:#fff;padding:6px 9px}
+.billing-credit-warning{color:#704822;background:#fff8ec;border:1px solid #f0d5b4;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:12px}
+.billing-credit-warning summary{cursor:pointer;font-weight:750}
+.billing-credit-warning p{margin:4px 0}
+.wallet-dashboard{margin-top:30px}
+.wallet-dashboard h1{font-size:clamp(32px,5vw,48px);letter-spacing:-.05em;margin:0 0 12px}
+.wallet-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px}
+.wallet-grid article{border:1px solid #eee2dc;border-radius:15px;padding:16px;background:#fff;overflow-wrap:anywhere}
+.wallet-grid h2{font-size:13px;color:#665a51;margin:0 0 5px}
+.wallet-grid strong{font-size:22px}
+.wallet-grid p{font-size:13px;margin:5px 0 0;color:#665a51}
+.billing p,.billing li{line-height:1.6}
+.billing [hidden]{display:none}
+#billing-status{min-height:26px;color:#5735a4}
+#google-signin{padding:10px 16px;border:0;border-radius:8px;background:#5d39bf;color:white;font:inherit;cursor:pointer}

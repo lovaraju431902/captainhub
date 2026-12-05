@@ -1,0 +1,14 @@
+services:
+  render:
+    build: .
+    image: captainhub:local
+    init: true
+    command: ["node", "server/worker.mjs"]
+    env_file: .env.render
+    environment:
+      NODE_ENV: production
+      STORAGE_DRIVER: r2
+      WORKER_ROLE: render
+    shm_size: 2gb
+    restart: unless-stopped
+    stop_grace_period: 5m

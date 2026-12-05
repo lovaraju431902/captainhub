@@ -13,6 +13,7 @@ export const videoEffects = [
 ]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
+export const collageTiles = [[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
 const percent = value => (100 * value).toFixed(3) + '%'
 const clamp = value => Math.min(1, Math.max(0, value))
 const ease = number => { const t = clamp(number); return t * t * (3 - 2 * t) }
