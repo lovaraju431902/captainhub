@@ -1,7 +1,7 @@
 import React, {useId, useMemo} from 'react';
 import {CaptionsFile, Layer, Style, f30, frameInfo, layoutPage, pageStyle, pageTimings, wordStates, Legible, legibilityFor, resolvePalette, Plate, Word, WordPaint, layerMotion, needsWordClock, WordClockContext, isRtl} from './engine';
 import {REGISTRY} from './styles';
-import {cueMotion} from '../../shared/caption-transitions.mjs';
+import {cueMotion, wordAnimationPose} from '../../shared/caption-transitions.mjs';
 import {captionSettle} from '../../shared/caption-settle.mjs';
 import {canvasArtwork} from '../../shared/canvas-backgrounds.mjs';
 
@@ -37,7 +37,7 @@ const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, laye
     const prefs = cue.transitions;
     if (!next.recipe || !prefs) return next;
     return {...next,recipe:{...next.recipe,
-      ...(prefs.in !== 'default' ? {enter:{...next.recipe.enter,kind:'none'}, upcoming:{...next.recipe.upcoming,opacity:1}} : {}),
+      ...(prefs.in !== 'default' || prefs.wordEffect ? {enter:{...next.recipe.enter,kind:'none'}, upcoming:{...next.recipe.upcoming,opacity:1}} : {}),
       ...(prefs.out !== 'none' ? {exit:{...next.recipe.exit,kind:'cut'}} : {}),
     }};
   }, [st, cue]);
@@ -74,9 +74,9 @@ const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, laye
       : undefined;
   const prefs = cue?.transitions;
   const rtl = cue?.words.some(word => isRtl(word.text)) ?? false;
-  const wordClock = prefs && t && needsWordClock(prefs) ? {prefs,frame:motionFrame,fps,timing:t,rtl} : null;
+  const wordClock = cue && prefs && t && needsWordClock(prefs) ? {prefs,frame:motionFrame,fps,timing:t,cue,rtl,reducedMotion} : null;
   const settle = (start: number, end: number, custom?: typeof prefs) => captionSettle(motionFrame, start, end, fps, {
-    enter: !!captions.studio && !reducedMotion && !st.studio?.transition && (!custom || custom.in === 'default') && !custom?.word,
+    enter: !!captions.studio && !reducedMotion && !st.studio?.transition && (!custom || custom.in === 'default') && !custom?.word && !custom?.wordEffect,
     exit: !!captions.studio && !reducedMotion && !custom,
     subtle: lyrics.has(st.anim?.type),
   });
@@ -87,6 +87,9 @@ const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, laye
   const pagePose = prefs && t && !prefs.word
     ? layerMotion(cueMotion(prefs,motionFrame,t.s,t.e,fps),layout?.fs ?? height*.07,rtl,cue?.words.map(w=>w.text).join(' ').length)
     : undefined;
+  const headlineEffect = currentBig?.transitions?.wordEffect;
+  const headlinePose = headlineEffect && currentBig ? wordAnimationPose(headlineEffect,motionFrame*1000/fps,
+    currentBig.wordStartMs ?? currentBig.startMs,currentBig.wordEndMs ?? currentBig.endMs,currentBig.endMs) : undefined;
   const bigPose = currentBig?.transitions ? layerMotion(cueMotion(currentBig.transitions,frame,
     msFrame(currentBig.startMs,fps),Math.max(msFrame(currentBig.startMs,fps)+1,msFrame(currentBig.endMs,fps)),fps),
     height*.16,isRtl(currentBig.text),currentBig.text.length) : undefined;
@@ -94,11 +97,11 @@ const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, laye
     <Plate f={f} mask={mask} responsive={captions.studio}>
       {big.length > 0 && Big && st.behind?.enabled ? <g data-caption-big="" transform={[st.anim?.type === 'studio-depth' ? undefined : shift(currentBig?.offset), move(bigMotion.y * height * .11, bigMotion.scale, width / 2, height * (st.behind.bigY ?? 50) / 100)].filter(Boolean).join(' ')} opacity={enter * bigMotion.opacity} style={{filter: effect}}>
         <g style={scaleStyle}>
-        <g style={bigPose}>
+        <g style={bigPose}><g style={headlineEffect ? !headlinePose ? {opacity:0} : reducedMotion ? undefined : layerMotion(headlinePose,height*.16,isRtl(currentBig?.text ?? '')) : undefined}>
         <WordPaint.Provider value={currentBig?.color ? [{text: currentBig.text, color: currentBig.color}] : []}>
           <Big st={st} f={f} big={big} frame={frame} captions={captions} layer={layer} />
         </WordPaint.Provider>
-        </g>
+        </g></g>
         </g>
       </g> : null}
       {cue && layout && t ? <g data-caption-page="" transform={[shift(cue.offset), move(pageMotion.y * layout.fs, pageMotion.scale)].filter(Boolean).join(' ')} opacity={enter * pageMotion.opacity} style={{filter: effect}}>

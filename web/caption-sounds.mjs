@@ -1,6 +1,8 @@
 import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
 import { decodeLocalSound, localSound } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import { audioGain } from '../shared/audio-mix.mjs'
+import { audioControl, paintAudioControl } from './audio-controls.mjs'
 
 const soundCards = new Map()
 function soundCard(id, asset) {
@@ -20,8 +22,8 @@ function soundCard(id, asset) {
   return soundCards.get(id)
 }
 
-export function setupCaptionSounds({ video, panel, project, track, change, repaint, locked, notice, icon, escape, lane, time, duration, seek, openEffects }) {
-  let context, audition, cachedTrack, events = [], cursor = 0, positioned = false
+export function setupCaptionSounds({ video, panel, project, track, change, repaint, locked, notice, icon, escape, lane, time, duration, seek, openEffects, audioTools }) {
+  let context, timelineGain, audition, cachedTrack, events = [], cursor = 0, positioned = false
   let cachedLocalSound
   const buffers = new Map()
   const playing = new Set()
@@ -138,12 +140,16 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     try {
       const Audio = window.AudioContext || window.webkitAudioContext
       if (!Audio) return false
-      context ??= new Audio()
+      if (!context) {
+        context = new Audio()
+        timelineGain = context.createGain()
+        timelineGain.connect(context.destination)
+      }
       if (context.state === 'suspended') void context.resume().catch(() => {})
       return true
     } catch { return false }
   }
-  function play(id, gain, time) {
+  function play(id, gain, time, output=context.destination) {
     if (id==='local' && cachedLocalSound !== projectDocument().localSound) {
       cachedLocalSound = projectDocument().localSound
       buffers.delete('local')
@@ -158,7 +164,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     const control = context.createGain()
     source.buffer = buffers.get(id)
     control.gain.value = gain
-    source.connect(control).connect(context.destination)
+    source.connect(control).connect(output)
     source.onended = () => { source.disconnect(); control.disconnect(); playing.delete(source) }
     source.start(time)
     return source
@@ -172,9 +178,12 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     stop()
     cachedTrack = undefined
   }
-  for (const name of ['pause','seeking','waiting','ended','ratechange','volumechange','emptied']) video.addEventListener(name, stop)
+  for (const name of ['pause','seeking','waiting','ended','ratechange','emptied']) video.addEventListener(name, stop)
 
   function tick(ms) {
+    const mix=projectDocument().audioMix
+    const gain=audioGain(mix?.effects)*audioGain(mix?.master)
+    if (timelineGain && timelineGain.gain.value!==gain) timelineGain.gain.value=gain
     const activeTrack = track()
     if (activeTrack !== cachedTrack) {
       stop()
@@ -183,7 +192,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       const synced = projectDocument().style.hidden || (sound.id==='local' && !projectDocument().localSound) ? [] : captionSoundEvents(activeTrack.cues, sound, project().durationMs)
       events=[...synced,...soundEffectEvents(clips())].sort((a,b)=>a.ms-b.ms)
     }
-    if (!events.length || context?.state !== 'running' || video.paused || video.seeking || video.muted || !video.volume || video.readyState < 3 || video.playbackRate <= 0) return
+    if (!events.length || context?.state !== 'running' || video.paused || video.seeking || video.readyState < 3 || video.playbackRate <= 0) return
     if (!positioned) {
       // Binary search when the playhead jumps rather than walking every word again.
       let low = 0, high = events.length
@@ -199,7 +208,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       const event = events[cursor++]
       if (event.ms < ms - 55) continue
       const start = context.currentTime + Math.max(.004, (event.ms - ms) / 1000 / video.playbackRate)
-      playing.add(play(event.id, event.gain * video.volume, start))
+      playing.add(play(event.id, event.gain, start, timelineGain))
     }
   }
   function renderPanel() {
@@ -213,15 +222,15 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       groups.get(sound.group).push(sound)
     }
     const pressed = id => ' aria-pressed="' + (id === current.id) + '"'
-    panel.innerHTML = '<div class="sound-panel"><div class="sound-controls"><div class="sound-settings">' +
+    panel.innerHTML = audioTools()+'<div class="sound-panel"><div class="sound-controls"><div class="sound-settings">' +
       '<label>Sync to<select id="caption-sound-trigger">' + soundTriggers.map(([id,label]) => '<option value="' + id + '"' + (id === current.trigger ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
-      '<label>Sound volume <output id="caption-sound-volume-value">' + current.volume + '%</output><input id="caption-sound-volume" type="range" min="0" max="100" value="' + current.volume + '"></label></div>' +
+      '</div>'+audioControl('sync','Caption sync',current,icon) +
       '<div class="sound-defaults"><button type="button" class="button primary" data-sfx-auto>' + icon('sparkles') + ' Auto timeline</button>' +
       '<label class="sound-upload">' + icon('upload') + ' Upload sync sound<input id="upload-caption-sound" aria-label="Upload sound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm"></label></div>' +
       '<label class="sync-choice">Caption sync<select id="caption-sound-choice">'+
       [['none','Off'],['auto','Auto preview'],...(asset?[['local',asset.name]]:[]),...soundPresets.map(sound=>[sound.id,sound.label])].map(([id,label])=>'<option value="'+id+'"'+(current.id===id?' selected':'')+'>'+escape(label)+'</option>').join('')+'</select></label>'+
-      (clip?'<div class="sound-settings"><label>Clip start (s)<input type="number" min="0" step=".01" data-sfx-field="start" value="'+(clip.start/1000).toFixed(3)+'"></label>'+
-      '<label>Clip volume <input aria-label="Effect volume" type="range" min="0" max="100" data-sfx-field="volume" value="'+clip.volume+'"></label></div>':'')+'</div>' +
+      (clip?'<label>Clip start (s)<input type="number" min="0" step=".01" data-sfx-field="start" value="'+(clip.start/1000).toFixed(3)+'"></label>'+
+      audioControl('effect','Selected effect',clip,icon):'')+'</div>' +
       '<div class="sound-library">' + [...groups].map(([group,sounds]) => '<section><h3>' + group + '</h3><ul class="sound-list">' + sounds.map(({id,label}) => {
         const { bars, duration } = soundCard(id,id==='local'?asset:undefined)
         return '<li class="sound-card"><button type="button" '+(id==='local'?'data-sound-select="local"'+pressed(id):'data-sfx-add="'+id+'" title="Add at playhead"')+'>' +
@@ -284,10 +293,23 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     } catch (error) { notice(error.message || 'Choose a supported audio file.') }
   })
   panel.addEventListener('input', event => {
-    if (event.target.id !== 'caption-sound-volume' || locked()) return
-    const volume = Number(event.target.value)
-    panel.querySelector('#caption-sound-volume-value').textContent = volume + '%'
-    update({ volume })
+    const key=event.target.dataset.audioVolume
+    if (locked() || !['sync','effect'].includes(key)) return
+    paintAudioControl(event.target)
+    const volume=event.target.valueAsNumber
+    if (key==='sync') update({volume})
+    else if(active()) {
+      active().volume=volume
+      change()
+      repaint()
+    }
+  })
+  panel.addEventListener('click',event=>{
+    const key=event.target.closest('[data-audio-mute]')?.dataset.audioMute
+    if (locked() || !['sync','effect'].includes(key)) return
+    if (key==='sync') {update({muted:!settings().muted});renderPanel()}
+    else if(active()) {active().muted=!active().muted;commitEffects()}
+    panel.querySelector('[data-audio-mute="'+key+'"]')?.focus({preventScroll:true})
   })
   return { renderPanel, renderEffects, renderLane, tick, invalidate, unlock }
 }

@@ -3,9 +3,10 @@ import {db,postgres} from './db.mjs'
 import {AppError} from './media.mjs'
 import {refundJobCredits} from './billing.mjs'
 import {remove} from './storage.mjs'
+import { isAdminIdentity } from './admin-access.mjs'
 
-const adminEmail='lovarajuk431902@gmail.com'
-const userFields={id:true,name:true,email:true,creditBalance:true,createdAt:true,
+const userFields={id:true,name:true,email:true,emailVerified:true,creditBalance:true,createdAt:true,
+  accounts:{where:{providerId:'google'},take:1,select:{id:true}},
   _count:{select:{projects:true,creditOrders:{where:{paidAt:{not:null},mode:'live'}}}},
   creditOrders:{where:{paidAt:{not:null}},orderBy:{paidAt:'desc'},take:1,select:{pack:true,amount:true,paidAt:true,mode:true}}}
 const active=['queued','running']
@@ -14,9 +15,7 @@ const lockUser=async(tx,id)=>{
 }
 export function installAdmin(app) {
   app.use('/api/admin',async(req,res,next)=>{
-    if(req.user.email?.toLowerCase()!==adminEmail||!req.user.emailVerified)throw new AppError(403,'Admin access requires the verified administrator Google account.')
-    const linked=await db.account.findFirst({where:{userId:req.user.id,providerId:'google'},select:{createdAt:true}})
-    if(!linked||!req.authSession?.createdAt||new Date(req.authSession.createdAt)<linked.createdAt)throw new AppError(403,'Sign in with Google to access administration.')
+    if(!req.isAdmin)throw new AppError(403,'Admin access requires the verified administrator Google account.')
     next()
   })
   app.get('/api/admin/overview',async(req,res)=>{
@@ -43,7 +42,9 @@ export function installAdmin(app) {
     const search=String(req.query.search??'').trim().slice(0,120)
     const where=search?{OR:[{name:{contains:search}},{email:{contains:search}}]}:{}
     const rows=await db.user.findMany({where,select:userFields,orderBy:[{createdAt:'desc'},{id:'asc'}],skip:page*25,take:26})
-    res.json({rows:rows.slice(0,25),more:rows.length>25})
+    res.json({rows:rows.slice(0,25).map(({accounts,emailVerified,...user})=>({
+      ...user,unlimitedCredits:isAdminIdentity({...user,emailVerified}) && accounts.length>0,
+    })),more:rows.length>25})
   })
   app.patch('/api/admin/users/:id',async(req,res)=>{
     const {name,creditAdjustment}=z.object({name:z.string().trim().min(1).max(100),creditAdjustment:z.number().int().min(-100000).max(100000)}).parse(req.body)
@@ -58,12 +59,12 @@ export function installAdmin(app) {
     const keys=await db.$transaction(async tx=>{
       await lockUser(tx,req.params.id)
       const user=await tx.user.findUnique({where:{id:req.params.id},select:{id:true,creditOrders:{take:1,select:{id:true}},
-        projects:{select:{mediaKey:true,jobs:{select:{state:true,result:true}}}}}})
+        projects:{select:{mediaKey:true,assets:{select:{key:true}},jobs:{select:{state:true,result:true}}}}}})
       if(!user)throw new AppError(404,'User not found.')
       if(user.creditOrders.length)throw new AppError(409,'Accounts with payment records must be retained for reconciliation.')
       if(user.projects.some(project=>project.jobs.some(job=>active.includes(job.state))))throw new AppError(409,'Wait for the user’s active jobs to finish.')
       await tx.user.delete({where:{id:user.id}})
-      return [...new Set(user.projects.flatMap(project=>[project.mediaKey,...project.jobs.map(job=>job.result?.key)]).filter(Boolean))]
+      return [...new Set(user.projects.flatMap(project=>[project.mediaKey,...project.assets.map(asset=>asset.key),...project.jobs.map(job=>job.result?.key)]).filter(Boolean))]
     })
     const deletions=await Promise.allSettled(keys.map(key=>remove(key)))
     const pendingCleanup=deletions.filter(result=>result.status==='rejected').length

@@ -31,7 +31,7 @@ const sounds = [
 export const soundPresets = [...importedSounds, ...sounds].map(([id, label, group]) => ({ id, label, group }))
 export const soundIds = ['none', 'auto', ...soundPresets.map(sound => sound.id)]
 export const effectSoundIds = soundPresets.map(sound=>sound.id)
-export const soundEffectEvents = (clips = []) => clips.filter(clip=>clip.volume>0)
+export const soundEffectEvents = (clips = []) => clips.filter(clip=>!clip.muted && clip.volume>0)
   .map(clip=>({id:clip.sound,ms:clip.start,gain:clip.volume/100})).sort((a,b)=>a.ms-b.ms)
 const recipes = new Map(sounds.map(sound => [sound[0], sound.slice(3)]))
 const imported = new Map(importedSounds.map(([id, , , pcm]) => [id, pcm]))
@@ -73,7 +73,7 @@ const isPrice = text => /(?:[$₹€£]\s*\d|\d[\d,.]*\s*%)/u.test(text)
 const isHighlighted = word => Boolean(word.emphasis || word.color || isPrice(word.text))
 
 export function captionSoundEvents(cues, settings, durationMs) {
-  if (!settings || settings.id === 'none' || !settings.volume) return []
+  if (!settings || settings.id === 'none' || settings.muted || !settings.volume) return []
   const events = []
   for (const cue of cues) {
     const words = timedWords(cue).filter(word => /[\p{L}\p{N}]/u.test(word.text))
@@ -102,7 +102,7 @@ export function captionSoundEvents(cues, settings, durationMs) {
 export function randomCaptionClips(cues,durationMs,settings=defaultCaptionSound,existing=[]) {
   const manual=existing.filter(clip=>!clip.automatic)
   const variety=['soft-tap','silk-click','mini-pop','muted-pluck','micro-whoosh','soft-glide']
-  const events=captionSoundEvents(cues,{...settings,id:'auto'},durationMs)
+  const events=captionSoundEvents(cues,{...settings,id:'auto',muted:false},durationMs)
   const limit=Math.max(0,80-manual.length)
   const selected=events.length<=limit ? events : Array.from({length:limit},(_,index)=>events[Math.round(index*(events.length-1)/Math.max(1,limit-1))])
   return [...manual,...selected.map(event=>({

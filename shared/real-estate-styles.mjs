@@ -76,17 +76,39 @@ const designs = [
     row(italic, 1.83, { gradient: silver, sheen: true, x: -.20 }),
     row(italic, .76, { x: .15, y: -.24 }),
   ]],
+  ['amber-pass','Amber Pass','Home\nstarts here',0,40,[
+    row(heavy,2.04,{gradient:['#fff3b5','#ffcc66','#b66320'],sheen:true,depth:'#754015',behind:true,anchorY:32}),
+    row(bold,.66,{anchorY:66}),
+  ],'first'],
+  ['glass-headline','Glass Headline','This is where your next chapter\nBegins',1,39,[
+    row(bold,.7,{anchorY:63}),
+    row(heavy,1.85,{gradient:['#c3ff88','#26e247','#017f28'],behind:true,anchorY:33,sheen:true}),
+  ],'last'],
+  ['luma-word','Luma Word','Imagine\ncalling it home',0,40,[
+    row(heavy,1.75,{gradient:['#ffffff','#b8daff','#3686eb'],gradientAcross:true,behind:true,anchorY:34,sheen:true}),
+    row(italic,.72,{anchorY:67}),
+  ],'first'],
 ]
 
-export const realEstatePresets = Object.fromEntries(designs.map(([slug, label, sample, focus, y, rows, split]) => {
+const estateBehind={ 'agent-story':1,'number-story':1,'gradient-estate':0,'dimension-story':1,'estate-stack':2,
+  'estate-glide':1,'estate-hook':2,'rise-up':1,'big-figure':0,'colour-stack':2 }
+const rowAnchors={
+  'agent-story':[19,32,47,60], 'number-story':[20,32], 'gradient-estate':[32,16,59], 'dimension-story':[19,33,59],
+  'estate-stack':[15,23,34], 'estate-glide':[19,32], 'estate-hook':[17,23,33], 'rise-up':[18,32,58,68],
+  'soft-stack':[68], 'studio-switch':[70], 'big-figure':[33,26,48], 'colour-stack':[18,24,34], 'poster-italic':[56,67,74],
+}
+export const realEstatePresets = Object.fromEntries(designs.map(([slug, label, sample, focus, y, rows, split],index) => {
   const name = 'estate-' + slug
+  const positioned=rows.map((definition,i)=>({...definition,
+    ...(rowAnchors[slug] && {anchorY:rowAnchors[slug][i]}),
+    ...(estateBehind[slug]===i && {behind:true})}))
   return [name, {
-    name, label, sample, description: label + ' layered property caption style.',
+    name, label, sample, demo:index%3, description: label + ' layered property caption style.',
     size: 6.6, color: white, font: bold, case: 'sentence', wideScale: 1.15,
     lineHeight: 1.02, letterSpacing: -.012, position: { x: 50, y, marginX: 9 },
     page: { maxLines: 4 }, anim: { type: 'studio-reference' },
     emphasis: { color: rows[focus].gradient?.[1]?.slice(0, 7) || rows[focus].color || white },
     shadow: { x: 0, y: .065, blur: .16, color: '#101017b0' },
-    reference: { focus, rows, hook: true, split, measureRows: true },
+    reference: { focus, rows:positioned, hook: true, split, measureRows: true },
   }]
 }))

@@ -1,4 +1,4 @@
-import { defaultTransition, entrances, exits, hasMotion, transitionPose, transitionWindow } from '../shared/caption-transitions.mjs'
+import { defaultTransition, entrances, exits, hasMotion, isLetterAnimation, letterAnimationPose, letterAnimations, transitionPose, transitionWindow, wordAnimationPose, wordAnimations } from '../shared/caption-transitions.mjs'
 
 export function setupCaptionTransitions({ panel, selected, captionList, trackKey, locked, change, preview, repaint, escape }) {
   const applyToAll = new Set()
@@ -22,16 +22,22 @@ export function setupCaptionTransitions({ panel, selected, captionList, trackKey
       panel.innerHTML = '<p class="blank">Select a caption on the timeline to set its transitions.</p>'
       return
     }
-    const cards = (direction, options) => options.map(([key,label]) => '<button type="button" class="transition-card" data-cue-motion="' + direction + '" data-transition="' +
-      key + '" aria-pressed="' + (prefs[direction] === key) + '"><span class="motion-card-art"><span class="motion-card-label"><span>Make</span> <span>it</span> <span>viral</span></span></span><span>' + label + '</span></button>').join('')
+    const cards = (direction, options, letters = false) => {
+      const sample = letters ? [...'Motion'].map(letter => '<span>'+letter+'</span>').join('') : '<span>Make</span> <span>it</span> <span>land.</span>'
+      return options.map(([key,label]) => '<button type="button" class="transition-card" data-cue-motion="' + direction + '" data-transition="' +
+        key + '" aria-pressed="' + ((prefs[direction] ?? 'none') === key) + '"><span class="motion-card-art" aria-hidden="true"><span class="motion-card-label">'+sample+'</span></span><span>' + label + '</span></button>').join('')
+    }
     const scroll = panel.scrollTop
     panel.innerHTML = '<div class="cue-motion-panel"><p class="transition-target">Editing <strong>' + escape(cue.words.map(word => word.text).join(' ')) +
-      '</strong></p><h3>In transition</h3><p>Hover or focus to preview. Select to apply.</p><div class="transition-grid">' + cards('in',entrances) +
+      '</strong></p><div class="word-animation-heading"><h3>Spoken caption animations</h3><p>Hover or focus to preview. Click to select.</p></div>'+
+      '<label class="transition-switch"><input type="checkbox" data-transition-all ' + (applyToAll.has(trackKey()) ? 'checked' : '') +
+      '><span><strong>Apply to track</strong><small>Copy these motion settings across the current track.</small></span></label>'+
+      '<h3>Letter animations</h3><div class="transition-grid word-animation-grid">'+cards('wordEffect',letterAnimations,true)+'</div>'+
+      '<h3>Word animations</h3><div class="transition-grid word-animation-grid">'+cards('wordEffect',[['none','Off'],...wordAnimations])+'</div>'+
+      '<h3>Caption entrance</h3><div class="transition-grid">' + cards('in',entrances) +
       '</div><h3>Out transition</h3><p>How the caption leaves.</p><div class="transition-grid">' + cards('out',exits) +
       '</div><label class="transition-switch"><input type="checkbox" data-transition-word ' + (prefs.word ? 'checked' : '') +
-      '><span><strong>Word by word</strong><small>Animate each word using its speech timing.</small></span></label>' +
-      '<label class="transition-switch"><input type="checkbox" data-transition-all ' + (applyToAll.has(trackKey()) ? 'checked' : '') +
-      '><span><strong>Apply to all</strong><small>Use these transitions for all captions in the current track.</small></span></label></div>'
+      '><span><strong>Use caption transitions per word</strong><small>Use the entrance and exit above for each spoken word.</small></span></label></div>'
     panel.scrollTop = scroll
   }
   function save(prefs) {
@@ -48,7 +54,11 @@ export function setupCaptionTransitions({ panel, selected, captionList, trackKey
     if (!button || !selected() || locked()) return
     const direction = button.dataset.cueMotion
     stopPreview()
-    save({ ...stateFor(), [direction]: button.dataset.transition })
+    const value = button.dataset.transition
+    if (direction === 'wordEffect') {
+      save({...stateFor(),word:false,wordEffect:value==='none'?undefined:value})
+      panel.querySelector('[data-transition-word]').checked = false
+    } else save({ ...stateFor(), [direction]: value })
     for (const option of panel.querySelectorAll('[data-cue-motion="' + direction + '"]')) option.setAttribute('aria-pressed', option === button)
     animate(button, true)
   })
@@ -57,7 +67,10 @@ export function setupCaptionTransitions({ panel, selected, captionList, trackKey
     if (!selected() || locked()) return
     if (input.hasAttribute('data-transition-word')) {
       stopPreview()
-      save({...stateFor(),word:input.checked})
+      save({...stateFor(),word:input.checked,...(input.checked && {wordEffect:undefined})})
+      if (input.checked) for (const option of panel.querySelectorAll('[data-cue-motion="wordEffect"]')) {
+        option.setAttribute('aria-pressed',option.dataset.transition==='none')
+      }
     }
     if (input.hasAttribute('data-transition-all')) {
       if (input.checked) {
@@ -72,13 +85,17 @@ export function setupCaptionTransitions({ panel, selected, captionList, trackKey
     stopPreview()
     const type = card.dataset.transition
     const direction = card.dataset.cueMotion
+    const perWord = direction === 'wordEffect'
+    const letters = isLetterAnimation(type)
+    if (perWord && type === 'none') return
     const exit = direction === 'out'
     const label = card.querySelector('.motion-card-label')
     const length = cue.end - cue.start
-    const prefs = { in:'none', out:'none', word:stateFor().word, [direction]:type }
+    const spokenStart = perWord ? Math.max(cue.start, cue.words[0]?.start ?? cue.start) : cue.start
+    const prefs = { in:'none', out:'none', word:!perWord && stateFor().word, [direction]:type }
     const window = transitionWindow(type, length, 1000)
-    const span = prefs.word ? length : Math.min(length / 2, Math.max(440, window))
-    const playback = Math.min(1250, Math.max(1, span))
+    const span = perWord ? Math.min(1800,cue.end-spokenStart) : prefs.word ? length : Math.min(length / 2, Math.max(440, window))
+    const playback = perWord ? Math.max(1000,span) : Math.min(1250, Math.max(1, span))
     const lead = exit ? 280 : 0
     const loop = lead + playback + (exit ? 350 : 480)
     const active = {card,label,start:performance.now(),cue:{...cue,transitions:prefs}}
@@ -86,6 +103,20 @@ export function setupCaptionTransitions({ panel, selected, captionList, trackKey
       if (animation !== active) return
       if (!card.isConnected || locked() || reducedMotion.matches || (once && now-active.start >= loop)) { stopPreview(); return }
       const elapsed = Math.max(0, (now-active.start) % loop - lead)
+      if (perWord) {
+        preview(active.cue, Math.min(cue.end-1,spokenStart+Math.min(span,elapsed/playback*span)))
+        for (const [index,part] of [...label.children].entries()) {
+          const spoken=index*250
+          const pose=letters ? letterAnimationPose(type,elapsed,0,365,playback,index,label.children.length)
+            : wordAnimationPose(type,elapsed,spoken,spoken+250,playback,index)
+          part.style.opacity=pose?.opacity ?? 0
+          part.style.transform=pose? `translate(${pose.x*12}px,${pose.y*12}px) rotate(${pose.rotation}deg) scale(${pose.sx},${pose.sy})` : ''
+          part.style.filter=pose?.blur ? `blur(${pose.blur*12}px)` : ''
+          part.style.clipPath=pose&&pose.reveal<1 ? `inset(-20% ${(1-pose.reveal)*100}% -20% -12%)` : ''
+        }
+        active.frame=requestAnimationFrame(draw)
+        return
+      }
       const offset = Math.min(span, elapsed / playback * span)
       const fromEdge = exit ? span - offset : offset
       const visibility = Math.min(1, fromEdge / window)

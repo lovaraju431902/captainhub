@@ -1,0 +1,17 @@
+.demo-footage {position:absolute;inset:0;isolation:isolate;overflow:hidden;background:#201c2a;container-type:inline-size}
+.demo-footage > :is(img,canvas) {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:fill;max-width:none}
+.demo-footage > canvas {visibility:hidden}
+.demo-footage[data-footage-ready=true] > canvas {visibility:visible}
+.demo-footage[data-footage-ready=true] > img {visibility:hidden}
+.demo-footage > :is(.demo-subject,[data-demo-subject]) {z-index:2}
+.demo-footage .demo-layer {position:absolute;inset:0;pointer-events:none}
+.demo-behind {z-index:1}.demo-front {z-index:3}
+.demo-caption-row {position:absolute;left:50%;width:max-content;max-width:96%;translate:-50% -50%;font-weight:800;
+  text-align:center;line-height:.98;letter-spacing:-.04em;overflow-wrap:anywhere}
+.demo-caption-row[data-serif=true] {font-family:Georgia,serif}
+.demo-caption-row[data-gradient=true] {background-clip:text;color:transparent;filter:drop-shadow(0 1px 2px #15122055)}
+.demo-caption-row:not([data-gradient=true]) {text-shadow:0 1px 3px #15122077}
+.demo-footage .template-animation {inset:0}
+.demo-footage .demo-animation {visibility:hidden}
+.demo-footage[data-caption-ready=true] .demo-animation {visibility:visible}
+.demo-footage[data-caption-ready=true] .demo-static {visibility:hidden}

@@ -4,10 +4,12 @@ import { cloudCaptions, foregroundMaskVersion, localCaptions, localTelugu } from
 import { db } from './db.mjs'
 import { refundJobCredits } from './billing.mjs'
 import { download, remove, store } from './storage.mjs'
-import { AppError, addCaptionAudio, appendThumbnail, burn, createForeground, inScratch, renderVideoEffects, transcribe, translate } from './media.mjs'
+import { AppError, addCaptionAudio, appendThumbnail, burn, createForeground, inScratch, renderTimelineVideo, renderVideoEffects, transcribe, translate } from './media.mjs'
+import { timelineAssets } from './project-assets.mjs'
 import { documentSchema, romanizedAudio, wordsFromText } from '../shared/captions.mjs'
 import { usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
-import { defaultCaptionSound, randomCaptionClips, soundEffectEvents } from '../shared/caption-sounds.mjs'
+import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents } from '../shared/caption-sounds.mjs'
+import { audioGain } from '../shared/audio-mix.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 
 export const foregroundJob = (projectId, states = ['done'], client = db) => client.job.findFirst({
@@ -93,15 +95,32 @@ async function execute(job, finish, publish, signal) {
         return
       }
       const output = path.join(folder, 'output.mp4')
-      const sounds = soundEffectEvents(document.soundEffects).filter(event=>event.ms<project.durationMs)
+      const mix=document.audioMix
+      const original=audioGain(mix?.original), master=audioGain(mix?.master), effectsGain=audioGain(mix?.effects)
+      const sync=document.captionSound
+      const synced=document.style.hidden || (sync?.id==='local' && !document.localSound) ? [] : captionSoundEvents(active.cues,sync,project.durationMs)
+      const sounds = master && effectsGain ? [...synced,...soundEffectEvents(document.soundEffects)]
+        .filter(event=>event.ms<project.durationMs).sort((a,b)=>a.ms-b.ms).map(event=>({...event,gain:event.gain*effectsGain})) : []
+      const clips=(document.timelineMedia ?? []).map(clip=>({...clip,gain:audioGain(clip,clip.kind==='video'?0:100)*audioGain(mix?.[clip.kind])}))
+        .filter(clip=>clip.kind==='video'||(master&&clip.gain))
+      const assets=await timelineAssets(project,clips)
+      const files=new Map()
+      for (const asset of assets.values()) {
+        const file=path.join(folder,asset.id+(asset.kind==='music'?'.m4a':'.mp4'))
+        await download(asset.key,file,signal)
+        files.set(asset.id,file)
+      }
+      const media=clips.map(clip=>({...clip,file:files.get(clip.assetId)}))
+      const inserts=media.filter(clip=>clip.kind==='video')
       const main = document.thumbnail ? path.join(folder,'main.mp4') : output
-      const rendered = sounds.length ? path.join(folder, 'rendered.mp4') : main
+      const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain))
+      const rendered = hasMix ? path.join(folder, 'rendered.mp4') : main
       const fast = job.input.renderMode === 'fast'
       const foregroundNeeded = !fast && trackUsesForeground(document.style,active.cues)
-      const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (!document.style.hidden && active.cues.length && usesAnimatedStyle(document.style, active.cues)))
+      const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (active.cues.length && usesAnimatedStyle(document.style, active.cues)))
       const effects = document.videoEffects?.filter(clip => clip.start < project.durationMs) || []
       const effectsStart = foregroundNeeded ? 17 : 6
-      const captionStart = effects.length ? (captionsNeeded ? 47 : 65) : effectsStart
+      const captionStart = effects.length || inserts.length ? (captionsNeeded ? 47 : 65) : effectsStart
       const encodeStart = captionsNeeded ? 75 : captionStart
       const ranges = { effects: [effectsStart, captionStart], captions: [captionStart, encodeStart], encoding: [encodeStart, 96] }
       const report = (stage, fraction) => {
@@ -116,11 +135,16 @@ async function execute(job, finish, publish, signal) {
         if (mask?.result?.key) await download(mask.result.key, foreground, signal)
         else await createForeground(input, foreground, signal)
       }
-      const scene = await renderVideoEffects(input, folder, project, effects, foreground, report, signal)
-      await burn(scene.input, rendered, folder, project, document.style, active.cues, scene.foreground, report, job.input.resolution, signal, document.canvas,job.input.renderMode)
-      if (sounds.length) {
+      const hasBoth = effects.length && inserts.length
+      const scene = await renderVideoEffects(input, folder, project, effects, foreground,
+        (stage,fraction)=>report(stage,hasBoth ? fraction*.5 : fraction), signal)
+      const composite = await renderTimelineVideo(scene.input,scene.foreground,folder,project,inserts,job.input.resolution,
+        (stage,fraction)=>report(stage,hasBoth ? .5+fraction*.5 : fraction),signal)
+      await burn(composite.input, rendered, folder, project, document.style, active.cues, composite.foreground, report, job.input.resolution, signal, document.canvas,job.input.renderMode)
+      if (hasMix) {
         publish('audio', 97)
-        await addCaptionAudio(rendered, input, main, folder, sounds, project.durationMs, signal)
+        await addCaptionAudio(rendered, input, main, folder, sounds, project.durationMs, signal,
+          {clips:media,original,master,localSound:document.localSound})
       }
       if (document.thumbnail) {
         publish('thumbnail',97)

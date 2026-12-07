@@ -1,10 +1,10 @@
 type Offset = {x: number; y: number};
 export type CWord = {text: string; startMs: number; endMs: number; line?: number; emphasis?: boolean; color?: string};
 /** `y`: where this page sits, % of the frame height (set by scripts/placement.py); absent = the style's `position.y`. */
-export type CueTransitions = {in:string; out:string; word:boolean};
+export type CueTransitions = {in:string; out:string; word:boolean; wordEffect?:string};
 export type CPage = {startMs: number; endMs: number; words: CWord[]; y?: number; offset?: Offset; transitions?: CueTransitions};
 /** `front`: draw this giant word in front of the speaker (numbers), not behind. */
-export type CBig = {text: string; startMs: number; endMs: number; front?: boolean; close?: boolean; color?: string; offset?: Offset; transitions?: CueTransitions};
+export type CBig = {text: string; startMs: number; endMs: number; front?: boolean; close?: boolean; color?: string; offset?: Offset; transitions?: CueTransitions; wordStartMs?:number; wordEndMs?:number};
 /** Per-shot subject data (scripts/shots.py): how much of each of 24 horizontal bands the person covers, the face box, and whether a giant word fits behind. */
 export type CShot = {startMs: number; endMs: number; bands?: number[]; face?: [number, number, number, number]; behind?: boolean; y?: number; cover?: number};
 export type CaptionsFile = {
@@ -32,7 +32,7 @@ export type FontSpec = {family: string; file: string; weight: number; local?: st
 export type LineTypography = {font?: FontSpec; scale?: number; caseMode?: 'original' | 'lower' | 'upper' | 'title'};
 export type ReferenceRow = {
   font: FontSpec; scale: number; color?: string; gradient?: string[]; gradientAcross?: boolean;
-  glow?: string; plate?: string; plateGradient?: string[]; radius?: number; x?: number; y?: number;
+  glow?: string; plate?: string; plateGradient?: string[]; radius?: number; x?: number; y?: number; anchorY?: number;
   case?: 'upper'; hardShadow?: boolean; stroke?: string; strokeWidth?: number; strike?: string;
   stretch?: number; angle?: number; justify?: boolean; reveal?: boolean; selection?: boolean; ghost?: string; curve?: boolean;
   behind?: boolean; separation?: number; echo?: string; sheen?: boolean;

@@ -16,13 +16,107 @@ export const exits = [
   ['unfold','Soft Fold Out'], ['wipe','Silk Wipe Out'], ['push','Gentle Pull Out'],
 ]
 export const defaultTransition = { in:'default', out:'none', word:false }
-export const hasMotion = transition => Boolean(transition && (transition.in !== 'default' || transition.out !== 'none' || transition.word))
+export const wordAnimations = [
+  ['cinematic-lift','Cinematic Lift'], ['glide-in','Glide In'], ['lens-focus','Lens Focus'],
+  ['soft-spring','Soft Spring'], ['ink-reveal','Ink Reveal'], ['hinge','Soft Hinge'],
+  ['scale-fade','Scale Fade'], ['cascade','Alternating Glide'],
+  ['velvet-drop','Velvet Drop'], ['orbit-settle','Orbit Settle'], ['parallax-slide','Parallax Slide'],
+  ['shutter-rise','Shutter Rise'], ['elastic-focus','Elastic Focus'], ['pendulum','Pendulum'],
+]
+export const hasMotion = transition => Boolean(transition && (transition.in !== 'default' || transition.out !== 'none' || transition.word || transition.wordEffect))
 export const identity = Object.freeze({opacity:1,x:0,y:0,sx:1,sy:1,rotation:0,blur:0,reveal:1,draw:0,smoothReveal:false})
 const clamp = v => Math.max(0,Math.min(1,v))
 const smooth = t => t*t*(3-2*t)
 const back = t => 1 + 2.5 * (t - 1)**3 + 1.5 * (t - 1)**2
 const silk = t => t*t*t*(10 + t*(-15 + 6*t))
 const softTransitions = new Set(['silk-rise','soft-focus','drift','unfold','wipe','push'])
+
+// Each profile defines an initial pose in ems, plus optional stagger and easing.
+const letters = {
+  'letter-feather': {label:'Feather Rise', y:.46, sy:.94},
+  'letter-waterfall': {label:'Waterfall', y:-.72, order:'reverse'},
+  'letter-breeze': {label:'Side Breeze', x:-.65, y:.13},
+  'letter-crosswind': {label:'Crosswind', x:.64, rotation:11, order:'reverse'},
+  'letter-diagonal': {label:'Diagonal Sweep', x:-.54, y:.56, rotation:-12},
+  'letter-tumble': {label:'Soft Tumble', y:.35, rotation:-58, sx:.78, sy:.78},
+  'letter-pulse': {label:'Pulse Bloom', sx:.28, sy:.28, easing:'spring'},
+  'letter-inflate': {label:'Air Inflate', sx:1.48, sy:.46},
+  'letter-focus': {label:'Focus Pull', blur:.36, sx:1.12, sy:1.12},
+  'letter-mist': {label:'Drifting Mist', blur:.28, x:.34, y:-.34, order:'edges'},
+  'letter-vertical': {label:'Vertical Unfold', sy:.08, y:.12},
+  'letter-horizontal': {label:'Horizontal Unfold', sx:.06, rotation:9},
+  'letter-shimmer': {label:'Shimmer Wipe', reveal:true, x:-.15},
+  'letter-backwipe': {label:'Reverse Wipe', reveal:true, x:.18, order:'reverse'},
+  'letter-ripple': {label:'Centre Ripple', y:.55, order:'centre', easing:'spring'},
+  'letter-curtain': {label:'Closing Curtain', x:.5, direction:'edge', order:'edges'},
+  'letter-step': {label:'Alternating Steps', y:.54, direction:'alternate'},
+  'letter-zigzag': {label:'Zigzag Glide', x:.45, y:.32, rotation:18, direction:'alternate'},
+  'letter-swing': {label:'Hanging Swing', rotation:36, y:-.16, easing:'spring', direction:'alternate'},
+  'letter-flip': {label:'Card Flip', sx:.05, rotation:-19, blur:.085, order:'centre'},
+  'letter-arc': {label:'Arc Landing', y:.42, path:'arc', rotation:-22},
+  'letter-wave': {label:'Wave Landing', y:.35, path:'wave', rotation:12},
+  'letter-gravity': {label:'Gravity Catch', y:-.92, easing:'spring', sy:1.18},
+  'letter-glass': {label:'Glass Assemble', x:.3, y:-.23, sx:1.7, blur:.12, direction:'edge', order:'centre'},
+}
+export const letterAnimations = Object.entries(letters).map(([id,{label}]) => [id,label])
+export const isLetterAnimation = effect => Object.hasOwn(letters,effect)
+
+const graphemeSegmenter = new Intl.Segmenter(undefined,{granularity:'grapheme'})
+export const graphemeSlices = text => Array.from(graphemeSegmenter.segment(text))
+
+export function letterAnimationPose(effect,at,start,end,captionEnd,index,count) {
+  if (at < start) return null
+  const options = letters[effect]
+  const budget = Math.min(390,Math.max(185,(end-start)*.95),Math.max(1,(captionEnd-start)*.85))
+  if (at >= start+budget) return identity
+  const position = count > 1 ? index/(count-1) : 0
+  const order = options.order
+  const distance = count > 1 ? Math.abs(index-(count-1)/2) : 0
+  const maxDistance = (count-1)/2
+  const minDistance = count%2 ? 0 : .5
+  const fromCentre = maxDistance > minDistance ? (distance-minDistance)/(maxDistance-minDistance) : 0
+  const rank = count < 2 ? 0 : order==='reverse' ? 1-position : order==='centre' ? fromCentre : order==='edges' ? 1-fromCentre : position
+  const stagger = Math.min(budget*.56,(count-1)*31)
+  const t = clamp((at-start-rank*stagger)/(budget-stagger))
+  if (t === 0) return null
+  if (t === 1) return identity
+  const remaining = 1-(options.easing==='spring' ? back(t) : silk(t))
+  const direction = options.direction==='alternate' ? (index%2 ? 1 : -1) : options.direction==='edge' ? Math.sign(position-.5) || 1 : 1
+  const arc = options.path==='arc' ? Math.sin(Math.PI*t)*-.28 : options.path==='wave' ? Math.sin(t*Math.PI*2+index*.8)*Math.sin(t*Math.PI)*.24 : 0
+  return {...identity,opacity:smooth(clamp(t*2.7)),x:(options.x??0)*remaining*direction,
+    y:(options.y??0)*remaining*direction+arc,sx:1+((options.sx??1)-1)*remaining,sy:1+((options.sy??1)-1)*remaining,
+    rotation:(options.rotation??0)*remaining*direction,blur:(options.blur??0)*Math.max(0,remaining),
+    reveal:options.reveal ? silk(t) : 1,smoothReveal:true}
+}
+
+// Use source milliseconds so browser playback and MP4 export share the same onset.
+export function wordAnimationPose(effect, at, start, end, captionEnd, index = 0) {
+  if (at < start) return null
+  if (isLetterAnimation(effect)) return letterAnimationPose(effect,at,start,end,captionEnd,0,1)
+  const travel = Math.min(310, Math.max(145, (end-start)*.86), Math.max(1,(captionEnd-start)*.72))
+  if (at >= start+travel) return identity
+  const t = clamp((at-start)/travel)
+  const left = 1-silk(t)
+  const opacity = smooth(clamp(t*2.3))
+  const scale = value => ({sx:value,sy:value})
+  switch (effect) {
+    case 'cinematic-lift': return {...identity,...scale(1-left*.07),y:left*.65,opacity}
+    case 'glide-in': return {...identity,x:-left*.92,opacity}
+    case 'lens-focus': return {...identity,...scale(1+left*.08),blur:left*.3,opacity}
+    case 'soft-spring': return {...identity,...scale(1 + .22*(back(t)-1)),y:left*.21,opacity}
+    case 'ink-reveal': return {...identity,x:-left*.14,reveal:1-left,smoothReveal:true,opacity}
+    case 'hinge': return {...identity,sx:1-left*.38,rotation:-left*14,y:left*.12,opacity}
+    case 'scale-fade': return {...identity,...scale(1-left*.25),opacity}
+    case 'cascade': return {...identity,x:left*.48*(index%2 ? 1 : -1),y:left*.52,opacity}
+    case 'velvet-drop': return {...identity,y:-left*.68,sy:1+left*.15,sx:1-left*.08,opacity}
+    case 'orbit-settle': return {...identity,x:left*.38,y:left*.32-Math.sin(t*Math.PI)*.19,rotation:left*22,opacity}
+    case 'parallax-slide': return {...identity,x:left*.85,y:-left*.27,sx:1+left*.18,blur:left*.16,opacity}
+    case 'shutter-rise': return {...identity,y:left*.23,sy:1-left*.52,reveal:1-left,smoothReveal:true,opacity}
+    case 'elastic-focus': return {...identity,sx:1+(1-back(t))*.32,sy:1-(1-back(t))*.18,blur:left*.24,opacity}
+    case 'pendulum': return {...identity,rotation:Math.cos(t*8)*left*28,x:left*.18,y:-left*.12,opacity}
+    default: return identity
+  }
+}
 
 export function transitionPose(kind, visibility, exit = false) {
   if (!kind || kind === 'none' || kind === 'default' || visibility >= 1) return identity

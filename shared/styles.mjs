@@ -44,6 +44,7 @@ import { regionalPresets } from './regional.mjs'
 import { hookPresets } from './hook-styles.mjs'
 import { realEstatePresets } from './real-estate-styles.mjs'
 import { shinePresets } from './shine-styles.mjs'
+import { behindPersonPresets } from './behind-person-styles.mjs'
 export { typefaces } from './fonts.mjs'
 export const defaultStyle = { color: '#ffffff', highlight: '#f6ca62', backdrop: '#13121b', box: false, size: 6.6, font: 'Inter', bold: true, outline: true, uppercase: false }
 export const styleFields = Object.keys(defaultStyle)
@@ -79,12 +80,12 @@ const depthStyles = Object.fromEntries([
   anim: { type: 'studio-depth', movement },
   behind: { enabled: true, bigY: y, bigWidth: 93, bigMaxSize: 25, bigColor: color, bigFont: depthFont[font] },
 }]))
-const customTypography = { ...referencePresets, ...regionalPresets, ...hookPresets, ...realEstatePresets, ...shinePresets }
+const customTypography = { ...referencePresets, ...regionalPresets, ...hookPresets, ...realEstatePresets, ...shinePresets, ...behindPersonPresets }
 const lyricStyles = new Set(['billboard', 'chalkline', 'downbeat', 'singalong'])
 const definitions = Object.fromEntries([...Object.entries(original), ...variants, ...Object.entries(extras), ...Object.entries(depthStyles),
   ...Object.entries(customTypography).map(([id, preset]) => [id, { ...quiet, ...preset }])])
 export const presetIds = Object.keys(definitions)
-export const usesForeground = style => !style.hidden && (Object.hasOwn(depthStyles, style.preset) || Boolean(realEstatePresets[style.preset]?.reference.rows.some(row => row.behind)))
+export const usesForeground = style => !style.hidden && (Object.hasOwn(depthStyles, style.preset) || Boolean(customTypography[style.preset]?.reference?.rows.some(row => row.behind)))
 const hex = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value || '') ? value : fallback
 function uiStyle(preset, id) {
   const fill = preset.recipe?.plate?.color || preset.container?.fill
@@ -102,20 +103,34 @@ export const catalog = [
   ...Object.entries(definitions).map(([id, preset]) => ({
     id, label: preset.label || humanize(id), description: preset.description,
     sample: preset.sample,
-    group: Object.hasOwn(shinePresets,id) ? 'Shine' : Object.hasOwn(realEstatePresets,id) ? 'Real Estate' : Object.hasOwn(hookPresets,id) ? 'Hook Collection' : Object.hasOwn(regionalPresets,id) ? 'Regional' : Object.hasOwn(referencePresets, id) ? 'Reference styles' : Object.hasOwn(depthStyles, id) ? 'Behind objects' : Object.hasOwn(extras, id) ? 'Studio' : lyricStyles.has(preset.name) ? 'Lyrics' : 'Original',
+    demo: preset.demo,
+    demoRows: preset.demo===undefined ? undefined : preset.reference?.rows,
+    group: Object.hasOwn(shinePresets,id) ? 'Shine' : Object.hasOwn(realEstatePresets,id) ? 'Real Estate' : Object.hasOwn(hookPresets,id) ? 'Hook Collection' : Object.hasOwn(regionalPresets,id) ? 'Regional' : Object.hasOwn(referencePresets, id) ? 'Reference styles' : Object.hasOwn(depthStyles, id) || Object.hasOwn(behindPersonPresets,id) ? 'Behind objects' : Object.hasOwn(extras, id) ? 'Studio' : lyricStyles.has(preset.name) ? 'Lyrics' : 'Original',
     style: uiStyle(preset, id),
   })),
 ]
 const templateById = new Map(catalog.map(preset=>[preset.id,preset.style]))
 export function captionStyleFor(style,cue) {
   const template = templateById.get(cue?.template)
-  if (!template) return style
-  const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','uploadedFonts','uploadedFontId','useUploadedFont']
-    .filter(key=>style[key]!==undefined).map(key=>[key,style[key]]))
-  if (style.background==='solid') preserved.backdrop=style.backdrop
-  return {...template,...preserved}
+  let result = style
+  if (template) {
+    const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','uploadedFonts','uploadedFontId','useUploadedFont']
+      .filter(key=>style[key]!==undefined).map(key=>[key,style[key]]))
+    if (style.background==='solid') preserved.backdrop=style.backdrop
+    result = {...template,...preserved}
+  }
+  if (!cue?.appearance) return result
+  const { font, ...values } = cue.appearance
+  const overrides = new Set(result.overrides)
+  for (const key of Object.keys(cue.appearance)) if (styleFields.includes(key)) overrides.add(key)
+  if (font === null) overrides.delete('font')
+  return {...result,...Object.fromEntries(Object.entries(values).map(([key,value])=>[key,value ?? undefined])),
+    font:font ?? result.font,overrides:[...overrides]}
 }
-export const trackUsesForeground = (style,cues) => !style.hidden && cues.some(cue=>usesForeground(captionStyleFor(style,cue)))
+export const trackUsesForeground = (style,cues) => cues.some(cue=>{
+  const effective = captionStyleFor(style,cue)
+  return !effective.hidden && usesForeground(effective)
+})
 export const nativePosition = () => ({ x: 50, y: 50 })
 export const cuePosition = cue => {
   const oldDefault = cue.x === 50 && [50, 73, 76].includes(cue.y)
@@ -124,7 +139,7 @@ export const cuePosition = cue => {
 
 export const usesAnimatedStyle = (style, cues) => Boolean(style.referenceDesign || style.preset || style.transition || style.motion || style.effect || style.lines || style.useUploadedFont ||
   style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
-  cues?.some(({transitions,template}) => template || !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word))
+  cues?.some(({transitions,template,appearance}) => template || appearance || !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word || transitions.wordEffect))
 
 export function captionSize(style, { width, height }) {
   const autoScale = width < height && (style.preset ? !style.overrides?.includes('size') : style.size === defaultStyle.size)
@@ -224,7 +239,8 @@ export function captionWords(cue, style) {
   if (!words.length) return words
   const reference = style.referenceDesign || customTypography[style.preset]?.reference
   if (reference && !style.lines && !words.some(word => word.line > 0)) return arrangeReferenceRows(words, reference)
-  const lineCount = style.lines || (style.lineTypography?.[1] && !words.some(word => word.line > 0) ? 2 : 0)
+  const configuredLines = (style.lineTypography?.[2] ? 3 : style.lineTypography?.[1] ? 2 : 0)
+  const lineCount = style.lines || (!words.some(word => word.line > 0) ? configuredLines : 0)
   if (!lineCount) return words
   const rows = Math.min(lineCount, words.length)
   const weight = words.map(word => Array.from(word.text).length + 1)
@@ -245,19 +261,19 @@ export function captionWords(cue, style) {
   return words
 }
 export function compositionFor(cues, style, video, { foreground = true } = {}) {
-  if (cues.some(cue=>cue.template)) {
+  if (cues.some(cue=>cue.template || cue.appearance)) {
     const result = compositionFor([],style,video,{foreground})
     const groups = new Map()
     const sequence = [...cues].sort((a,b)=>a.start-b.start||a.end-b.end).map(cue=>{
-      const key = cue.template || ''
-      if (!groups.has(key)) groups.set(key,{index:groups.size,cues:[]})
+      const key = JSON.stringify([cue.template,cue.appearance])
+      if (!groups.has(key)) groups.set(key,{index:groups.size,cues:[],style:captionStyleFor(style,cue)})
       const group = groups.get(key)
-      group.cues.push({...cue,template:undefined})
+      group.cues.push({...cue,template:undefined,appearance:undefined})
       return {startMs:cue.start,endMs:cue.end,section:group.index}
     })
     result.captions.sequence = sequence
-    result.captions.sections = [...groups].map(([template,group])=>{
-      const section = compositionFor(group.cues,captionStyleFor(style,{template}),video,{foreground})
+    result.captions.sections = [...groups.values()].map(group=>{
+      const section = compositionFor(group.cues,group.style,video,{foreground})
       return {style:section.style,captions:section.captions}
     })
     return result
@@ -266,6 +282,7 @@ export function compositionFor(cues, style, video, { foreground = true } = {}) {
   const separateHeadline = preset.anim?.type === 'studio-depth'
   const big = preset.behind?.enabled && (foreground || !separateHeadline) ? [] : undefined
   const pages = [...cues].sort((a, b) => a.start - b.start || a.end - b.end).flatMap(cue => {
+    if (style.hidden) return []
     let words = captionWords(cue, style)
     if (!words.length) return []
     const position = cuePosition(cue)
@@ -279,7 +296,8 @@ export function compositionFor(cues, style, video, { foreground = true } = {}) {
       const ranked = marked.length ? marked : candidates.sort((a, b) => Array.from(b.token).length - Array.from(a.token).length)
       const chosen = ranked.slice(0, preset.behind.maxBigWords ?? 1).sort((a, b) => a.startMs - b.startMs)
       if (chosen.length) {
-        big.push({ ...timing, text:chosen.map(word => word.token).join(' '), color:chosen[0].color, front:!usesForeground(style) })
+        big.push({ ...timing, text:chosen.map(word => word.token).join(' '), color:chosen[0].color, front:!usesForeground(style),
+          wordStartMs:chosen[0].startMs, wordEndMs:chosen.at(-1).endMs })
         if (separateHeadline) {
           const headlineWords = new Set(chosen.map(word => word.index))
           words = words.filter((_, index) => !headlineWords.has(index))

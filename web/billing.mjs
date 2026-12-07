@@ -38,13 +38,13 @@ cards.innerHTML=pricingCards.map(pack=>`<article class="price-card" data-plan="$
 document.getElementById('credit-rates').innerHTML=creditRules.map(rule=>'<li>'+rule+'</li>').join('')
 function render() {
   signIn.hidden=Boolean(wallet)
-  for (const button of cards.querySelectorAll('button')) button.disabled=busy
+  for (const button of cards.querySelectorAll('button')) button.disabled=busy || Boolean(wallet?.unlimitedCredits)
   document.getElementById('account-name').textContent=wallet?.account.name || 'Sign in to view'
   document.getElementById('account-email').textContent=wallet?.account.email || ''
   const latest=wallet?.latestPack
   const plan=pricingCards.find(pack=>pack.id===latest?.pack)
-  document.getElementById('account-plan').textContent=plan?.name || (wallet?'Free':'—')
-  document.getElementById('account-credits').textContent=wallet?.balance ?? '—'
+  document.getElementById('account-plan').textContent=wallet?.unlimitedCredits ? 'Administrator' : plan?.name || (wallet?'Free':'—')
+  document.getElementById('account-credits').textContent=wallet?.unlimitedCredits ? 'Unlimited' : wallet?.balance ?? '—'
   document.getElementById('purchase-summary').textContent=latest
     ? latest.credits+' credits purchased on '+new Date(latest.paidAt).toLocaleDateString()
     : wallet?'No paid packs yet':''
@@ -52,7 +52,9 @@ function render() {
 async function refresh(message) {
   wallet=await request('/api/billing')
   render()
-  status.textContent=message || (wallet?`${wallet.balance} credits available.${wallet.checkoutReady?'':' Checkout is currently unavailable.'}`:`Sign in with Google. New accounts start with ${trialCredits} credits.`)
+  status.textContent=message || (wallet?.unlimitedCredits ? 'Unlimited credits included with your administrator account.'
+    : wallet ? `${wallet.balance} credits available.${wallet.checkoutReady?'':' Checkout is currently unavailable.'}`
+      : `Sign in with Google. New accounts start with ${trialCredits} credits.`)
 }
 async function signInFor(pack) {
   const config=await request('/api/config')
@@ -68,6 +70,7 @@ async function buy(pack) {
   try {
     await initialRefresh
     if (!wallet) {await signInFor(pack);return}
+    if (wallet.unlimitedCredits) {busy=false;render();return}
     if (!wallet.checkoutReady) throw new Error('Checkout is unavailable until the site administrator configures Razorpay.')
     const order=await request('/api/billing/orders',{pack})
     if (!order) throw new Error('Sign in again to buy credits.')
@@ -101,6 +104,6 @@ cards.onclick=event=>{
 void initialRefresh.then(()=>{
   if (wallet && pricingCards.some(pack=>pack.amount && pack.id===requestedPack)) {
     history.replaceState(null,'',pagePath)
-    void buy(requestedPack)
+    if (!wallet.unlimitedCredits) void buy(requestedPack)
   }
 }).catch(error=>{status.textContent=error.message})

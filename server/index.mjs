@@ -8,8 +8,10 @@ import { auth, db, googleReady, postgres } from './db.mjs'
 import { debitCredits, installBilling, razorpayWebhook, refundJobCredits } from './billing.mjs'
 import { jobCredits } from '../shared/billing.mjs'
 import { installAdmin } from './admin.mjs'
+import { hasAdminAccess } from './admin-access.mjs'
 import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
-import { AppError, audioPeaks, inScratch, normalize, openAI } from './media.mjs'
+import { AppError, audioPeaks, inScratch, normalize, normalizeTimelineAsset, openAI } from './media.mjs'
+import { timelineAssets } from './project-assets.mjs'
 import { download, remove, serve, store } from './storage.mjs'
 import { foregroundJob, startWorker } from './jobs.mjs'
 import { defaultStyle, documentSchema, languages, offlineRomanization, romanizedAudio, toSrt } from '../shared/captions.mjs'
@@ -98,6 +100,10 @@ app.use((req, res, next) => {
   }
   next()
 })
+app.get('/api/auth/error', (req, res, next) => {
+  if (req.query.error !== 'state_mismatch') return next()
+  res.redirect(303, '/studio?action=account&error=state_mismatch')
+})
 app.all('/api/auth/*splat', toNodeHandler(auth))
 app.post('/api/billing/webhook',express.raw({type:'application/json',limit:'256kb'}),razorpayWebhook)
 app.patch('/api/projects/:id',express.json({limit:'10mb'}))
@@ -105,6 +111,7 @@ app.use('/api', express.json({ limit: '6mb' }))
 app.get('/api/config', (req, res) => res.json({
   google: googleReady,
   fastExport: true,
+  timelineMedia: true,
   captions: cloudCaptions ? 'cloud' : localCaptions || localTelugu ? 'local' : null,
   localTelugu: Boolean(localTelugu),
   foreground: Boolean(foregroundModel),
@@ -115,7 +122,7 @@ app.use('/api', async (req, res, next) => {
   const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
   if (!session) throw new AppError(401, 'Sign in to continue.')
   req.user = session.user
-  req.authSession = session.session
+  req.isAdmin = await hasAdminAccess(session.user,session.session)
   res.set('Cache-Control', 'private, no-store')
   next()
 })
@@ -126,10 +133,9 @@ app.post('/api/template-reference', async (req,res)=>{
   const userId=req.user.id
   if (pendingReferences.has(userId)) throw new AppError(409,'Your reference is already being analyzed.')
   pendingReferences.add(userId)
-  let charged=false
+  let charged=0
   try {
-    await debitCredits(db,userId,1)
-    charged=true
+    charged=await debitCredits(db,req,1)
     const rules = z.toJSONSchema(referenceDesignSchema)
     const result=await openAI('chat/completions',{
       model:process.env.OPENAI_REFERENCE_MODEL || 'gpt-4.1-mini',
@@ -146,7 +152,7 @@ Focus identifies the main headline row (zero based). Set the average row scale n
     catch { throw new AppError(502,'AI could not read a usable text style from this image. Try a clearer crop of the lettering.') }
     res.json({design})
   } catch(error) {
-    if (charged) await db.user.update({where:{id:userId},data:{creditBalance:{increment:1}}})
+    if (charged) await db.user.update({where:{id:userId},data:{creditBalance:{increment:charged}}})
     throw error
   } finally { pendingReferences.delete(userId) }
 })
@@ -189,6 +195,7 @@ app.get('/api/projects/:id', async (req, res) => res.json(packed(await requirePr
 app.patch('/api/projects/:id', async (req, res) => {
   const project = await requireProject(req)
   const { revision, title, document } = updateSchema.parse(req.body)
+  await timelineAssets(project,document.timelineMedia)
   const saved = await db.project.updateMany({
     where: { id: project.id, revision },
     data: { title, document, revision: { increment: 1 } },
@@ -197,6 +204,55 @@ app.patch('/api/projects/:id', async (req, res) => {
   res.json({ revision: revision + 1 })
 })
 const uploading = new Set()
+const assetFields = {id:true,kind:true,name:true,durationMs:true}
+const assetContentType = kind => kind==='music' ? 'audio/mp4' : 'video/mp4'
+app.get('/api/projects/:id/assets',async(req,res)=>{
+  const project=await requireProject(req)
+  res.json(await db.projectAsset.findMany({where:{projectId:project.id},select:assetFields,orderBy:{createdAt:'desc'}}))
+})
+app.get('/api/projects/:id/assets/:asset',async(req,res)=>{
+  const project=await requireProject(req)
+  const asset=await db.projectAsset.findFirst({where:{id:req.params.asset,projectId:project.id}})
+  if (!asset) throw new AppError(404,'Timeline media not found.')
+  await serve(req,res,asset.key,assetContentType(asset.kind))
+})
+app.post('/api/projects/:id/assets/:kind',async(req,res,next)=>{
+  req.project=await requireProject(req)
+  if (!['video','music'].includes(req.params.kind)) throw new AppError(404,'Invalid media type.')
+  if (!req.project.mediaKey) throw new AppError(409,'Upload the main video first.')
+  if (uploading.has(req.user.id) || uploading.size>=3) throw new AppError(429,'An upload is already processing. Try again shortly.')
+  const existing=await db.projectAsset.count({where:{projectId:req.project.id}})
+  if (existing>=24) throw new AppError(422,'This project already has 24 uploads. Reuse a file from its library.')
+  uploading.add(req.user.id)
+  const release=()=>uploading.delete(req.user.id)
+  res.once('finish',release)
+  res.once('close',release)
+  next()
+},upload.single('asset'),async(req,res)=>{
+  if (!req.file) throw new AppError(400,'Choose a media file to upload.')
+  const {kind}=req.params
+  const project=req.project
+  const id=crypto.randomUUID()
+  const key=`${project.userId}/${project.id}/assets/${id}.${kind==='music'?'m4a':'mp4'}`
+  try {
+    const asset=await inScratch(async folder=>{
+      const output=path.join(folder,kind==='music'?'music.m4a':'clip.mp4')
+      const durationMs=await normalizeTimelineAsset(req.file.path,output,kind,kind==='video'?3000:project.durationMs)
+      if (!Number.isFinite(durationMs) || durationMs<100) throw new AppError(422,'The timeline file is too short.')
+      await store(key,output,assetContentType(kind))
+      try {
+        const name=path.basename(req.file.originalname).trim().slice(0,100)||'Timeline media'
+        return await db.projectAsset.create({data:{id,projectId:project.id,key,kind,name,durationMs},select:assetFields})
+      } catch (error) {
+        await remove(key).catch(console.error)
+        throw error
+      }
+    })
+    res.status(201).json(asset)
+  } finally {
+    await unlink(req.file.path).catch(console.error)
+  }
+})
 app.post('/api/projects/:id/media', async (req, res, next) => {
   req.project = await requireProject(req)
   if (req.project.mediaKey) throw new AppError(409, 'Create a new project to use a different source video.')
@@ -235,8 +291,7 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
           })
           if (!attached.count) throw new AppError(409, 'The project changed during upload. Reopen it and try again.')
           const saved = await tx.project.findUniqueOrThrow({ where: { id: project.id } })
-          const creditCost=captions?jobCredits('transcribe',metadata.durationMs,captions):0
-          await debitCredits(tx,project.userId,creditCost)
+          const creditCost=await debitCredits(tx,req,captions?jobCredits('transcribe',metadata.durationMs,captions):0)
           const job = captions && await tx.job.create({ data: {
             projectId: saved.id, type: 'transcribe', creditCost, input: {
               revision: saved.revision, trackId: saved.document.tracks[0].id,
@@ -275,8 +330,7 @@ app.post('/api/projects/:id/foreground', async (req, res) => {
     if (existing) return existing
     if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
     await checkJobCapacity(tx, req.user.id)
-    const creditCost=jobCredits('foreground',project.durationMs)
-    await debitCredits(tx,req.user.id,creditCost)
+    const creditCost=await debitCredits(tx,req,jobCredits('foreground',project.durationMs))
     return tx.job.create({ data: { projectId: project.id, type: 'foreground',creditCost, input: { maskVersion: foregroundMaskVersion } } })
   })
   res.status(job.state === 'done' ? 200 : 202).json(publicJob(job))
@@ -326,7 +380,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   if (input.revision !== project.revision) throw new AppError(409, 'Save your edits before starting this job.')
   if (!track) throw new AppError(404, 'Subtitle track not found.')
   const hasExportArtwork = hasCanvasArtwork(project.document.canvas) ||
-    project.document.videoEffects?.some(clip => clip.start < project.durationMs)
+    project.document.videoEffects?.some(clip => clip.start < project.durationMs) || project.document.timelineMedia?.length
   if (input.type !== 'transcribe' && !track.cues.length && !(input.type==='export' && hasExportArtwork)) throw new AppError(422, 'Add captions first.')
   if (input.type !== 'translate' && !project.mediaKey) throw new AppError(422, 'Upload a video first.')
   if (input.type === 'translate' && !cloudCaptions) throw new AppError(503, 'Translation between languages requires OpenAI to be configured.')
@@ -352,8 +406,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   }
   const job = await db.$transaction(async tx => {
     await checkJobCapacity(tx, req.user.id)
-    const creditCost=jobCredits(input.type,project.durationMs,input)
-    await debitCredits(tx,req.user.id,creditCost)
+    const creditCost=await debitCredits(tx,req,jobCredits(input.type,project.durationMs,input))
     return tx.job.create({ data: { projectId: project.id, type: input.type, creditCost, input: {
       ...input, ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
       ...(target ? { target } : {}), ...(replaceTrackId ? { replaceTrackId } : {}),

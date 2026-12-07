@@ -8,6 +8,7 @@ export const root = fileURLToPath(new URL('../', import.meta.url))
 export const runtime = path.join(root, '.studio')
 export const production = process.env.NODE_ENV === 'production'
 export const baseURL = new URL(process.env.BETTER_AUTH_URL || 'http://127.0.0.1:3000').origin
+export const adminEmail = (process.env.ADMIN_EMAIL ?? 'lovarajuk431902@gmail.com').trim().toLowerCase()
 export const secret = process.env.BETTER_AUTH_SECRET || (production ? '' : randomBytes(32).toString('hex'))
 export const driver = process.env.STORAGE_DRIVER || (production ? 'r2' : 'local')
 export const maxUpload = 150 * 1024 * 1024

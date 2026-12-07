@@ -4,8 +4,8 @@ import {collageTiles, videoLook} from '../../shared/video-effects.mjs';
 import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
 
 export type VideoEffectClip = { id: string; type: string; start: number; end: number };
-export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]}> =
-({clips, mask, sourceFps, ranges}) => {
+export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]; insert?: {fit: 'cover'|'contain'|'stretch';background?:string}}> =
+({clips, mask, sourceFps, ranges, insert}) => {
   let frame = useCurrentFrame();
   for (const [start, end] of ranges) {
     if (frame < end - start) { frame += start; break; }
@@ -17,18 +17,23 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const file = 'effects-frames/' + String(picture).padStart(6, '0') + (mask ? '.png' : '.jpg');
   const image = staticFile(file);
   const decor = look.decor;
-  return <AbsoluteFill style={{background:look.background}}>
-    <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
-      <Img key={picture} src={image} style={{
-        width:'100%',height:'100%',objectFit:'cover',...look.media,
-      }}/>
-    </div>
+  const treatment = <>
     {!mask && look.opacity > 0 && <AbsoluteFill style={{background:look.overlay,opacity:look.opacity}}/>}
     {!mask && look.grain && look.grain.opacity > 0 && <AbsoluteFill style={{
       ...look.grain, backgroundImage:`url("${staticFile('film-grain.png')}")`, mixBlendMode:'soft-light',
     }}/>}
     {!mask && look.bars > 0 && ['top','bottom'].map(edge =>
       <div key={edge} style={{position:'absolute',left:0,right:0,[edge]:0,height:look.bars*100+'%',background:'#080609'}}/>)}
+  </>;
+  const floating = insert && !insert.background;
+  return <AbsoluteFill style={{background:insert && insert.background!=='layout' ? insert.background : look.background}}>
+    <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
+      <Img key={picture} src={image} style={{
+        width:'100%',height:'100%',objectFit:look.layout || !insert ? 'cover' : insert.fit==='stretch' ? 'fill' : insert.fit,...look.media,
+      }}/>
+      {floating && treatment}
+    </div>
+    {!floating && treatment}
     {decor?.kind === 'quote' && <div style={{position:'absolute',left:'8%',top:'14%',width:'12%',height:'1%',background:'#e7d995',borderRadius:10,boxShadow:'0 0 8px #f5ef9b7d',opacity:decor.opacity}}/>}
     {decor?.kind === 'torn' && <svg viewBox="0 0 120 28" preserveAspectRatio="none"
       style={{position:'absolute',left:0,top:'42%',width:'100%',height:'16%',opacity:decor.opacity}}

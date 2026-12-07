@@ -82,7 +82,8 @@ const t0 = Date.now();
 const mask = Boolean(args['mask-video']);
 const outputFps = captions.video.fps;
 const sourceFps = Math.min(outputFps, Math.max(1, Math.ceil(Number(args['source-fps']) || outputFps)));
-const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, ranges:captions.effectRanges ?? []} : {captions, style, layer};
+const insert = args['insert-fit'] && {fit:args['insert-fit'],background:args['insert-background']};
+const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, ranges:captions.effectRanges ?? [], ...(insert && {insert})} : {captions, style, layer};
 let lastUpdate = 0;
 function report(progress) {
   if (!args.progress || (progress < 1 && Date.now() - lastUpdate < 750)) return;
@@ -119,7 +120,7 @@ if (videoEffects) {
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-progress', 'pipe:1', '-nostats',
     '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', rp(args['source-video']),
     '-map', '0:v:0', '-an', '-filter_threads', '2',
-    '-vf', `fps=${sourceFps}:start_time=0,tpad=stop_mode=clone:stop=${sourceFrames},scale=${width}:${height},setsar=1`,
+    '-vf', `fps=${sourceFps}:start_time=0,tpad=stop_mode=clone:stop=${sourceFrames},scale=${width}:${height}${insert?':force_original_aspect_ratio=decrease:force_divisible_by=2':''},setsar=1`,
     '-frames:v', String(sourceFrames), '-threads', '2', ...(mask ? ['-pix_fmt', 'gray'] : ['-q:v', '2']),
     '-start_number', '0', path.join(pictures, mask ? '%06d.png' : '%06d.jpg'),
   ], {maxBuffer:8*1024*1024});
@@ -157,12 +158,12 @@ try {
       composition,
       serveUrl,
       inputProps,
-      ...(videoEffects ? {codec:'h264', pixelFormat:'yuv420p', crf:17, x264Preset:'veryfast'}
-        : args['alpha-webm']
+      ...(args['alpha-webm']
         ? {codec: 'vp8', pixelFormat: 'yuva420p', videoBitrate: '8M'}
+        : videoEffects ? {codec:'h264', pixelFormat:'yuv420p', crf:17, x264Preset:'veryfast'}
         : {codec: 'prores', proResProfile: '4444', pixelFormat: 'yuva444p10le'}),
-      imageFormat: videoEffects && !mask ? 'jpeg' : 'png',
-      ...(videoEffects && !mask ? {jpegQuality:95} : {}),
+      imageFormat: videoEffects && !mask && !args['alpha-webm'] ? 'jpeg' : 'png',
+      ...(videoEffects && !mask && !args['alpha-webm'] ? {jpegQuality:95} : {}),
       muted: true,
       overwrite: true,
       outputLocation: out,

@@ -36,9 +36,11 @@
             <button id="transition-tab" data-view="transition" title="Transitions" aria-label="Transitions" aria-pressed="false"><span data-icon="sparkles"></span><span>Transitions</span></button>
             <button id="backdrop-tab" data-view="backdrop" title="Background" aria-label="Background" aria-pressed="false"><span data-icon="film"></span><span>Background</span></button>
             <span class="tools-group">Media</span>
+            <button id="video-clips-tab" data-view="video-clips" title="Video clips" aria-label="Video clips" aria-pressed="false"><span data-icon="film"></span><span>Video clips</span></button>
             <button id="effects-tab" data-view="effects" title="Effects" aria-label="Effects" aria-pressed="false"><span data-icon="sliders-horizontal"></span><span>Effects</span></button>
             <button id="overlays-tab" data-view="overlays" title="Overlays" aria-label="Overlays" aria-pressed="false"><span data-icon="layout-grid"></span><span>Overlays</span></button>
             <button id="sound-effects-tab" data-view="sound-effects" title="Sound Effects" aria-label="Sound Effects" aria-pressed="false"><span data-icon="audio-lines"></span><span>Sound Effects</span></button>
+            <button id="audio-mixer-tab" data-view="audio-mixer" title="Audio mixer" aria-label="Audio mixer" aria-pressed="false"><span data-icon="volume-2"></span><span>Audio mixer</span></button>
             <button id="thumbnail-tab" data-view="thumbnail" title="Thumbnail" aria-label="Thumbnail" aria-pressed="false"><span data-icon="film"></span><span>Thumbnail</span></button>
           </div>
         </aside>
@@ -80,6 +82,7 @@
               <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
               <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
               <div id="layout-decor" class="layout-decor" aria-hidden="true" hidden></div>
+              <div id="timeline-media-preview" class="timeline-media-preview"></div>
               <svg id="canvas-artwork" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
               <div id="animated-layer" class="animated-layer" tabindex="0" aria-label="Animated caption placement. Drag the text or use arrow keys." hidden></div>
               <div id="empty-frame" class="empty-frame"><span data-icon="upload"></span><button class="button secondary" id="upload">Upload video</button><small>MP4, MOV or WebM · Up to 150 MB</small></div>
@@ -95,7 +98,7 @@
               <button class="icon" title="Skip to end" aria-label="Skip to end" id="forward"><span data-icon="skip-forward"></span></button>
             </div>
             <span class="time"><strong id="playhead"></strong><span> / </span><span id="duration"></span></span>
-            <button class="icon" title="Mute or unmute" aria-label="Mute or unmute" id="mute"><span data-icon="volume-2"></span></button>
+            <button class="icon" title="Mute final audio" aria-label="Final audio mute" id="mute"><span data-icon="volume-2"></span></button>
           </div>
         </section>
 
@@ -108,7 +111,7 @@
             </div>
           </div>
           <div class="timeline-body">
-            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span><span>Overlays</span><span>Sound FX</span><span>Thumbnail</span><span>Backgrounds</span></div>
+            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span><span>Overlays</span><span>Sound FX</span><span>Thumbnail</span><span>Backgrounds</span><span>Clips</span><span>Music</span></div>
             <div id="timeline-scroll" class="timeline-scroll">
               <div id="timeline-track" class="timeline-track">
                 <div class="timeline-scale" id="timeline-scale"></div>
@@ -122,6 +125,8 @@
                 <div class="timeline-lane" id="timeline-sound-effects" aria-label="Sound effect clips"></div>
                 <div class="timeline-lane" id="timeline-thumbnail" aria-label="End thumbnail clip"></div>
                 <div class="timeline-lane" id="timeline-backgrounds" aria-label="Background clips"></div>
+                <div class="timeline-lane" id="timeline-video-clips" aria-label="Inserted video clips"></div>
+                <div class="timeline-lane" id="timeline-music" aria-label="Background music clips"></div>
               </div>
             </div>
           </div>

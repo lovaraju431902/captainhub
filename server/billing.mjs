@@ -23,10 +23,11 @@ function signed(secret,message,signature) {
   if (typeof signature!=='string' || !/^[a-f0-9]{64}$/i.test(signature)) return false
   return timingSafeEqual(createHmac('sha256',secret).update(message).digest(),Buffer.from(signature,'hex'))
 }
-export async function debitCredits(tx,userId,credits) {
-  if (!credits) return
-  const charged=await tx.user.updateMany({where:{id:userId,creditBalance:{gte:credits}},data:{creditBalance:{decrement:credits}}})
+export async function debitCredits(tx,req,credits) {
+  if (!credits || req.isAdmin) return 0
+  const charged=await tx.user.updateMany({where:{id:req.user.id,creditBalance:{gte:credits}},data:{creditBalance:{decrement:credits}}})
   if (!charged.count) throw new AppError(402,`This action needs ${credits} credits. Add credits from Billing.`)
+  return credits
 }
 export async function refundJobCredits(tx,id) {
   const job=await tx.job.findUnique({where:{id},include:{project:{select:{userId:true}}}})
@@ -55,9 +56,10 @@ export function installBilling(app) {
         select:{pack:true,credits:true,paidAt:true}}),
     ])
     const {name,email}=req.user
-    res.json({balance:remaining,checkoutReady,packs:creditPacks,account:{name,email},latestPack})
+    res.json({balance:remaining,unlimitedCredits:req.isAdmin,checkoutReady,packs:creditPacks,account:{name,email},latestPack})
   })
   app.post('/api/billing/orders',async(req,res)=>{
+    if (req.isAdmin) throw new AppError(409,'Your admin account already has unlimited credits.')
     if (!checkoutReady) throw new AppError(503,'Razorpay checkout is not configured.')
     const idOfPack=packId.parse(req.body?.pack)
     const pack=creditPacks.find(candidate=>candidate.id===idOfPack)

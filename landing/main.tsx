@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MotionConfig, motion } from 'framer-motion'
-import { ArrowDown, ArrowRight, ArrowUpRight, Captions, CircleAlert, Clapperboard, FileText, Film, Layers3, Languages, Sparkles, Upload, Volume2 } from 'lucide-react'
+import { MotionConfig, motion, useReducedMotion } from 'framer-motion'
+import { ArrowDown, ArrowUpRight, Captions, CircleAlert, Clapperboard, FileText, Film, Layers3, Languages, Menu, Sparkles, Upload, Volume2, X } from 'lucide-react'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -16,11 +16,20 @@ import { pricingCards, pricingFeatures } from '../shared/billing.mjs'
 import '../web/pricing.css'
 import './theme.css'
 import './page.css'
+import '../web/demo-footage.css'
+import { demoPoster, mountDemoFootage } from '../web/demo-footage.mjs'
+import { observePreview } from '../web/visible-previews.mjs'
 
 const studio = '/studio'
 const newReel = `${studio}?action=reel`
 const account = `${studio}?action=account`
-const navigation = [['Templates', '#templates'], ['Features', '#languages'], ['How it works', '#workflow'], ['Pricing','/billing'], ['FAQ', '#faq']]
+const navigation = [['Templates', '#templates'], ['Features', '#features'], ['How it works', '#workflow'], ['Pricing','#pricing'], ['FAQ', '#faq']]
+const reveal = { initial:{opacity:0,y:22}, whileInView:{opacity:1,y:0}, viewport:{once:true,amount:.12} } as const
+const heroLooks = [
+  {id:'editorial', name:'Editorial', photo:0, lead:'Make it', impact:'matter.'},
+  {id:'punch', name:'Punch', photo:1, lead:'Say it', impact:'louder.'},
+  {id:'sticker', name:'Sticker', photo:2, lead:'Wait for', impact:'the payoff.'},
+]
 const steps = [
   { Icon:Upload, title:'Drop in a clip', text:'Start with a reel, a podcast moment, or footage from your camera roll.' },
   { Icon:Captions, title:'Make it yours', text:'Generate captions, then switch styles, move the text, and pin a sound to the words.' },
@@ -70,21 +79,72 @@ function UploadCard() {
           onDragOver={event => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setDragging(true) } }}
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }}
           onDrop={event => { event.preventDefault(); setDragging(false); void choose(event.dataTransfer.files[0]) }}>
-          <div className="upload-icon" aria-hidden="true"><span><Film size={19}/></span><span><Captions size={20}/></span></div>
-          <strong>Drop your video here</strong>
+          <span className="upload-icon" aria-hidden="true"><Upload size={21}/></span>
+          <div className="upload-details"><strong>Drop your video here</strong><FieldDescription>MP4, MOV, M4V, WebM, MKV · Up to 150 MB</FieldDescription></div>
           <input ref={input} className="sr-only" type="file" tabIndex={-1} aria-label="Choose a video file" aria-invalid={!!error}
             accept=".mp4,.mov,.m4v,.webm,.mkv" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void choose(file) }}/>
-          <Button disabled={busy} onClick={() => input.current?.click()}><Upload data-icon="inline-start"/>{busy ? 'Opening editor…' : 'Choose a video'}</Button>
-          <FieldDescription>MP4, MOV, M4V, WebM, MKV · Up to 150 MB</FieldDescription>
+          <Button disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Opening editor…' : 'Choose a video'}<ArrowUpRight data-icon="inline-end"/></Button>
         </div>
       </Field></FieldGroup>
       {error && <Alert variant="destructive" role="alert" className="mt-3"><CircleAlert/><AlertDescription>{error}{handoffBlocked && <a className="underline" href={newReel}>Choose it in the editor</a>}</AlertDescription></Alert>}
       <div className="upload-links">
-        <a href="#templates"><span className="upload-thumbnail" aria-hidden="true"/>Browse styles <ArrowDown size={14}/></a>
-        <a href="#exports">MP4 &amp; SRT exports <ArrowRight size={14}/></a>
+        <a href="#templates">Browse caption styles <ArrowDown size={14}/></a>
+        <span>10 credits with a new account</span>
       </div>
     </CardContent>
   </Card>
+}
+
+function HeroShowcase() {
+  const [selected, setSelected] = useState(heroLooks[0].id)
+  const stage=useRef<HTMLDivElement>(null)
+  const reducedMotion = useReducedMotion()
+  useEffect(()=>{
+    const host=stage.current?.querySelector<HTMLElement>('.showcase-stage:not([hidden]) .demo-footage')
+    if(!host || reducedMotion)return
+    let stop: (()=>void)|undefined
+    const unobserve=observePreview(host,visible=>{
+      if(visible)stop ??= mountDemoFootage(host,Number(host.dataset.demoId))
+      else {stop?.();stop=undefined}
+    })
+    return ()=>{unobserve();stop?.()}
+  },[selected,reducedMotion])
+  return <motion.div className="hero-showcase" initial={{opacity:0,y:18}} animate={{opacity:1,y:0}} transition={{delay:.12}}>
+    <div ref={stage}>
+    <Tabs className="showcase-tabs" value={selected} onValueChange={setSelected}>
+      <div className="showcase-header"><span><Captions size={15}/> Style preview</span><span>9:16</span></div>
+      {heroLooks.map((look, index) => <TabsContent key={look.id} value={look.id} className="showcase-stage">
+        <div className="showcase-side look-photo" style={{backgroundImage:`url(${demoPoster(heroLooks[(index+1)%heroLooks.length].photo)})`}} aria-hidden="true"/>
+        <div className="showcase-side look-photo" style={{backgroundImage:`url(${demoPoster(heroLooks[(index+2)%heroLooks.length].photo)})`}} aria-hidden="true"/>
+        <motion.div className="showcase-reel" data-look={look.id} initial={reducedMotion ? false : {opacity:0,scale:.98}} animate={{opacity:1,scale:1}}>
+          <div className="demo-footage" data-demo-id={look.photo} aria-hidden="true"><img alt="" src={demoPoster(look.photo)}/><canvas data-demo-base/></div>
+          <motion.p initial={reducedMotion ? false : {opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{delay:.1}}>
+            {look.lead}<strong>{look.impact}</strong>
+          </motion.p>
+        </motion.div>
+      </TabsContent>)}
+      <div className="showcase-controls">
+        <TabsList aria-label="Try a caption style">{heroLooks.map(look => <TabsTrigger value={look.id} key={look.id}>{look.name}</TabsTrigger>)}</TabsList>
+        <a href={studio + '?template=' + selected} aria-label="Use this caption style" title="Use this style"><ArrowUpRight size={17}/></a>
+      </div>
+    </Tabs>
+    </div>
+  </motion.div>
+}
+
+function EditorFeatures() {
+  return <motion.section id="features" className="shell section-pad" aria-labelledby="features-title" {...reveal}>
+    <div className="feature-board">
+      <div className="section-heading"><div><p className="eyebrow">The caption editor</p><h2 id="features-title">Make the edit<br/> <em>feel like yours.</em></h2></div>
+        <p>Change the look, timing, and placement of any line right in the video preview.</p>
+      </div>
+      <div className="feature-strip" aria-label="Editor features">
+        <div><Sparkles size={20}/><strong>Transitions for each caption</strong><span>Preview entrances and exits before applying them.</span></div>
+        <div><Volume2 size={20}/><strong>Sound that follows the words</strong><span>Sync sound effects to captions, words, or highlights.</span></div>
+        <div><Layers3 size={20}/><strong>Text behind the subject</strong><span>Layer key words behind the person on screen.</span></div>
+      </div>
+    </div>
+  </motion.section>
 }
 
 function CaptionFeatures() {
@@ -106,7 +166,7 @@ function CaptionFeatures() {
         </TabsContent>)}
       </Tabs>
     </motion.section>
-    <section id="exports" className="shell section-pad export-feature" aria-labelledby="exports-title">
+    <motion.section id="exports" className="shell section-pad export-feature" aria-labelledby="exports-title" {...reveal}>
       <div className="section-heading"><div><p className="eyebrow"><Film size={15}/> Download options</p><h2 id="exports-title">Ready to <em>post.</em></h2></div></div>
       <div className="export-cards">
         <Card className="export-card export-video gap-0"><CardHeader><div className="step-icon"><Film size={20}/></div>
@@ -116,12 +176,13 @@ function CaptionFeatures() {
           <CardTitle>Timed subtitles</CardTitle><CardDescription>Take an SRT file into another editor or upload it as a subtitle track.</CardDescription>
         </CardHeader><CardContent className="format-list"><Badge variant="secondary">SRT</Badge></CardContent></Card>
       </div>
-    </section>
+    </motion.section>
   </>
 }
 
 function Landing() {
   const [signedIn, setSignedIn] = useState(false)
+  const [menuOpen,setMenuOpen] = useState(false)
   useEffect(() => {
     const request = new AbortController()
     fetch('/api/auth/get-session', { signal: request.signal }).then(response => response.json())
@@ -129,48 +190,44 @@ function Landing() {
     return () => request.abort()
   }, [])
   return <MotionConfig reducedMotion="user" transition={{ duration:.55, ease:[.22,1,.36,1] }}>
-    <header className="shell landing-nav">
+    <header className="shell landing-nav" onKeyDown={event => { if (event.key === 'Escape' && menuOpen) { setMenuOpen(false); document.getElementById('landing-menu-toggle')?.focus() } }}>
       <Wordmark/>
-      <nav aria-label="Main navigation">{navigation.map(([label,href]) => <a key={label} href={href}>{label}</a>)}</nav>
-      <Button variant="outline" size="sm" asChild><a href={signedIn ? '/projects' : account}>{signedIn ? 'My projects' : 'Sign in'} <ArrowUpRight data-icon="inline-end"/></a></Button>
+      <nav id="landing-links" aria-label="Main navigation" data-open={menuOpen}>{navigation.map(([label,href]) => <a key={label} href={href} onClick={()=>setMenuOpen(false)}>{label}</a>)}</nav>
+      <div className="landing-actions">
+        <Button variant="outline" asChild><a href={signedIn ? '/projects' : account}>{signedIn ? 'My projects' : 'Sign in'} <ArrowUpRight data-icon="inline-end"/></a></Button>
+        <Button id="landing-menu-toggle" variant="outline" size="icon" type="button" aria-controls="landing-links" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close menu' : 'Open menu'} onClick={()=>setMenuOpen(!menuOpen)}>{menuOpen ? <X/> : <Menu/>}</Button>
+      </div>
     </header>
     <main>
       <section className="hero-panel" aria-labelledby="hero-title">
         <div className="hero-inner shell">
-          <motion.div className="hero-copy" initial={{ opacity:0,y:12 }} animate={{ opacity:1,y:0 }}>
-            <Badge variant="secondary"><Sparkles data-icon="inline-start"/> AI caption maker</Badge>
-            <h1 id="hero-title">Give every word <em>a little spark.</em></h1>
-            <p>Turn your clips into captioned reels with a style of their own.</p>
-          </motion.div>
-          <motion.div className="uploader-stack" initial={{ opacity:0, y:14 }} animate={{ opacity:1, y:0 }} transition={{ delay:.08 }}>
-            <div className="hero-style hero-style-pink" aria-hidden="true"><div/><span>say it <b>louder.</b></span></div>
-            <div className="hero-style hero-style-mint" aria-hidden="true"><div/><span>stay a little <b>longer.</b></span></div>
+          <motion.div className="hero-copy" initial={{ opacity:0,y:16 }} animate={{ opacity:1,y:0 }}>
+            <p className="eyebrow">The caption studio for short-form video</p>
+            <h1 id="hero-title">Make every<br className="hero-break"/> word <em>land.</em></h1>
+            <p className="hero-description">Go from raw footage to a captioned reel. Pick a style, edit every word, and export when it feels right.</p>
             <UploadCard/>
           </motion.div>
+          <HeroShowcase/>
         </div>
       </section>
       <TemplateGallery/>
+      <EditorFeatures/>
+      <CaptionFeatures/>
       <motion.section id="workflow" className="shell section-pad workflow" initial={{ opacity:0,y:18 }} whileInView={{opacity:1,y:0}} viewport={{ once:true, amount:.18 }}>
         <div className="section-heading"><div><p className="eyebrow"><Clapperboard size={15}/> How it works</p><h2>Clip to <em>captioned.</em></h2></div></div>
         <div className="steps">{steps.map(({Icon,title,text}) => <Card key={title} className="gap-0"><CardHeader><div className="step-icon"><Icon size={20}/></div><CardTitle>{title}</CardTitle><CardDescription>{text}</CardDescription></CardHeader></Card>)}</div>
       </motion.section>
-      <section className="shell feature-strip" aria-label="Editor features">
-        <div><Sparkles size={20}/><strong>Transitions for every caption</strong><span>Preview entrances and exits before applying them.</span></div>
-        <div><Volume2 size={20}/><strong>Sound that follows the words</strong><span>20 sounds with caption, word, and highlight timing.</span></div>
-        <div><Layers3 size={20}/><strong>Text behind the subject</strong><span>Bring depth to selected styles.</span></div>
-      </section>
-      <CaptionFeatures/>
-      <motion.section id="faq" className="shell section-pad faq" initial={{ opacity:0,y:18 }} whileInView={{opacity:1,y:0}} viewport={{ once:true, amount:.15 }}>
-        <div><p className="eyebrow">FAQ</p><h2>A few <em>answers.</em></h2></div>
-        <Accordion type="single" collapsible>{faqs.map(([question, answer]) => <AccordionItem key={question} value={question}><AccordionTrigger>{question}</AccordionTrigger><AccordionContent>{answer}</AccordionContent></AccordionItem>)}</Accordion>
-      </motion.section>
-      <section className="shell pricing-section"><h2>Pricing</h2><p>Start with 10 free credits, then top up whenever you need more.</p><div className="pricing-grid">{pricingCards.map(pack=><article className="price-card" data-plan={pack.id} key={pack.id}>
+      <motion.section id="pricing" className="shell pricing-section" aria-labelledby="pricing-title" {...reveal}><h2 id="pricing-title">Pricing</h2><p>Start with 10 free credits, then top up whenever you need more.</p><div className="pricing-grid">{pricingCards.map(pack=><article className="price-card" data-plan={pack.id} key={pack.id}>
         <span className="price-icon" aria-hidden="true">{pack.name[0]}</span>{pack.id==='creator' && <span className="price-badge">Best for creators</span>}
         <h3>{pack.name}</h3><p>{pack.description}</p><strong>₹{pack.amount/100}</strong><small>{pack.credits} credits · {pack.amount?'one-time pack':'new account'}</small>
         <ul className="price-features">{pricingFeatures(pack).map(feature=><li key={feature}>{feature}</li>)}</ul>
         <a className="price-action" href={pack.amount?'/billing?pack='+pack.id:account}>{pack.amount?'Buy credits':'Start free'}</a>
-      </article>)}</div></section>
-      <section className="shell final-cta"><div><h2>Ready to roll?</h2><p>Turn your next clip into a captioned reel.</p></div><Button variant="secondary" asChild><a href={newReel}>Start a reel <ArrowUpRight data-icon="inline-end"/></a></Button></section>
+      </article>)}</div></motion.section>
+      <motion.section id="faq" className="shell section-pad faq" {...reveal}>
+        <div><p className="eyebrow">FAQ</p><h2>A few <em>answers.</em></h2></div>
+        <Accordion type="single" collapsible>{faqs.map(([question, answer]) => <AccordionItem key={question} value={question}><AccordionTrigger>{question}</AccordionTrigger><AccordionContent>{answer}</AccordionContent></AccordionItem>)}</Accordion>
+      </motion.section>
+      <motion.section className="shell final-cta" {...reveal}><div><h2>Ready to roll?</h2><p>Start with a clip from your camera roll.</p></div><Button variant="secondary" asChild><a href={newReel}>Start a reel <ArrowUpRight data-icon="inline-end"/></a></Button></motion.section>
     </main>
     <footer className="shell landing-footer"><Wordmark/><nav aria-label="Footer navigation">{navigation.map(([label,href]) => <a key={label} href={href}>{label}</a>)}<a href={studio}>Editor</a></nav><small>© {new Date().getFullYear()} CaptainHub</small></footer>
   </MotionConfig>

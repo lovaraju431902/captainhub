@@ -40,7 +40,8 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
       const sheen = (since % f30(46, f.fps)) / f30(30, f.fps);
       const gleamX = line.left + (sheen * 1.44 - .24) * line.w;
       const gleamWidth = Math.max(1, first.fs * .32);
-      const transform = (x || stretch !== 1 || row.angle || row.shear) ? `translate(${x} 0) translate(${cx} ${cy}) rotate(${row.angle ?? 0}) skewX(${row.shear ?? 0}) scale(${stretch} 1) translate(${-cx} ${-cy})` : undefined;
+      const anchor = row.anchorY==null ? 0 : f.H*row.anchorY/100-cy;
+      const transform = (x || anchor || stretch !== 1 || row.angle || row.shear) ? `translate(${x} ${anchor}) translate(${cx} ${cy}) rotate(${row.angle ?? 0}) skewX(${row.shear ?? 0}) scale(${stretch} 1) translate(${-cx} ${-cy})` : undefined;
       const depth = Math.max(1, first.fs * (row.depthScale ?? .092));
       const depthSteps = row.depthScale ? [1,.85,.7,.55,.4,.25,.1] : [1,.66,.33];
       const fringeOffset = first.fs * (.026 + .11 * (1 - enter));

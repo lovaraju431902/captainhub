@@ -1,9 +1,12 @@
 import './style.css'
 import './workspace.css'
+import './demo-footage.css'
+import { demoCaptionRows, demoCaptionTime, demoDuration, demoPoster, mountDemoFootage } from './demo-footage.mjs'
 import { observePreview } from './visible-previews.mjs'
 import { setupBackgroundPanel } from './background-panel.mjs'
 import { setupTimedOverlays } from './timed-overlays.mjs'
 import { setupThumbnail } from './thumbnail.mjs'
+import { setupTimelineMedia } from './timeline-media.mjs'
 import { localFont, localImage } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
@@ -18,10 +21,12 @@ import { regionalFamily, regionalLanguages, regionalPresets, regionalSample } fr
 import { hasMotion } from '../shared/caption-transitions.mjs'
 import { projectIdFromLocation, projectPagePath } from '../shared/project-route.mjs'
 import { stageReel, takeStagedReel } from '../shared/reel-handoff.mjs'
-import { googleSignIn } from './google-sign-in.mjs'
+import { googleReturnPath, googleSignIn } from './google-sign-in.mjs'
 import templateArtBounds from './template-art-bounds.json'
 import { captionRenderFps } from '../shared/caption-settle.mjs'
 import { setupCaptionSounds } from './caption-sounds.mjs'
+import { audioChannels, audioGain } from '../shared/audio-mix.mjs'
+import { audioControl, paintAudioControl } from './audio-controls.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { jobCredits } from '../shared/billing.mjs'
 
@@ -91,9 +96,15 @@ railToggle.onclick = () => {
 const captionSounds = setupCaptionSounds({
   video, panel: $('inspector-content'), project: () => state.project, track, change,
   lane:$('timeline-sound-effects'),duration,seek,time:()=>state.playingMs,
+  audioTools:()=>timelineMedia.soundTabs('sfx'),
   openEffects:()=>{state.view='sound-effects';renderInspector()},
   repaint: () => { paintPlayback(); advanceAnimation() }, locked, notice, icon, escape:esc,
 })
+const mediaView = () => ({'video-clips':'video','background-music':'music','sound-effects':'sfx'})[state.view]
+const timelineMedia = setupTimelineMedia({project:()=>state.project,video,panel:$('inspector-content'),layer:$('timeline-media-preview'),
+  lanes:{video:$('timeline-video-clips'),music:$('timeline-music')},api,time:()=>state.playingMs,duration,seek,change,
+  open:kind=>{state.view={video:'video-clips',music:'background-music',sfx:'sound-effects'}[kind];renderInspector();paintPlayback()},
+  current:mediaView,notice,locked,icon,escape:esc,available:()=>Boolean(state.config?.timelineMedia)})
 const transitions = setupCaptionTransitions({
   panel:$('inspector-content'),selected,captionList:() => track().cues,
   trackKey:() => (state.project.id ?? 'workspace') + ':' + state.trackId,locked,change,escape:esc,
@@ -146,10 +157,12 @@ function updateLock() {
   $('cue-list').inert = locked()
   $('template-panel').inert = locked()
 }
-function change() {
-  animationInput = undefined
-  captionSounds.invalidate()
-  updateGenerationButton()
+function change({audioOnly=false}={}) {
+  if (!audioOnly) {
+    animationInput = undefined
+    captionSounds.invalidate()
+    updateGenerationButton()
+  }
   if (!state.project.id) return
   state.dirty = true
   status('Saving…', 'clock')
@@ -195,7 +208,6 @@ function setProject(project, trackId, { preserveMedia = false, preserveUrl = fal
     video.pause()
     if (project.hasMedia) video.src = apiRoot() + '/media'
     else { video.removeAttribute('src'); video.load() }
-    video.muted = false
     if (!preserveUrl) {
       const page = project.id ? projectPagePath(state.user.name, project.id) : '/studio'
       history.replaceState(null, '', page + location.search)
@@ -234,7 +246,6 @@ function render() {
   const gcd = (a, b) => b ? gcd(b, a % b) : a
   const divisor = gcd(width, height)
   $('ratio').textContent = divisor > 7 ? width / divisor + ':' + height / divisor : width + ' × ' + height
-  $('mute').innerHTML = icon(video.muted ? 'volume-x' : 'volume-2')
   $('track').innerHTML = state.project.document.tracks.map(item => '<option value="' + esc(item.id) + '">' + esc(item.label) + '</option>').join('')
   $('track').value = state.trackId
   renderCues()
@@ -275,6 +286,7 @@ function renderCues() {
   captionSounds.renderLane()
   thumbnail.renderLane()
   backgrounds.renderLane()
+  timelineMedia.renderLanes()
 }
 async function loadWaveform(project) {
   $('waveform-path').removeAttribute('d')
@@ -312,7 +324,8 @@ async function prepareForeground(entry) {
   try {
     let job = entry.approved ? await api(url + '/foreground', 'POST', {}) : await api(url+'/foreground')
     if(!job){
-      entry.message='Foreground detection uses '+jobCredits('foreground',state.project.durationMs)+' credits.'
+      entry.message=state.user?.unlimitedCredits ? 'Foreground detection is included in your admin access.'
+        : 'Foreground detection uses '+jobCredits('foreground',state.project.durationMs)+' credits.'
       entry.retry=true
       if(foregroundState===entry)paintPlayback()
       return
@@ -349,7 +362,8 @@ function foregroundSource(enabled) {
   return url || ''
 }
 $('foreground-retry').onclick = () => {
-  if(locked()||!state.project.id||!confirm('Run foreground detection for '+jobCredits('foreground',state.project.durationMs)+' credits?'))return
+  if(locked()||!state.project.id||!confirm(state.user?.unlimitedCredits ? 'Run foreground detection?'
+    : 'Run foreground detection for '+jobCredits('foreground',state.project.durationMs)+' credits?'))return
   foregroundState={id:state.project.id,approved:true,message:'Preparing the foreground…'}
   void prepareForeground(foregroundState)
   paintPlayback()
@@ -359,6 +373,8 @@ function paintPlayback() {
   thumbnail.paint(ms)
   effects.paint(ms)
   backgrounds.paint(ms)
+  paintMainAudio()
+  timelineMedia.paint(ms)
   overlays.paint()
   captionSounds.tick(ms)
   const total = duration()
@@ -389,10 +405,10 @@ function paintCaption(total = duration()) {
   const cue = video.paused ? selected() : null
   const active = transitionPreview?.cue ?? (cue && ms >= cue.start && ms < cue.end ? cue :
     track().cues.find(item => ms >= item.start && ms < item.end))
-  const style = state.project.document.style
-  const animated = Boolean(transitionPreview) || usesAnimatedStyle(style,track().cues)
-  const activeStyle = captionStyleFor(style,active)
-  const depth = Boolean(active && usesForeground(activeStyle))
+  const trackStyle = state.project.document.style
+  const animated = Boolean(transitionPreview) || usesAnimatedStyle(trackStyle,track().cues)
+  const style = captionStyleFor(trackStyle,active)
+  const depth = Boolean(active && !style.hidden && usesForeground(style))
   const maskUrl = foregroundSource(depth)
   const showBehind = foreground.update(depth && active ? maskUrl : '', ms)
   overlay.dataset.cue = active?.id || ''
@@ -443,7 +459,7 @@ function paintCaption(total = duration()) {
   overlay.style.fontSize = 'calc(' + captionSize(style, state.project) + ' * var(--frame-unit))'
   overlay.style.background = (style.background ? style.background === 'solid' : style.box) ? style.backdrop : 'transparent'
   overlay.classList.toggle('boxed', style.box)
-  const words = captionWords(active, activeStyle)
+  const words = captionWords(active, style)
   overlay.innerHTML = words.map((word, index) => (index === 0 ? '' : word.line === words[index - 1].line ? ' ' : '<br>') +
     '<span dir="auto" style="color:' + (word.color || (word.emphasis ? style.highlight : style.color)) + '">' + esc(style.caseMode ? word.text : captionCase(word.text, style)) + '</span>').join('')
 }
@@ -519,7 +535,7 @@ function advanceAnimation() {
     animationFrame = undefined
     if (video.paused || video.ended) return
     const sound = state.project.document.captionSound
-    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.canvas?.background || state.project.document.canvas?.backgrounds?.length || state.project.document.canvas?.overlays?.length || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume) || state.project.document.soundEffects?.length) {
+    if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.canvas?.background || state.project.document.canvas?.backgrounds?.length || state.project.document.canvas?.overlays?.length || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume) || state.project.document.soundEffects?.length || state.project.document.timelineMedia?.length) {
       state.playingMs = Math.min(state.project.document.thumbnail?state.project.durationMs-1:Infinity,Math.round(video.currentTime * 1000))
       paintPlayback()
       advanceAnimation()
@@ -529,7 +545,52 @@ function advanceAnimation() {
 $('play').onclick = pausePlay
 $('rewind').onclick = () => seek(0)
 $('forward').onclick = () => seek(duration())
-$('mute').onclick = () => { video.muted = !video.muted; $('mute').innerHTML = icon(video.muted ? 'volume-x' : 'volume-2') }
+const mixPanel = $('inspector-content')
+function paintMainAudio() {
+  const mix = state.project.document.audioMix
+  const gain = audioGain(mix?.original)*audioGain(mix?.master)
+  if (video.volume !== gain) video.volume = gain
+  if (video.muted !== (gain===0)) video.muted = gain===0
+  const button = $('mute')
+  const muted = Boolean(mix?.master?.muted)
+  if (button.getAttribute('aria-pressed') !== String(muted)) {
+    button.setAttribute('aria-pressed',String(muted))
+    button.title = muted ? 'Unmute final audio' : 'Mute final audio'
+    button.innerHTML = icon(muted ? 'volume-x' : 'volume-2')
+  }
+}
+function setMix(channel, patch) {
+  const doc = state.project.document
+  doc.audioMix ??= {}
+  doc.audioMix[channel] = {...doc.audioMix[channel],...patch}
+  paintPlayback()
+}
+function renderAudioMixer() {
+  const mix=state.project.document.audioMix
+  mixPanel.innerHTML='<div class="audio-mixer"><p>Set the levels for preview and export. Select a timeline clip to adjust it individually.</p>'+
+    audioChannels.map(([id,label])=>audioControl('mix-'+id,label,mix?.[id],icon)).join('')+'</div>'
+}
+$('mute').onclick=()=>toggleMix('master')
+function toggleMix(channel) {
+  if (locked()) return
+  setMix(channel,{muted:!state.project.document.audioMix?.[channel]?.muted})
+  change({audioOnly:true})
+  if (state.view==='audio-mixer') {
+    renderAudioMixer()
+    mixPanel.querySelector('[data-audio-mute="mix-'+channel+'"]').focus({preventScroll:true})
+  }
+}
+mixPanel.addEventListener('click',event=>{
+  const key=event.target.closest('[data-audio-mute^="mix-"]')?.dataset.audioMute
+  if (key) toggleMix(key.slice(4))
+})
+mixPanel.addEventListener('input',event=>{
+  const input=event.target
+  if (!input.dataset.audioVolume?.startsWith('mix-') || locked()) return
+  setMix(input.dataset.audioVolume.slice(4),{volume:input.valueAsNumber})
+  paintAudioControl(input)
+  change({audioOnly:true})
+})
 $('seek').oninput = event => seek(Number(event.target.value))
 function seekTimeline(event) {
   const bounds = $('timeline-track').getBoundingClientRect()
@@ -669,18 +730,29 @@ regionalPicker.innerHTML = regionalLanguages.map(([code,name]) => '<option value
 const previewLanguage = () => regionalLanguages.find(([code]) => code === regionalPicker.value) || regionalLanguages[0]
 const previewRegion = (id, language) => regionalSample(language,regionalPresets[id])
 const depthExamples = {
-  'silk-rise': { photo:3, title:'Story', line:'Tell your own' },
-  'neon-drift': { photo:4, title:'CREATE', line:'Make room to' },
-  'silver-arc': { photo:2, title:'VOICE', line:'Find your own' },
-  'gold-wipe': { photo:5, title:'HOME', line:'Let’s find your' },
-  'echo-drop': { photo:0, title:'AHEAD', line:'Keep moving' },
+  'silk-rise': { demo:0, title:'Story', line:'Tell your own',color:'#ffc9bb' },
+  'neon-drift': { demo:1, title:'CREATE', line:'Make room to',color:'#d9ff66' },
+  'silver-arc': { demo:2, title:'VOICE', line:'Find your own',color:'#dceaff' },
+  'gold-wipe': { demo:0, title:'HOME', line:'Let’s find your',color:'#ffd577' },
+  'echo-drop': { demo:1, title:'AHEAD', line:'Keep moving',color:'#d4b4ff' },
 }
-function depthArtwork(preset) {
-  const { photo, title, line } = depthExamples[preset.id]
-  return '<span class="depth-art depth-' + preset.id + '" data-portrait="' + photo + '">' +
-    '<span class="depth-photo"></span><strong class="depth-headline">' + esc(title) + '</strong>' +
-    '<span class="depth-behind template-animation"></span><span class="depth-person"></span>' +
-    '<span class="depth-line">' + esc(line) + '</span><span class="depth-front template-animation"></span></span>'
+function demoArtwork(preset) {
+  const legacy=depthExamples[preset.id]
+  const demo=preset.demo??legacy.demo
+  const depth=usesForeground(preset.style)
+  const rows=legacy ? [
+    {text:legacy.title,behind:true,style:{top:'33%',fontSize:'27cqw',color:legacy.color}},
+    {text:legacy.line,style:{top:'66%',fontSize:'9cqw',color:'#fffdf5'}},
+  ] : demoCaptionRows(preset)
+  const staticRows=behind=>rows.filter(row=>Boolean(row.behind)===behind).map(row=>{
+    const css=Object.entries(row.style).map(([key,value])=>key.replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase())+':'+value).join(';')
+    return '<span class="demo-caption-row" data-serif="'+Boolean(row.serif)+'" data-gradient="'+Boolean(row.gradient)+'" style="'+esc(css)+'">'+esc(row.text)+'</span>'
+  }).join('')
+  return '<span class="demo-footage" data-demo-id="'+demo+'"><img alt="" loading="lazy" decoding="async" src="'+demoPoster(demo)+'">'+
+    '<canvas data-demo-base></canvas>'+(depth?'<span class="demo-layer demo-behind demo-static">'+staticRows(true)+'</span>'+
+    '<span class="demo-layer demo-behind demo-animation depth-behind"></span><img class="demo-subject" alt="" loading="lazy" decoding="async" src="'+
+    demoPoster(demo,true)+'"><canvas data-demo-subject></canvas>':'')+
+    '<span class="demo-layer demo-front demo-static">'+staticRows(false)+'</span><span class="demo-layer demo-front demo-animation depth-front"></span></span>'
 }
 function regionalCard(id, language) {
   const lines = previewRegion(id,language)
@@ -710,6 +782,8 @@ function stopTemplate(card) {
   cardAnimations.delete(card)
   cancelAnimationFrame(previous.frame)
   previous.players?.forEach(player => player.destroy())
+  previous.stopFootage?.()
+  if(previous.footage)delete previous.footage.dataset.captionReady
   previous.card.classList.remove('playing-template')
 }
 function cancelCardAnimation() {
@@ -756,7 +830,7 @@ function renderTemplates() {
     const isSelected = !style.hidden && (id === 'clean' ? !style.preset && !style.referenceDesign : style.preset === id)
     const regional = preset.group === 'Regional'
     const animation = '<span class="template-animation"></span>'
-    const sample = depthExamples[id] ? depthArtwork(preset) : regional ? regionalCard(id, language) + animation : id === 'clean'
+    const sample = preset.demo!==undefined || depthExamples[id] ? demoArtwork(preset) : regional ? regionalCard(id, language) + animation : id === 'clean'
       ? '<span class="clean-sample">The little <b>things.</b></span>' + animation : templateArtwork(preset, animation)
     return '<button type="button" class="template-card" data-preset="' + id + '" aria-pressed="' + isSelected + '" title="' + esc(description) + '"><span class="template-art" aria-hidden="true">' + sample + '</span><span class="template-name">' + esc(label + (regional ? ' ' + language[1] : '')) + '</span></button>'
   }).join('') : '<div class="blank">No styles match your search.</div>'
@@ -768,18 +842,21 @@ function animateTemplate(card, personal) {
   const preset = personal ? {id:'personal',style:personal.style,sample:personal.style.referenceDesign?.sample || 'Make it yours.'} : styleById.get(card?.dataset.preset)
   if (!preset || cardAnimations.has(card)) return
   const active = {card}
+  active.footage=card.querySelector('.demo-footage')
+  if(active.footage)active.stopFootage=mountDemoFootage(active.footage,Number(active.footage.dataset.demoId))
   cardAnimations.set(card, active)
   import('./animated-preview.tsx').then(({ mountAnimatedPreview }) => {
     if (cardAnimations.get(card) !== active) return
-    const depth = depthExamples[preset.id]
-    const dimensions = depth ? { ...clipDimensions, width:360, height:540 } : clipDimensions
-    const sample = depth ? depth.line + ' ' + depth.title : preset.group === 'Regional' ? previewRegion(preset.id,previewLanguage()).join('\n') : preset.sample
+    const depth = active.footage && usesForeground(preset.style)
+    const legacy = depthExamples[preset.id]
+    const dimensions = active.footage ? { ...clipDimensions, width:288,height:512,durationMs:demoDuration } : clipDimensions
+    const sample = legacy ? legacy.line + ' ' + legacy.title : preset.group === 'Regional' ? previewRegion(preset.id,previewLanguage()).join('\n') : preset.sample
     const example = sample ? makeCue(sample,0,dimensions.durationMs) : templateCue
-    if (depth) example.words.at(-1).marked = true
+    if (legacy) example.words.at(-1).marked = true
     const cue = personal || ['Hook Collection', 'Regional', 'Lyrics', 'Real Estate', 'Shine', 'Behind objects'].includes(preset.group) || preset.id === 'clean'
-      ? { ...example, positionOverride: true, y: depth ? 62 : 50 } : example
+      ? { ...example, positionOverride: true, y: 50 } : example
     const animation = compositionFor([cue], preset.style, dimensions)
-    const layers = depth ? [['.depth-behind','behind'],['.depth-front','front']] : [['.template-animation','all']]
+    const layers = depth ? [['.depth-behind','behind'],['.depth-front','front']] : [[active.footage?'.depth-front':'.template-animation','all']]
     const inputs = layers.map(([,layer]) => ({...animation,layer}))
     // Style SVGs have reusable mask IDs. A thumbnail must not resolve masks from the main preview.
     let ready = 0
@@ -787,13 +864,18 @@ function animateTemplate(card, personal) {
       const element = card.querySelector(selector)
       const host = element.shadowRoot || element.attachShadow({mode:'open'})
       return mountAnimatedPreview(host, () => stopTemplate(card), () => {
-        if (++ready === layers.length) card.classList.add('playing-template')
+        if (++ready === layers.length) {
+          card.classList.add('playing-template')
+          if(active.footage)active.footage.dataset.captionReady='true'
+        }
       })
     })
     const start = performance.now()
     const next = now => {
       if (cardAnimations.get(card) !== active) return
-      active.players.forEach((player, index) => player.update(inputs[index], (Math.floor((now-start)*.015)/.015) % dimensions.durationMs))
+      const elapsed=Math.floor((now-start)*.015)/.015
+      const time=active.footage ? demoCaptionTime(elapsed) : elapsed % dimensions.durationMs
+      active.players.forEach((player, index) => player.update(inputs[index],time))
       active.frame = requestAnimationFrame(next)
     }
     active.frame = requestAnimationFrame(next)
@@ -848,6 +930,7 @@ $('create-image-template').onclick = () => { if (!locked()) showImageTemplateDia
 function applyPreset(id) {
   const preset = styleById.get(id)
   if (!preset) return
+  for (const cue of track().cues) delete cue.template
   const previous = state.project.document.style
   state.project.document.style = { ...structuredClone(preset.style), transition: previous.transition, motion: previous.motion, background: previous.background, scale: previous.scale }
   if (previous.uploadedFont) state.project.document.style.uploadedFont = previous.uploadedFont
@@ -885,6 +968,7 @@ function applyPersonalTemplate(template) {
   const library = [...new Map([...(previous.uploadedFonts ?? []),...(template.style.uploadedFonts ?? [])].map(font=>[font.id,font])).values()]
   const style = styleSchema.safeParse({...template.style,uploadedFont:template.style.uploadedFont ?? previous.uploadedFont,uploadedFonts:library})
   if (!style.success) return notice('This template would exceed the project font library limit.')
+  for (const cue of track().cues) delete cue.template
   state.project.document.style = style.data
   change()
   renderInspector()
@@ -893,10 +977,11 @@ function applyPersonalTemplate(template) {
   advanceAnimation()
   notice(template.name+' applied as the default caption style.')
 }
+const creditNote = (cost) => state.user?.unlimitedCredits ? 'Included with your unlimited admin credits.' : cost
 function showImageTemplateDialog() {
   showDialog('Create template from image',field('Template name','name','text','required maxlength="40"')+
     field('Reference image','image','file','required accept="image/png,image/jpeg,image/webp"')+
-    '<p>AI studies the lettering, layout, gradients, and finishes to make an editable caption style. Costs 1 credit.</p>','Analyze and save',async (form,button)=>{
+    '<p>AI studies the lettering, layout, gradients, and finishes to make an editable caption style. '+creditNote('Costs 1 credit.')+'</p>','Analyze and save',async (form,button)=>{
       const name=String(form.get('name')).trim()
       if (!name) throw new Error('Enter a template name.')
       const image=await localImage(form.get('image'),768)
@@ -934,7 +1019,7 @@ function fontPicker(style, index) {
       fontStyle(face) + '>' + esc(name) + (teluguFontFiles.has(face?.file)?' <span class="font-script-sample" lang="te">తెలుగు</span>':'') + '</button>').join('') + '</div></details>'
 }
 function lineFontControls(style, modes) {
-  return [0, 1].map(index => {
+  return [0, 1, 2].map(index => {
     const row = style.lineTypography?.[index] || {}
     const label = 'Line ' + (index + 1)
     const scale = row.scale ?? 100
@@ -947,18 +1032,26 @@ function lineFontControls(style, modes) {
   }).join('')
 }
 function updateLineTypography(index, property, value) {
-  const style = state.project.document.style
+  const cue = selected()
+  if (!cue) return
+  const style = captionStyleFor(state.project.document.style,cue)
   const rows = [...(style.lineTypography || [])]
   rows[index] = { ...rows[index], [property]: value }
   if (value === undefined) delete rows[index][property]
   if (!Object.keys(rows[index]).length) rows[index] = null
-  style.lineTypography = Array.from(rows, row => row || null)
+  setCaptionAppearance(cue,{lineTypography:Array.from(rows, row => row || null)})
   change()
   paintPlayback()
 }
+function setCaptionAppearance(cue, values) {
+  cue.appearance = {...cue.appearance,...values}
+}
 function renderEditTools(panel, cue, style) {
+  if (!cue) {
+    panel.innerHTML = '<div class="blank">Select or add a caption to customize it.</div>'
+    return
+  }
   const position = cue && cuePosition(cue)
-  const templates = personalTemplates()
   const preset = styleById.get(style.preset)
   const box = preset?.group === 'Lyrics' ? style.box && style.overrides?.includes('box') : style.box
   const modes = [['original','As typed','Aa'],['lower','Lowercase','aa'],['upper','Uppercase','AA'],['title','Title case','Ab']]
@@ -966,14 +1059,14 @@ function renderEditTools(panel, cue, style) {
   const scale = style.scale ?? 100
   const lines = [[0,'Automatic'],[1,'One line'],[2,'Two lines'],[3,'Three lines']]
   panel.innerHTML = [
-    '<div class="edit-actions"><button type="button" class="button primary" id="save-personal-template">' + icon('copy') + ' Save as my template</button>' +
-      (templates.length ? '<select id="personal-template" aria-label="My templates"><option value="">My templates</option>' + templates.map((item,i) => '<option value="' + i + '">' + esc(item.name) + '</option>').join('') + '</select>' : '') +
+    '<div class="caption-scope"><div><strong>Selected caption</strong><small>Changes here affect this caption.</small></div><button type="button" class="button secondary" id="apply-caption-track">Apply to track</button></div>',
+    '<div class="edit-actions"><button type="button" class="button secondary" id="save-personal-template">' + icon('copy') + ' Save as my template</button>' +
       '<button type="button" class="button secondary" id="reset-appearance">Reset appearance</button></div>',
     cue ? '<div class="field edit-text"><label for="cue-content">Caption text</label><textarea id="cue-content" rows="2">' + esc(cueText(cue)) + '</textarea></div>' :
       '<div class="blank">Select or add a caption to edit its text and position.</div>',
     cue ? '<div class="edit-position"><div class="edit-heading">Position</div><div class="edit-position-controls">' + ['x','y'].map(axis =>
       '<label><span>' + axis.toUpperCase() + '</span><input type="number" aria-label="' + axis.toUpperCase() + ' position (%)" min="0" max="100" step=".1" data-axis="' + axis + '" value="' + position[axis] + '"></label>').join('') +
-      '<button type="button" class="button secondary" id="center-caption">' + icon('move') + ' Center</button><button class="link-button" id="apply-position">Apply to track</button>' +
+      '<button type="button" class="button secondary" id="center-caption">' + icon('move') + ' Center</button>' +
       (position.x !== 50 || position.y !== 50 ? '<button class="link-button" id="reset-position">Reset position</button>' : '') + '</div></div>' : '',
     '<div class="field edit-scale"><label for="caption-scale">Scale <output id="scale-value">' + scale + '%</output></label><input type="range" id="caption-scale" aria-label="Caption scale" min="50" max="250" step="5" value="' + scale + '" data-style="scale"></div>',
     '<div class="field"><span>Font</span><div class="edit-font">' + fontPicker(style) +
@@ -990,7 +1083,7 @@ function renderEditTools(panel, cue, style) {
     '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box']].map(([key,label]) =>
       '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + style[key] + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
       palette.map(([name,color]) => '<button type="button" title="' + name + '" aria-label="' + name + ' text color" style="--swatch:' + color + '" data-swatch="' + color + '" aria-pressed="' + (style.color.toLowerCase() === color) + '"></button>').join('') + '</div></div>',
-    '<div class="toggles">' + [['bold','Bold'],['outline','Outline'],['box','Box'],['hidden','Hide captions']].map(([key,label]) => '<label><input type="checkbox" data-style="' + key + '"' + ((key === 'box' ? box : style[key]) ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div>',
+    '<div class="toggles">' + [['bold','Bold'],['outline','Outline'],['box','Box'],['hidden','Hide this caption']].map(([key,label]) => '<label><input type="checkbox" data-style="' + key + '"' + ((key === 'box' ? box : style[key]) ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div>',
     cue ? '<details class="word-edit"><summary>Word highlights, timing &amp; tools</summary><div class="field"><span>Highlight words</span><div class="words">' +
       cue.words.map((word,index) => word.text === '\n' ? '' : '<button type="button" class="word ' + (word.marked ? 'marked' : '') + '" data-word="' + index + '" aria-pressed="' + word.marked + '">' + esc(word.text) + '</button>').join('') +
       '</div></div><div class="field"><label for="word-color-choice">Individual word color</label><div class="pair word-color-row"><select id="word-color-choice">' +
@@ -1005,17 +1098,18 @@ function renderEditTools(panel, cue, style) {
 
 function renderInspector() {
   const cue = selected()
-  const style = state.project.document.style
+  const style = captionStyleFor(state.project.document.style,state.view === 'text' ? cue : undefined)
   const view = state.view
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
     text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
-    transition:'Transitions', 'sound-effects':'Sound Effects', backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',
+    transition:'Transitions', 'sound-effects':'Sound Effects', 'background-music':'Background music', 'video-clips':'Video clips','audio-mixer':'Audio mixer',
+    backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',
   }[view]
   $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   document.querySelectorAll('.workspace-tabs [data-view]').forEach(button => {
-    const active = button.dataset.view === view
+    const active = button.dataset.view === view || (view==='background-music' && button.dataset.view==='sound-effects')
     button.classList.toggle('active', active)
     button.setAttribute('aria-pressed', active)
   })
@@ -1032,7 +1126,12 @@ function renderInspector() {
   overlays.paint()
   if (view === 'overlays') { overlays.renderPanel(); return }
   if (view === 'transition') { transitions.render(); return }
-  if (view === 'sound-effects') { captionSounds.renderEffects(); return }
+  if (view === 'sound-effects') {
+    captionSounds.renderEffects()
+    return
+  }
+  if (view==='audio-mixer') {renderAudioMixer();return}
+  if (view==='video-clips'||view==='background-music') {timelineMedia.renderPanel(mediaView());return}
   if (view === 'thumbnail') { thumbnail.renderPanel(); return }
   if (view === 'backdrop') { backgrounds.render(); return }
 
@@ -1040,7 +1139,7 @@ function renderInspector() {
 }
 function updateWordColor() {
   const cue = selected()
-  const style = state.project.document.style
+  const style = captionStyleFor(state.project.document.style,cue)
   const word = cue?.words[Number($('word-color-choice')?.value)]
   if (word) $('word-color').value = word.color || (word.marked ? style.highlight : style.color)
 }
@@ -1048,6 +1147,7 @@ one('.workspace-tabs').onclick = event => {
   const button = event.target.closest('[data-view]')
   if (!button) return
   if (state.view !== button.dataset.view && ['templates','my-templates'].includes(button.dataset.view)) $('style-search').value=''
+  if (button.dataset.view === 'templates') state.perCaption = false
   state.view = button.dataset.view
   if (state.view === 'text') {
     const active = track().cues.find(cue => state.playingMs >= cue.start && state.playingMs < cue.end)
@@ -1056,15 +1156,16 @@ one('.workspace-tabs').onclick = event => {
     renderCues()
   }
   renderInspector()
+  timelineMedia.paint(state.playingMs)
 }
 $('inspector-content').addEventListener('input', event => {
   const input = event.target
   const key = input.dataset.style
-  if (!key) return
-  const style = state.project.document.style
-  if (key === 'lines' && input.value === '0') delete style.lines
-  else style[key] = key === 'lines' || input.type === 'range' ? Number(input.value) : input.type === 'checkbox' ? input.checked : input.value
-  if ((style.preset || style.referenceDesign) && Object.hasOwn(defaultStyle, key)) style.overrides = [...new Set([...(style.overrides || []), key])]
+  const cue = selected()
+  if (!key || !cue || locked()) return
+  const value = key === 'lines' ? Number(input.value) || null : input.type === 'range' ? Number(input.value) : input.type === 'checkbox' ? input.checked : input.value
+  setCaptionAppearance(cue,{[key]:value})
+  const style = captionStyleFor(state.project.document.style,cue)
   if (key === 'hidden') $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   if (key === 'scale') $('scale-value').textContent = input.value + '%'
   if (key === 'color') document.querySelectorAll('[data-swatch]').forEach(button => button.setAttribute('aria-pressed', button.dataset.swatch === input.value))
@@ -1091,14 +1192,12 @@ $('inspector-content').addEventListener('click', event => {
   if (!choice || locked()) return
   const picker = choice.closest('[data-font-picker]').dataset.fontPicker
   const value = choice.dataset.fontChoice
-  const style = state.project.document.style
+  const cue = selected()
+  if (!cue) return
   const local = value.startsWith('local:')
   const uploadedFontId = local ? value.slice(6) : undefined
   if (picker === 'base') {
-    style.useUploadedFont = local
-    style.uploadedFontId = uploadedFontId
-    if (!local && value) style.font = value
-    if (style.preset || style.referenceDesign) style.overrides = [...new Set((style.overrides || []).filter(key=>key!=='font').concat(!local && value ? ['font'] : []))]
+    setCaptionAppearance(cue,{useUploadedFont:local,uploadedFontId:uploadedFontId ?? null,font:local ? null : value || null})
     change()
     paintPlayback()
   } else {
@@ -1112,6 +1211,7 @@ $('inspector-content').addEventListener('click', event => {
 $('inspector-content').addEventListener('change',async event => {
   if (event.target.id!=='upload-caption-font' || !event.target.files[0] || locked()) return
   const style = state.project.document.style
+  const cue = selected()
   try {
     const uploaded = await Promise.all([...event.target.files].map(localFont))
     if (style!==state.project.document.style || locked()) return
@@ -1123,8 +1223,7 @@ $('inspector-content').addEventListener('change',async event => {
     }
     if (!styleSchema.safeParse({...style,uploadedFonts:library}).success) throw new Error('The project font library can hold 12 fonts and up to 2.6 MB of new font files.')
     style.uploadedFonts = library
-    style.uploadedFontId = font.id
-    style.useUploadedFont = true
+    if (cue && track().cues.includes(cue)) setCaptionAppearance(cue,{uploadedFontId:font.id,useUploadedFont:true,font:null})
     change()
     paintPlayback()
     renderInspector()
@@ -1134,7 +1233,7 @@ $('inspector-content').addEventListener('click', event => {
   const button = event.target.closest('[data-line-size],[data-line-case]')
   if (!button) return
   const index = Number(button.dataset.lineSize ?? button.dataset.lineCase)
-  const row = state.project.document.style.lineTypography?.[index]
+  const row = captionStyleFor(state.project.document.style,selected()).lineTypography?.[index]
   if (button.dataset.lineSize !== undefined) {
     const scale = clamp((row?.scale ?? 100) + Number(button.dataset.step), 50, 200)
     updateLineTypography(index, 'scale', scale === 100 ? undefined : scale)
@@ -1147,10 +1246,6 @@ $('inspector-content').addEventListener('click', event => {
 })
 $('inspector-content').addEventListener('change', event => {
   const control = event.target
-  if (control.id === 'personal-template' && control.value !== '') {
-    if (!locked()) applyPersonalTemplate(personalTemplates()[Number(control.value)])
-    return
-  }
   const cue = selected()
   if (!cue) return
   if (control.dataset.axis) {
@@ -1201,7 +1296,7 @@ $('inspector-content').onclick = event => {
   const button = event.target.closest('button')
   if (!button) return
   const cue = selected()
-  const style = state.project.document.style
+  const style = captionStyleFor(state.project.document.style,cue)
   if (button.id === 'save-personal-template') {
     showDialog('Save as my template', field('Template name', 'name', 'text', 'required maxlength="40"') + '<p>Saved in this browser.</p>', 'Save template', form => {
       const name = String(form.get('name')).trim()
@@ -1211,13 +1306,13 @@ $('inspector-content').onclick = event => {
       notice(name + ' saved to My templates.')
     })
     return
-  } else if (button.id === 'reset-appearance') {
-    state.project.document.style = {...structuredClone(styleById.get(style.preset || 'clean').style),uploadedFont:style.uploadedFont,uploadedFonts:style.uploadedFonts}
+  } else if (button.id === 'reset-appearance' && cue) {
+    delete cue.appearance
   } else if (button.id === 'center-caption' && cue) {
     video.pause()
     centerCaption(cue)
-  } else if (button.dataset.case) {
-    style.caseMode = button.dataset.case
+  } else if (button.dataset.case && cue) {
+    setCaptionAppearance(cue,{caseMode:button.dataset.case})
     document.querySelectorAll('[data-case]').forEach(choice => choice.setAttribute('aria-pressed', choice === button))
     change()
     paintPlayback()
@@ -1242,10 +1337,15 @@ $('inspector-content').onclick = event => {
     change()
     paintPlayback()
     return
-  } else if (button.id === 'apply-position' && cue) {
+  } else if (button.id === 'apply-caption-track' && cue) {
+    if (!cue.appearance && !cue.positionOverride && !cue.template) return notice('Customize this caption before applying it to the track.')
     const position = cuePosition(cue)
-    track().cues.forEach(item => Object.assign(item, position, { positionOverride: true }))
-    notice('Position applied to this track.')
+    for (const item of track().cues) {
+      if (cue.appearance) setCaptionAppearance(item,structuredClone(cue.appearance))
+      if (cue.positionOverride) Object.assign(item,position,{positionOverride:true})
+      if (cue.template) item.template=cue.template
+    }
+    notice('Caption customization applied to this track.')
   } else if (button.id === 'reset-position' && cue) {
     cue.positionOverride = false
   } else if (button.id === 'delete-cue' && cue) {
@@ -1388,7 +1488,7 @@ async function signOut() {
   state.user = null
 }
 
-function showAccount(_create = false, _after, { projectLink = false, draft } = {}) {
+function showAccount(_create = false, _after, { projectLink = false, draft, authError } = {}) {
   if (state.user) {
     showDialog('Account', '<p>Signed in as <strong>' + esc(state.user.name) + '</strong></p><p>' + esc(state.user.email) +
       '</p><p><a href="/billing">Credit balance and top-ups</a></p>', 'Sign out', async () => {
@@ -1397,8 +1497,12 @@ function showAccount(_create = false, _after, { projectLink = false, draft } = {
     })
     return
   }
-  showDialog(projectLink ? 'Sign in to open project' : 'Sign in', '<p>Continue with your Google account.</p>', 'Continue with Google', async () => {
-    let callback = projectLink ? location.pathname + location.search + location.hash : '/projects'
+  const message = authError === 'state_mismatch' || authError === 'state_invalid' || authError === 'state_not_found'
+    ? 'This sign-in attempt expired or lost its browser cookie. Continue to start a fresh attempt in this tab.'
+    : authError === 'access_denied' ? 'Google sign-in was canceled. You can try again.'
+      : authError ? 'Google sign-in could not finish. You can try again.' : 'Continue with your Google account.'
+  showDialog(projectLink ? 'Sign in to open project' : 'Sign in', '<p>' + esc(message) + '</p>', 'Continue with Google', async () => {
+    let callback = authError ? googleReturnPath() : projectLink ? location.pathname + location.search + location.hash : '/projects'
     if (draft?.file) {
       const key=await stageReel(draft.file)
       const {title,language,target,custom,preset}=draft
@@ -1514,7 +1618,7 @@ async function showReel(draft = {}) {
     '</button><div class="reel-drop-actions" id="reel-choose-panel"><button class="button secondary" type="button" id="reel-choose">' + icon('upload') + ' Choose or drop a video</button><small>MP4, MOV, WebM or MKV · Up to ' + (state.config?.maxUploadMb || 150) + ' MB</small></div></div>' +
     '<div id="reel-file-name" class="reel-file-name"></div>' + field('Project name','title','text','maxlength="100" value="' + esc(title) + '" placeholder="Use the video filename"') +
     languageFields(draft) + (preset ? '<p class="reel-help">Template · <strong>' + esc(preset.label) + '</strong></p>' : '') +
-    '<p class="reel-help">' + captionHelp() + '</p><p class="credit-warning">Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.</p>', 'Upload & generate captions', async (form, button) => {
+    '<p class="reel-help">' + captionHelp() + '</p><p class="credit-warning">'+creditNote('Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.')+'</p>', 'Upload & generate captions', async (form, button) => {
       if (!draft.file && !draft.uploaded) throw new Error('Choose a video first.')
       const generate = button?.id !== 'reel-upload-only'
       const options = generate ? languageOptions(form) : undefined
@@ -1793,7 +1897,7 @@ $('generate').onclick = async () => {
       }
     } catch (error) { return notice(error.message) }
   }
-  const content = languageFields(draft) + '<p>' + captionHelp() + '</p><p class="credit-warning">Transcription costs 2 credits per video minute, or 3 with translation. Minutes round up.</p>' +
+  const content = languageFields(draft) + '<p>' + captionHelp() + '</p><p class="credit-warning">'+creditNote('Transcription costs 2 credits per video minute, or 3 with translation. Minutes round up.')+'</p>' +
     (regenerate ? '<p>Replaces the Original track and the last generated track for the caption language you choose.</p>' : '')
   showDialog(regenerate ? 'Regenerate captions' : 'Generate captions', content, regenerate ? 'Regenerate' : 'Generate',
     form => startJob('transcribe', { ...languageOptions(form), regenerate }))
@@ -1808,7 +1912,7 @@ $('translate').onclick = async () => {
     languages.map(([name]) => '<option>' + esc(name) + '</option>').join('') +
     '<option value="custom">Other language or style</option></select></div>' +
     '<div id="custom-target" hidden>' + field('Language or code-mixed style', 'custom', 'text', 'maxlength="80" placeholder="e.g. French with English tech terms"') + '</div>' +
-    '<p class="credit-warning">Translate into a new timed track for '+jobCredits('translate',state.project.durationMs)+' credits.</p>'
+    '<p class="credit-warning">'+creditNote('Translate into a new timed track for '+jobCredits('translate',state.project.durationMs)+' credits.')+'</p>'
   showDialog('Translate captions', content, 'Translate', form => startJob('translate', { target: form.get('target') === 'custom' ? form.get('custom') : form.get('target') }))
   $('target-language').onchange = event => {
     $('custom-target').hidden = event.target.value !== 'custom'
@@ -1824,14 +1928,14 @@ function downloadSrt() {
   if (local) setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 $('export').onclick = () => {
-  if (!track().cues.length && !hasCanvasArtwork(state.project.document.canvas) && !state.project.document.videoEffects?.length) return notice('Add captions, artwork, or a video effect before exporting.')
+  if (!track().cues.length && !hasCanvasArtwork(state.project.document.canvas) && !state.project.document.videoEffects?.length && !state.project.document.timelineMedia?.length) return notice('Add captions, artwork, or timeline media before exporting.')
   const options = Object.entries(exportResolutions).map(([id, { label }]) =>
     '<option value="' + id + '"' + (id === defaultExportResolution ? ' selected' : '') + '>' +
-    (id === '1440p' ? '2K (1440p)' : label) + ' · '+jobCredits('export',state.project.durationMs,{resolution:id})+' credits</option>').join('')
+    (id === '1440p' ? '2K (1440p)' : label) + (state.user?.unlimitedCredits ? '' : ' · '+jobCredits('export',state.project.durationMs,{resolution:id})+' credits') + '</option>').join('')
   showDialog('Export', '<div class="field"><label for="export-resolution">MP4 resolution</label>' +
     '<select id="export-resolution" name="resolution">' + options + '</select></div>' +
     (state.config?.fastExport ? '<div class="field"><label for="export-mode">Render mode</label><select id="export-mode" name="renderMode"><option value="styled">Full style</option><option value="fast">Fast subtitles</option></select></div>' : '') +
-    '<p class="credit-warning">MP4 export uses the credits shown above. SRT download is free.</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
+    '<p class="credit-warning">'+creditNote('MP4 export uses the credits shown above. SRT download is free.')+'</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
     dialogButton('export-srt', 'file-text', 'Subtitle file', 'SRT with text and timing'), 'Export MP4', async form => {
     if (!gate()) return false
     if (!state.project.hasMedia) throw new Error('Upload a video to export an MP4.')
@@ -1839,7 +1943,7 @@ $('export').onclick = () => {
   })
   if ($('export-mode')) $('export-mode').onchange=event=>{
     $('export-mode-help').textContent=event.target.value==='fast'
-      ? 'Includes video effects, static captions, timeline sounds, and the end thumbnail. For animated captions, behind-person text, overlays, and backgrounds, choose Full style.'
+      ? 'Includes video effects, static captions, timeline sounds, and the end thumbnail. Choose Full style for word animations, behind-person text, overlays, and backgrounds.'
       : 'Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.'
   }
   $('export-srt').onclick = async () => {
@@ -1853,6 +1957,10 @@ openWorkspace({ preserveUrl: Boolean(initialProject) })
 const configReady = api('/api/config').then(config => { state.config = config }).catch(() => {})
 api('/api/auth/get-session').then(async session => {
   state.user = session?.user || null
+  if (state.user) {
+    const wallet = await api('/api/billing').catch(() => null)
+    if (state.user?.id === session.user.id) state.user.unlimitedCredits = Boolean(wallet?.unlimitedCredits)
+  }
   render()
   if (initialProject && linkedProjectId() === initialProject) await openLinkedProject(initialProject)
   if (initialProject) return
@@ -1868,7 +1976,7 @@ api('/api/auth/get-session').then(async session => {
     await showReel()
   } else if (entry.get('action') === 'account') {
     if (state.user) await showProjects()
-    else showAccount(false, showProjects)
+    else showAccount(false, showProjects, {authError:entry.get('error')})
   } else if (entry.get('action') === 'templates' || (template && styleById.has(template))) {
     state.view = 'templates'
     renderInspector()

@@ -3,7 +3,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { soundSampleRate, soundSamples } from '../shared/caption-sounds.mjs'
 
-export async function writeCaptionAudio(file, events, durationMs, signal) {
+export async function writeCaptionAudio(file, events, durationMs, signal, localSound) {
   const length = Math.round(durationMs * soundSampleRate / 1000)
   const header = Buffer.alloc(44)
   header.write('RIFF', 0)
@@ -18,8 +18,10 @@ export async function writeCaptionAudio(file, events, durationMs, signal) {
   header.writeUInt16LE(16, 34)
   header.write('data', 36)
   header.writeUInt32LE(length * 2, 40)
+  const pcm = localSound ? Buffer.from(localSound.data,'base64') : Buffer.alloc(0)
+  const localSamples = Float32Array.from({length:Math.floor(pcm.length/2)},(_,index)=>pcm.readInt16LE(index*2)/32767)
   const clips = events.map(({ id, ms, gain }) => ({
-    start: Math.round(ms * soundSampleRate / 1000), samples: soundSamples(id), gain,
+    start: Math.round(ms * soundSampleRate / 1000), samples: id==='local' ? localSamples : soundSamples(id), gain,
   }))
   function* chunks() {
     yield header

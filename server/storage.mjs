@@ -39,10 +39,10 @@ async function hasLocalObject(key) {
     throw error
   }
 }
-export async function store(key, file) {
+export async function store(key, file, contentType = 'video/mp4') {
   if (client) {
     await client.send(new PutObjectCommand({
-      ...object(key), ...encryption, Body: createReadStream(file), ContentType: 'video/mp4', ContentLength: (await stat(file)).size,
+      ...object(key), ...encryption, Body: createReadStream(file), ContentType: contentType, ContentLength: (await stat(file)).size,
     }))
     return
   }
@@ -61,8 +61,8 @@ export async function download(key, file, signal) {
   await pipeline(Body, createWriteStream(file), { signal })
 }
 
-export async function serve(req, res, key) {
-  res.type('video/mp4')
+export async function serve(req, res, key, contentType = 'video/mp4') {
+  res.type(contentType)
   res.set({ 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes' })
   const range = req.headers.range
   if (range && !/^bytes=(\d+-\d*|-\d+)$/.test(range)) return res.sendStatus(416)

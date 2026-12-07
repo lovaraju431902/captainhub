@@ -1,0 +1,408 @@
+import { layoutIds, layouts, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { clipSlot } from './timeline-clips.mjs'
+import { decoration, paintCollage } from './video-effects.mjs'
+import { audioGain } from '../shared/audio-mix.mjs'
+import { audioControl, paintAudioControl } from './audio-controls.mjs'
+
+const types = {
+  video:{label:'Video clips',singular:'video clip',accept:'.mp4,.mov,.m4v,.webm,.mkv',help:'Place up to 3 seconds of a local video over your main footage.'},
+  music:{label:'Background music',singular:'music clip',accept:'.mp3,.wav,.m4a,.ogg,.flac',help:'Add a local music track and mix it with the original audio.'},
+}
+const bound = (value,min,max) => Math.max(min,Math.min(value,max))
+const span = clip => clip.end-clip.start
+const seconds = ms => (ms/1000).toFixed(2)
+const activeAt = (clip,ms) => ms>=clip.start && ms<clip.end
+const clipLayouts = new Set(['video-boxed','face-bubble','mobile-phone','motivation-box','cinema-window','polaroid',
+  'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline'])
+
+export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available}){
+  const clips=()=>project()?.document.timelineMedia ?? []
+  const currentClip=kind=>clips().find(clip=>clip.kind===kind&&clip.id===selected[kind])
+  const selected={}
+  const playing=new Map()
+  let owner, assets=[], libraryRequest, upload, drag
+  const url=()=>'/api/projects/'+project().id+'/assets'
+  const assetFor=clip=>assets.find(item=>item.id===clip.assetId)
+  const remaining=clip=>(assetFor(clip)?.durationMs ?? clip.sourceStart+span(clip))-clip.sourceStart
+
+  function syncProject() {
+    if (owner===project()?.id) return
+    owner=project()?.id
+    assets=[]
+    libraryRequest=undefined
+    delete selected.video
+    delete selected.music
+    for (const entry of playing.values()) dispose(entry)
+    playing.clear()
+  }
+  function loadLibrary() {
+    if (!owner || libraryRequest) return
+    const projectId=owner
+    libraryRequest=api(url()).then(items=>{
+      if (owner!==projectId) return
+      assets=items
+      if (current()==='video'||current()==='music') renderPanel(current())
+    }).catch(error=>{if(owner===projectId){libraryRequest=undefined;notice(error.message)}})
+  }
+  function add(asset) {
+    if (clips().length>=24) return notice('A project can have up to 24 timeline media clips.')
+    const start=bound(Math.round(time()),0,Math.max(0,project().durationMs-100))
+    const end=Math.min(project().durationMs,start+asset.durationMs)
+    if (end-start<100) return notice('Move the playhead earlier to add this clip.')
+    const clip={id:crypto.randomUUID(),assetId:asset.id,kind:asset.kind,name:asset.name,start,end,sourceStart:0,
+      ...(asset.kind==='video'?{x:50,y:50,width:100,height:100,scale:100,fit:'cover',backing:'float',effects:[],volume:100}:{volume:25})}
+    project().document.timelineMedia=[...clips(),clip]
+    selected[asset.kind]=clip.id
+    if (current()===asset.kind) seek(start)
+    commit()
+  }
+  function commit() {
+    change()
+    renderLanes()
+    if(current()==='video'||current()==='music') renderPanel(current())
+    paint(time())
+  }
+  function remove(clip) {
+    project().document.timelineMedia=clips().filter(item=>item.id!==clip.id)
+    if(selected[clip.kind]===clip.id) delete selected[clip.kind]
+    commit()
+  }
+
+  function soundTabs(kind) {
+    return '<div class="media-switch" aria-label="Audio tools"><button type="button" class="button secondary" data-media-view="sfx" aria-pressed="'+(kind==='sfx')+'">Sound effects</button>'+
+      '<button type="button" class="button secondary" data-media-view="music" aria-pressed="'+(kind==='music')+'">Background music</button></div>'
+  }
+  function renderPanel(kind) {
+    syncProject()
+    const type=types[kind], clip=currentClip(kind), ready=available()&&owner&&project().hasMedia
+    if(ready) loadLibrary()
+    const library=assets.filter(asset=>asset.kind===kind)
+    panel.innerHTML='<div class="timeline-media-panel" data-media-panel="'+kind+'">'+(kind==='music'?soundTabs('music'):'')+
+      (ready?'<label class="media-add"><span class="media-add-icon">'+icon(kind==='music'?'audio-lines':'film')+'</span><span><strong>'+
+      (upload?'Preparing media…':'Upload '+type.singular)+'</strong><small>'+type.help+'</small></span>'+
+      '<input aria-label="Upload '+type.singular+'" data-media-file type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>':
+      '<p class="blank">Open a saved project with a main video to add '+type.label.toLowerCase()+'.</p>')+
+      (library.length?'<label class="field">Project uploads<select data-media-library aria-label="Add media from project uploads"><option value="">Choose a file to insert</option>'+
+        library.map(asset=>'<option value="'+asset.id+'">'+escape(asset.name)+' · '+seconds(asset.durationMs)+'s</option>').join('')+'</select></label>':'')+
+      '<div class="media-selection">'+clips().filter(item=>item.kind===kind).map(item=>
+        '<button class="button secondary media-choice" type="button" data-media-select="'+item.id+'" aria-pressed="'+(item===clip)+'">'+
+        '<span>'+escape(item.name)+'</span><small>'+seconds(item.start)+'s · '+seconds(span(item))+'s</small></button>').join('')+'</div>'+
+      (clip?controls(clip):'')+'</div>'
+  }
+  const number = (property,label,value,min,max) => '<label>'+label+'<input type="number" step=".01" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
+  const range = (property,label,value,min,max) => '<label class="media-range"><span>'+label+'<output>'+Math.round(value)+'%</output></span><input type="range" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
+  function controls(clip) {
+    return '<div class="media-settings"><div class="media-timing">'+number('start','Start (s)',seconds(clip.start),0,seconds(project().durationMs-span(clip)))+
+      number('end','End (s)',seconds(clip.end),seconds(clip.start+100),seconds(Math.min(project().durationMs,clip.start+remaining(clip))))+'</div>'+
+      audioControl('media',clip.kind==='music'?'Music clip':'Video clip audio',clip,icon,clip.kind==='video'?0:100)+
+      (clip.kind==='music'?'':
+        '<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
+        range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>'+
+        '<div class="media-fit"><label>Fit<select data-media-fit>'+[['cover','Fill'],['contain','Fit inside'],['stretch','Stretch']].map(([id,label])=>
+          '<option value="'+id+'"'+(clip.fit===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+        '<button type="button" class="button secondary" data-media-fill>Fill frame</button></div>'+
+        '<div class="media-backing"><label>Space around the clip<select data-media-choice="backing">'+
+        '<option value="float">Show main video</option><option value="layout"'+(clip.backing==='layout'?' selected':'')+'>Use layout background</option>'+
+        '<option value="color"'+(clip.backing==='color'?' selected':'')+'>Fill with color</option></select></label>'+
+        (clip.backing==='color'?'<label>Color<input type="color" data-media-choice="backingColor" value="'+(clip.backingColor||'#181520')+'"></label>':'')+'</div>'+
+        '<details class="media-effect-picker" open><summary>Clip effects <small>'+clip.effects.length+' selected</small></summary>'+
+        [[layouts.filter(([id])=>clipLayouts.has(id)||clip.effects.includes(id)),'Layout · choose one'],
+          [[...videoEffects.filter(([id])=>id!=='breathe'||clip.effects.includes(id)),layouts.find(([id])=>id==='film-grain')],'Video effects']].map(([items,title])=>'<h4>'+title+'</h4><div class="media-effects">'+items.map(([id,label])=>
+          '<button type="button" data-media-effect="'+id+'" aria-pressed="'+clip.effects.includes(id)+'">'+label+'</button>').join('')+'</div>').join('')+'</details>')+
+      '<button type="button" class="button secondary" data-media-remove="'+clip.id+'">'+icon('trash-2')+' Remove from timeline</button></div>'
+  }
+
+  panel.addEventListener('change',async event=>{
+    const target=event.target, kind=target.closest('[data-media-panel]')?.dataset.mediaPanel
+    if (!kind || locked()) return
+    if (target.matches('[data-media-file]')) {
+      const file=target.files[0]
+      if (!file || upload) return
+      if (file.size>150*1024*1024) return notice('Choose a media file under 150 MB.')
+      const projectId=owner
+      const form=new FormData()
+      form.append('asset',file)
+      upload=true
+      renderPanel(kind)
+      try {
+        const asset=await api(url()+'/'+kind,'POST',form)
+        if (owner!==projectId) return
+        assets=[asset,...assets.filter(item=>item.id!==asset.id)]
+        add(asset)
+      } catch(error){ notice(error.message) }
+      finally {upload=false;if(current()===kind)renderPanel(kind)}
+      return
+    }
+    if(target.matches('[data-media-library]')) {
+      const asset=assets.find(item=>item.id===target.value)
+      if(asset)add(asset)
+      return
+    }
+    const clip=currentClip(kind)
+    if (!clip) return
+    if (target.dataset.audioVolume==='media') return
+    if(target.matches('[data-media-fit]')) clip.fit=target.value
+    else if(target.dataset.mediaChoice) clip[target.dataset.mediaChoice]=target.value
+    else {
+      const key=target.dataset.mediaField, value=target.valueAsNumber
+      if(!key || !Number.isFinite(value)){if(key)renderPanel(kind);return}
+      if (key==='start') {
+        const start=bound(Math.round(value*1000),0,project().durationMs-span(clip))
+        clip.end=start+span(clip)
+        clip.start=start
+      } else if(key==='end') clip.end=bound(Math.round(value*1000),clip.start+100,Math.min(project().durationMs,clip.start+remaining(clip)))
+      else clip[key]=value
+    }
+    if (!activeAt(clip,time())) seek(clip.start)
+    commit()
+  })
+  panel.addEventListener('input',event=>{
+    const target=event.target
+    const kind=target.closest('[data-media-panel]')?.dataset.mediaPanel
+    if(!kind || target.type!=='range' || locked()) return
+    const clip=currentClip(kind)
+    if(!clip)return
+    if(target.dataset.audioVolume==='media'){
+      clip.volume=target.valueAsNumber
+      paintAudioControl(target)
+      change({audioOnly:true})
+      paint(time())
+      return
+    }
+    if(!target.dataset.mediaField)return
+    clip[target.dataset.mediaField]=target.valueAsNumber
+    target.parentElement.querySelector('output').textContent=target.value+'%'
+    paint(time())
+  })
+  panel.addEventListener('click',event=>{
+    const button=event.target.closest('button')
+    if(!button || locked()) return
+    if(button.dataset.mediaView) return open(button.dataset.mediaView)
+    if(button.dataset.audioMute==='media'){
+      const kind=button.closest('[data-media-panel]')?.dataset.mediaPanel
+      const item=currentClip(kind)
+      if(!item)return
+      item.muted=!item.muted
+      change({audioOnly:true})
+      paint(time())
+      renderPanel(kind)
+      panel.querySelector('[data-audio-mute="media"]')?.focus({preventScroll:true})
+      return
+    }
+    const clip=clips().find(item=>item.id===(button.dataset.mediaSelect??button.dataset.mediaRemove))
+    if(button.dataset.mediaSelect && clip) return select(clip)
+    if(button.dataset.mediaRemove && clip) return remove(clip)
+    const chosen=currentClip('video')
+    if(!chosen || current()!=='video') return
+    if(button.hasAttribute('data-media-fill')) Object.assign(chosen,{x:50,y:50,width:100,height:100,scale:100,fit:'cover'})
+    else if(button.dataset.mediaEffect) {
+      const effect=button.dataset.mediaEffect
+      if (chosen.effects.includes(effect)) chosen.effects=chosen.effects.filter(item=>item!==effect)
+      else {
+        if (layoutIds.has(effect)&&effect!=='film-grain') chosen.effects=chosen.effects.filter(item=>!layoutIds.has(item)||item==='film-grain')
+        chosen.effects.push(effect)
+      }
+      if (video.paused) seek(chosen.start+Math.floor(span(chosen)/2))
+    } else return
+    commit()
+    if(button.dataset.mediaEffect) panel.querySelector('[data-media-effect="'+button.dataset.mediaEffect+'"]')?.focus({preventScroll:true})
+  })
+  function select(clip) {
+    selected[clip.kind]=clip.id
+    open(clip.kind)
+    seek(clip.start)
+    renderLanes()
+  }
+  function renderLanes() {
+    syncProject()
+    for(const [kind,lane] of Object.entries(lanes)) {
+      const rows=[], total=duration()
+      lane.innerHTML=clips().filter(clip=>clip.kind===kind).sort((a,b)=>a.start-b.start).map(clip=>{
+        let row=rows.findIndex(end=>end<=clip.start)
+        if(row<0)row=rows.length
+        rows[row]=clip.end
+        const active=selected[kind]===clip.id
+        const name=escape(clip.name)
+        return clipSlot('top:'+(5+25*row)+'px;left:'+clip.start*100/total+'%;width:'+span(clip)*100/total+'%',
+          '<button type="button" class="timed-overlay-clip media-timeline-clip" data-media-clip="'+clip.id+'" aria-pressed="'+active+'" title="'+name+'"><span class="effect-handle start" data-media-edge="start"></span><span class="overlay-clip-label">'+name+'</span><span class="effect-handle end" data-media-edge="end"></span></button>',
+          'data-remove-media="'+clip.id+'"','Remove '+types[kind].singular)
+      }).join('')
+      lane.closest('.timeline').style.setProperty('--media-'+kind+'-height',Math.max(34,10+25*rows.length)+'px')
+    }
+  }
+  for(const lane of Object.values(lanes)){
+    lane.addEventListener('pointerdown',event=>{
+      if(locked() || event.button!==0)return
+      const button=event.target.closest('[data-media-clip]')
+      const clip=clips().find(item=>item.id===button?.dataset.mediaClip)
+      if(!clip)return
+      drag={pointer:event.pointerId,clientX:event.clientX,clip,edge:event.target.dataset.mediaEdge,
+        start:clip.start,end:clip.end,sourceStart:clip.sourceStart,slot:button.parentElement,owner}
+      loadLibrary()
+      lane.setPointerCapture(event.pointerId)
+    })
+    lane.addEventListener('pointermove',event=>{
+      if(drag?.pointer!==event.pointerId || drag.owner!==owner || !lane.clientWidth)return
+      const dx=event.clientX-drag.clientX
+      if(!drag.moved && Math.abs(dx)<3)return
+      drag.moved=true
+      const newMs=Math.round(dx*duration()/lane.clientWidth)
+      const {clip,start,end,sourceStart,edge}=drag
+      const mediaEnd=assetFor(clip)?.durationMs ?? sourceStart+end-start
+      if(edge==='start'){
+        clip.start=bound(start+newMs,Math.max(0,start-sourceStart),end-100)
+        clip.sourceStart=sourceStart+clip.start-start
+      } else if(edge==='end')clip.end=bound(end+newMs,start+100,Math.min(project().durationMs,start+mediaEnd-sourceStart))
+      else {
+        clip.start=bound(start+newMs,0,project().durationMs-(end-start))
+        clip.end=clip.start+end-start
+      }
+      drag.slot.style.left=clip.start*100/duration()+'%'
+      drag.slot.style.width=span(clip)*100/duration()+'%'
+      paint(time())
+    })
+    const finish=event=>{
+      if(drag?.pointer!==event.pointerId)return
+      const action=drag
+      drag=undefined
+      if(action.owner!==owner)return
+      const {clip,start,end,sourceStart}=action
+      if (event.type!=='pointerup') {Object.assign(clip,{start,end,sourceStart});renderLanes();paint(time());return}
+      selected[clip.kind]=clip.id
+      if(action.moved)change()
+      select(clip)
+    }
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])lane.addEventListener(name,finish)
+    lane.addEventListener('click',event=>{
+      if(locked())return
+      const id=event.target.closest('[data-remove-media]')?.dataset.removeMedia
+      const clip=clips().find(item=>item.id===(id??event.target.closest('[data-media-clip]')?.dataset.mediaClip))
+      if(id&&clip) remove(clip)
+      else if(clip&&event.detail===0)select(clip)
+    })
+  }
+
+  function dispose(entry){
+    entry.media.pause()
+    entry.media.removeAttribute('src')
+    entry.media.load()
+    entry.box?.remove()
+  }
+  function createPlayer(clip){
+    const media=document.createElement(clip.kind==='video'?'video':'audio')
+    media.preload='auto'
+    media.playsInline=true
+    media.src=url()+'/'+clip.assetId
+    const entry={media}
+    if(clip.kind==='video'){
+      const box=document.createElement('div')
+      box.className='insert-video'
+      box.dataset.insertClip=clip.id
+      box.innerHTML='<div class="video-viewport"></div><div class="video-treatment"><span class="effect-tint"></span><span class="effect-grain"></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div><div class="layout-decor"></div>'
+      const [viewport,treatment,decor]=box.children
+      viewport.append(media)
+      viewport.insertAdjacentHTML('beforeend','<span class="insert-size-handle" data-insert-size aria-hidden="true"></span>')
+      layer.append(box)
+      Object.assign(entry,{box,viewport,treatment,decor})
+    }
+    media.addEventListener('loadeddata',()=>paint(time()),{once:true})
+    playing.set(clip.id,entry)
+    return entry
+  }
+  function paint(ms){
+    syncProject()
+    const entries=clips()
+    const active=entries.filter(clip=>activeAt(clip,ms))
+    for(const [id,entry] of playing){
+      if(!entries.some(clip=>clip.id===id)){dispose(entry);playing.delete(id);continue}
+      if(!active.some(clip=>clip.id===id)){
+        entry.media.pause()
+        if(entry.box)entry.box.hidden=true
+      }
+    }
+    const shouldPlay=!video.paused&&!video.ended&&!video.seeking&&video.readyState>=3
+    for(const [index,clip] of active.entries()){
+      const entry=playing.get(clip.id)??createPlayer(clip)
+      const media=entry.media
+      const elapsed=ms-clip.start
+      const clock=(clip.sourceStart+elapsed)/1000
+      if(media.readyState && Math.abs(media.currentTime-clock)>(shouldPlay?.13:.016))media.currentTime=clock
+      media.playbackRate=video.playbackRate
+      const mix=project().document.audioMix
+      const gain=audioGain(clip,clip.kind==='video'?0:100)*audioGain(mix?.[clip.kind])*audioGain(mix?.master)
+      media.volume=gain
+      media.muted=gain===0
+      if(shouldPlay && media.paused)void media.play().catch(()=>{})
+      if(!shouldPlay && !media.paused)media.pause()
+      if(clip.kind==='video')paintVideo(entry,clip,elapsed,index)
+    }
+  }
+  function paintVideo(entry,clip,elapsed,index){
+    const {box,viewport,media,treatment,decor}=entry
+    box.hidden=false
+    box.style.zIndex=index
+    box.style.left=clip.x+'%'
+    box.style.top=clip.y+'%'
+    box.style.width=clip.width*clip.scale/100+'%'
+    box.style.height=clip.height*clip.scale/100+'%'
+    box.classList.toggle('selected-video',selected.video===clip.id&&current()==='video'&&video.paused)
+    const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip)})),elapsed,box.clientWidth,box.clientHeight)
+    box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
+    Object.assign(viewport.style,look.viewport)
+    viewport.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):'transparent'
+    Object.assign(media.style,look.media,{objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
+    // Effects are clipped to the visible video window when the insert floats.
+    const float=!clip.backing || clip.backing==='float'
+    Object.assign(treatment.style,float?{...look.viewport,boxShadow:'none'}:{left:'0',top:'0',width:'100%',height:'100%',borderRadius:'0',boxShadow:'none',transform:'none'})
+    const [tint,grain]=treatment.children
+    tint.style.background=look.overlay
+    tint.style.opacity=look.opacity
+    grain.hidden=!look.grain
+    if(look.grain)Object.assign(grain.style,look.grain)
+    treatment.style.setProperty('--effect-bar',look.bars*100+'%')
+    const kind=look.decor?.kind
+    if(kind!==entry.decorKind){
+      decor.innerHTML=kind?decoration(kind,'insert-'+clip.id):''
+      entry.decorKind=kind
+    }
+    decor.style.opacity=look.decor?.opacity??0
+    if(kind==='collage')paintCollage(decor.firstElementChild,media)
+  }
+  let placing
+  layer.addEventListener('pointerdown',event=>{
+    if(event.button!==0 || current()!=='video' || locked())return
+    const clip=clips().find(item=>item.id===event.target.closest('.selected-video')?.dataset.insertClip)
+    if(!clip)return
+    placing={id:event.pointerId,clip,startX:event.clientX,startY:event.clientY,x:clip.x,y:clip.y,
+      width:clip.width,height:clip.height,resize:event.target.hasAttribute('data-insert-size'),owner}
+    layer.setPointerCapture(event.pointerId)
+  })
+  layer.addEventListener('pointermove',event=>{
+    if(placing?.id!==event.pointerId || placing.owner!==owner)return
+    const rect=layer.getBoundingClientRect()
+    const dx=100*(event.clientX-placing.startX)/rect.width
+    const dy=100*(event.clientY-placing.startY)/rect.height
+    if(placing.resize){
+      placing.clip.width=bound(Math.round(placing.width+dx*200/placing.clip.scale),5,100)
+      placing.clip.height=bound(Math.round(placing.height+dy*200/placing.clip.scale),5,100)
+    } else {
+      placing.clip.x=bound(placing.x+dx,0,100)
+      placing.clip.y=bound(placing.y+dy,0,100)
+    }
+    paint(time())
+  })
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])layer.addEventListener(name,event=>{
+    if(placing?.id!==event.pointerId)return
+    const action=placing
+    placing=undefined
+    if(action.owner!==owner)return
+    if(event.type==='pointerup')commit()
+    else {Object.assign(action.clip,{x:action.x,y:action.y,width:action.width,height:action.height});paint(time())}
+  })
+  for(const name of ['volumechange','waiting','seeking','seeked','ended','emptied'])video.addEventListener(name,()=>{
+    if(name==='waiting'||name==='emptied'||name==='ended'){
+      for(const entry of playing.values())entry.media.pause()
+    } else if(project())paint(time())
+  })
+  return {renderLanes,renderPanel,paint,soundTabs}
+}

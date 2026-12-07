@@ -6,7 +6,7 @@ import path from 'node:path'
 import { availableParallelism } from 'node:os'
 import { cloudCaptions, foregroundModel, localCaptions, localTelugu, maxDuration, root, runtime } from './config.mjs'
 import { ordered } from '../shared/captions.mjs'
-import { captionCase, captionSize, captionWords, compositionFor, cuePosition, usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
+import { captionCase, captionSize, captionStyleFor, captionWords, compositionFor, cuePosition, usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
 import { captionRenderFps } from '../shared/caption-settle.mjs'
 import { writeCaptionAudio } from './caption-audio.mjs'
 import { alignCaptionWords } from './caption-alignment.mjs'
@@ -208,6 +208,36 @@ export async function normalize(input, output) {
   await exec(ffmpeg, [...inputFlags, '-threads', '2', '-f', format, '-i', input, '-map', `0:${source.video.index}`, '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1', '-vf', "scale='min(7680,iw)':'min(7680,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1", '-fpsmax', '60', ...mp4, '-crf', '17', '-maxrate', '40M', '-bufsize', '80M', output], { timeout: 30 * 60_000 })
   const result = await probe(output)
   return { width: result.video.width, height: result.video.height, durationMs: result.durationMs, fps: result.fps }
+}
+async function musicContainer(file) {
+  const reader = await open(file,'r')
+  try {
+    const header = Buffer.alloc(16)
+    await reader.read(header)
+    const signature = header.toString('ascii',0,4)
+    if (signature==='RIFF' && header.toString('ascii',8,12)==='WAVE') return 'wav'
+    if (signature==='OggS') return 'ogg'
+    if (signature==='fLaC') return 'flac'
+    if (signature.startsWith('ID3') || (header[0]===255 && (header[1] & 224)===224)) return 'mp3'
+    if (header.toString('ascii',4,8)==='ftyp') return 'mov'
+    throw new AppError(422,'Choose an MP3, WAV, M4A, OGG, or FLAC audio file.')
+  } finally { await reader.close() }
+}
+export async function normalizeTimelineAsset(input,output,kind,limit) {
+  const video = kind==='video'
+  const format = await (video ? container(input) : musicContainer(input))
+  const source = await probe(input,format).catch(()=>{throw new AppError(422,'This media file could not be read.')})
+  if (!Number.isFinite(source.durationMs) || source.durationMs < 100 || (video
+    ? !source.video || source.video.width*source.video.height>35_000_000 : !source.hasAudio)) {
+    throw new AppError(422,video ? 'Choose a readable video clip.' : 'Choose a file with a readable audio track.')
+  }
+  const length = Math.min(limit,source.durationMs)
+  await exec(ffmpeg,[...inputFlags,'-threads','2','-f',format,'-i',input,'-t',String(length/1000),'-map_metadata','-1','-map_chapters','-1',
+    ...(video ? ['-map',`0:${source.video.index}`,'-map','0:a:0?','-vf',"scale='min(1440,iw)':'min(1440,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-fpsmax','60',...mp4,'-ar','48000','-ac','2','-b:a','192k']
+      : ['-map','0:a:0','-vn','-c:a','aac','-ar','48000','-ac','2','-b:a','192k','-movflags','+faststart','-f','mp4']),output],
+  {timeout:4*60_000}).catch(()=>{throw new AppError(422,'This file could not be prepared for the timeline.')})
+  const metadata = await probe(output)
+  return Math.min(length,metadata.durationMs)
 }
 export async function openAI(endpoint, body) {
   const key = process.env.OPENAI_API_KEY?.trim()
@@ -437,22 +467,31 @@ Do not replace clear spoken English words with regional synonyms, add new words 
 const assColor = value => `&H00${value.slice(5, 7)}${value.slice(3, 5)}${value.slice(1, 3)}`.toUpperCase()
 const assTime = ms => new Date(ms).toISOString().slice(11, 22).replace(/^0/, '')
 const safeAss = text => text.replace(/[{}\\\u0000-\u001f]/gu, value => ({ '{': '｛', '}': '｝', '\\': '＼' })[value] || ' ')
-export function toAss(cues, style, width, height) {
-  const size = Math.round(height * captionSize(style, { width, height }) / 100)
-  const line = `Style: Main,${style.font},${size},${assColor(style.color)},${assColor(style.highlight)},${assColor(style.box ? style.backdrop : '#101018')},&H88101018,${style.bold ? -1 : 0},0,0,0,100,100,0,0,${style.box ? 3 : 1},${style.box ? Math.round(size * 0.18) : style.outline ? Math.max(1, Math.round(size * 0.052)) : 0},0,5,${Math.round(width * .05)},${Math.round(width * .05)},0,1`
-  const entries = ordered(cues).map(cue => {
+export function toAss(cues, trackStyle, width, height) {
+  const styles = new Map()
+  const entries = ordered(cues).flatMap(cue => {
+    const style = captionStyleFor(trackStyle,cue)
+    if (style.hidden) return []
+    const size = Math.round(height * captionSize(style, { width, height }) / 100)
+    const line = `${style.font},${size},${assColor(style.color)},${assColor(style.highlight)},${assColor(style.box ? style.backdrop : '#101018')},&H88101018,${style.bold ? -1 : 0},0,0,0,100,100,0,0,${style.box ? 3 : 1},${style.box ? Math.round(size * 0.18) : style.outline ? Math.max(1, Math.round(size * 0.052)) : 0},0,5,${Math.round(width * .05)},${Math.round(width * .05)},0,1`
+    if (!styles.has(line)) styles.set(line,'Caption'+styles.size)
+    const name = styles.get(line)
     const words = captionWords(cue, style)
     const text = words.map((word, index) => {
-      const gap = index === 0 ? '' : words[index - 1].line === word.line ? ' ' : '\\N'
-      return gap + `{\\1c${assColor(word.color || (word.emphasis ? style.highlight : style.color))}&}${safeAss(style.caseMode ? word.text : captionCase(word.text, style))}`
+      const newLine = index===0 || words[index-1].line!==word.line
+      const gap = index===0 ? '' : newLine ? '\\N' : ' '
+      const row = style.lineTypography?.[word.line]
+      const font = newLine ? `\\fn${row?.font||style.font}\\fs${Math.round(size*(row?.scale??100)/100)}` : ''
+      const content = row?.caseMode ? captionCase(word.text,{caseMode:row.caseMode}) : style.caseMode ? word.text : captionCase(word.text,style)
+      return gap+`{${font}\\1c${assColor(word.color || (word.emphasis ? style.highlight : style.color))}&}${safeAss(content)}`
     }).join('')
     const wrap = style.lines ? '\\q2' : ''
     const position = cuePosition(cue)
     const x = Math.round(width * position.x / 100)
     const y = Math.round(height * position.y / 100)
-    return `Dialogue: 0,${assTime(Math.floor(cue.start / 10) * 10)},${assTime(Math.max(Math.floor(cue.start / 10) + 1, Math.ceil(cue.end / 10)) * 10)},Main,,0,0,0,0,{\\pos(${x},${y})${wrap}}${text}`
+    return `Dialogue: 0,${assTime(Math.floor(cue.start / 10) * 10)},${assTime(Math.max(Math.floor(cue.start / 10) + 1, Math.ceil(cue.end / 10)) * 10)},${name},,0,0,0,0,{\\pos(${x},${y})${wrap}}${text}`
   })
-  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${line}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${entries.join('\n')}\n`
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${[...styles].map(([line,name])=>`Style: ${name},${line}`).join('\n')}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${entries.join('\n')}\n`
 }
 export async function createForeground(input, output, signal) {
   if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
@@ -478,7 +517,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
   const source = [...inputFlags, '-threads', filterThreads, '-filter_threads', filterThreads, '-i', input]
   const fast = renderMode === 'fast'
   const hasCanvas = !fast && hasCanvasArtwork(canvas)
-  if (!hasCanvas && (style.hidden || !cues.length)) {
+  if (!hasCanvas && !cues.some(cue=>!captionStyleFor(style,cue).hidden)) {
     await encodeExport([...source, '-vf', scale], output, width, height, project.durationMs, report, signal,undefined,fast)
     return
   }
@@ -487,7 +526,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     const styleFile = path.join(folder, 'animated-style.json')
     const { durationMs } = project
     const fps = Math.min(60, Math.max(30, Math.round(project.fps || 30)))
-    const overlayFps=Math.min(fps,overlayFpsLimit)
+    const overlayFps=Math.min(fps,Math.max(overlayFpsLimit,cues.some(cue=>cue.transitions?.wordEffect)?30:0))
     const fixedBackground=canvas?.background || canvas?.backgroundImage
     const timedBackgrounds=canvas?.backgrounds || []
     const insetX = fixedBackground || timedBackgrounds.length ? Math.floor(width * canvasInset / 2) * 2 : 0
@@ -497,7 +536,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     const dimensions=timing?`w='if(${timing},${innerW},${width})':h='if(${timing},${innerH},${height})':eval=frame`:`${innerW}:${innerH}`
     const padded = insetX || insetY ? `,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black:eval=frame` : ''
     const paced = `fps=${fps},scale=${dimensions}:flags=lanczos,setsar=1${padded}`
-    const composition = compositionFor(style.hidden ? [] : cues, style, { width, height, fps:overlayFps, durationMs })
+    const composition = compositionFor(cues, style, { width, height, fps:overlayFps, durationMs })
     if (hasCanvas) {
       composition.captions.canvas = canvas
       if (canvas.overlays?.some(layer=>layer.font==='uploaded')) {
@@ -604,15 +643,102 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
   return {input:withAudio,foreground}
 }
 
-export async function addCaptionAudio(video, source, output, folder, events, durationMs, signal) {
-  const sound = path.join(folder, 'caption-sounds.wav')
-  const [{ hasAudio }] = await Promise.all([probe(source), writeCaptionAudio(sound, events, durationMs, signal)])
+export async function renderTimelineVideo(input, foreground, folder, project, clips, resolution, report, signal) {
+  if (!clips.length) return {input,foreground}
+  const exportSize = fitDimensions(project,exportResolutions[resolution])
+  const {width,height} = exportSize.width<project.width ? exportSize : project
+  const fps = Math.min(60,Math.max(30,Math.round(project.fps || 30)))
+  const scaleBox = (w,h,fit,background) => {
+    if (fit==='stretch') return `scale=${w}:${h},setsar=1`
+    const fitFilter = fit==='cover' ? `increase,crop=${w}:${h}` :
+      `decrease,format=rgba,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=${background||'black@0'}`
+    return `scale=${w}:${h}:force_original_aspect_ratio=${fitFilter},setsar=1`
+  }
+  const inputs = [], filters = [`[0:v]fps=${fps},scale=${width}:${height},setsar=1[v0]`], maskBoxes=[]
+  for (const [index,clip] of clips.entries()) {
+    const w=Math.max(2,Math.round(width*clip.width*clip.scale/20000)*2)
+    const h=Math.max(2,Math.round(height*clip.height*clip.scale/20000)*2)
+    const x=Math.round((width*clip.x/100-w/2)/2)*2
+    const y=Math.round((height*clip.y/100-h/2)/2)*2
+    const start=clip.start/1000, end=clip.end/1000
+    const length=(clip.end-clip.start)/1000
+    const enabled=`gte(t,${start})*lt(t,${end})`
+    const background=clip.backing==='color' ? clip.backingColor||'#181520' : clip.backing==='layout' ? 'layout' : undefined
+    let source=clip.file, from=clip.sourceStart/1000, fit=scaleBox(w,h,clip.fit,background==='layout'?'#181520':background)
+    const decoder=[]
+    if (clip.effects.length) {
+      const trimmed=path.join(folder,`insert-${index}.mp4`)
+      await exec(ffmpeg,[...inputFlags,'-ss',String(from),'-i',source,'-an','-t',String(length),
+        '-vf',`fps=${fps}`,...cpuEncode,'-pix_fmt','yuv420p',trimmed],{timeout:120_000,signal})
+      const metadata=path.join(folder,`insert-video-${index}.json`)
+      const styles=path.join(folder,`insert-style-${index}.json`)
+      const effects=path.join(folder,`insert-effects-${index}.json`)
+      const durationMs=clip.end-clip.start
+      await Promise.all([writeFile(metadata,JSON.stringify({video:{width:w,height:h,durationMs,fps}})),
+        writeFile(styles,'{}'),writeFile(effects,JSON.stringify(clip.effects.map(type=>({type,start:0,end:durationMs}))))])
+      source=path.join(folder,`insert-render-${index}.webm`)
+      const flags=['--captions',metadata,'--style',styles,'--source-video',trimmed,'--source-fps',String(fps),'--video-effects',effects,
+        '--alpha-webm','--insert-fit',clip.fit,'--out',source,'--concurrency',effectThreads,'--bundle-parent',folder,'--progress']
+      if (background) flags.push('--insert-background',background)
+      await runRenderTree(process.execPath,[path.join(root,'template/render.mjs'),...flags],{cwd:root,timeout:exportTimeout,signal},
+        'render_progress=',value=>report('effects',.8*(index+value)/clips.length))
+      decoder.push('-c:v','libvpx')
+      from=0
+      fit='setsar=1'
+    }
+    inputs.push(...decoder,'-threads',filterThreads,'-i',source)
+    filters.push(`[${index+1}:v]trim=start=${from}:duration=${length},${fit},fps=${fps},setpts=PTS-STARTPTS+${start}/TB[c${index}]`)
+    filters.push(`[v${index}][c${index}]overlay=x=${x}:y=${y}:enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
+    maskBoxes.push(`drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=black:t=fill:enable='${enabled}'`)
+  }
+  const output=path.join(folder,'timeline-video.mp4')
+  await trackProcess(ffmpeg,[...inputFlags,'-progress','pipe:1','-nostats','-threads',filterThreads,'-i',input,...inputs,
+    '-filter_complex_threads',filterThreads,'-filter_complex',filters.join(';'),'-map',`[v${clips.length}]`,'-map','0:a:0?',
+    ...cpuEncode,'-pix_fmt','yuv420p','-c:a','copy',output],{timeout:exportTimeout,signal},'out_time_us=',
+  value=>report('effects',.8+.18*value/(project.durationMs*1000)))
+  if (foreground) {
+    const mask=path.join(folder,'timeline-mask.mp4')
+    await exec(ffmpeg,[...inputFlags,'-i',foreground,'-vf',`scale=${width}:${height},${maskBoxes.join(',')}`,
+      '-an',...cpuEncode,mask],{timeout:exportTimeout,signal})
+    foreground=mask
+  }
+  report('effects',1)
+  return {input:output,foreground}
+}
+
+export async function addCaptionAudio(video, source, output, folder, events, durationMs, signal,
+  {clips=[],original=1,master=1,localSound} = {}) {
   const stereo = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
-  const limit = `alimiter=limit=0.95:level=0:latency=1,atrim=duration=${durationMs / 1000}[sound]`
-  const graph = hasAudio ? `[1:a:0]${stereo}[speech];[2:a:0]${stereo}[effects];[speech][effects]amix=inputs=2:duration=longest:normalize=0:dropout_transition=0,${limit}`
-    : `[1:a:0]${stereo},${limit}`
-  await exec(ffmpeg, [...inputFlags, '-i', video, ...(hasAudio ? ['-i', source] : []), '-i', sound,
-    '-filter_complex', graph, '-map', '0:v:0', '-map', '[sound]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output],
+  const inputs=[], filters=[]
+  const add=(file,filter)=>{
+    inputs.push('-i',file)
+    filters.push(`[${inputs.length/2}:a:0]${stereo}${filter}[a${filters.length}]`)
+  }
+  if (master && original && (await probe(source)).hasAudio) add(source,`,volume=${original}`)
+  if (master && events.length) {
+    const sound=path.join(folder,'caption-sounds.wav')
+    await writeCaptionAudio(sound,events,durationMs,signal,localSound)
+    add(sound,'')
+  }
+  const containsAudio=new Map()
+  if (master) for (const clip of clips) {
+    if (!clip.gain) continue
+    if (clip.kind==='video') {
+      if (!containsAudio.has(clip.file)) containsAudio.set(clip.file,(await probe(clip.file)).hasAudio)
+      if (!containsAudio.get(clip.file)) continue
+    }
+    add(clip.file,`,atrim=start=${clip.sourceStart/1000}:duration=${(clip.end-clip.start)/1000},asetpts=PTS-STARTPTS,volume=${clip.gain},adelay=${clip.start}:all=1`)
+  }
+  if (!filters.length) {
+    await exec(ffmpeg,[...inputFlags,'-i',video,'-map','0:v:0','-c:v','copy','-an','-movflags','+faststart',output],
+      { timeout:15*60_000,signal })
+    return
+  }
+  const sources=filters.map((_,index)=>`[a${index}]`).join('')
+  const mix=filters.length>1 ? `amix=inputs=${filters.length}:normalize=0:dropout_transition=0,` : ''
+  filters.push(`${sources}${mix}volume=${master},alimiter=limit=0.95:level=0:latency=1,apad,atrim=duration=${durationMs/1000}[sound]`)
+  await exec(ffmpeg, [...inputFlags, '-i', video, ...inputs,
+    '-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[sound]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output],
   { timeout: 15 * 60_000, signal })
 }
 

@@ -4,7 +4,7 @@ import { clipSlot } from './timeline-clips.mjs'
 
 const labels = new Map([...layouts, ...videoEffects])
 const bound = (n,min,max) => Math.max(min,Math.min(max,n))
-const decoration = (kind,serial,index) => {
+export const decoration = (kind,serial,index) => {
   if (kind==='quote') return '<span class="layout-quote-mark"></span>'
   if (kind==='torn') return '<svg class="layout-torn-strip" viewBox="0 0 120 28" preserveAspectRatio="none">'+
     textBackgroundArtwork('red-tear',serial,0,3,120,22)+'</svg>'
@@ -12,7 +12,7 @@ const decoration = (kind,serial,index) => {
   return '<span class="layout-collage layout-card-collage">'+Array.from({length:3},(_,tile)=>
     '<img src="/editor-portraits/'+((index+tile+1)%6)+'.webp" alt="" loading="lazy">').join('')+'</span>'
 }
-function paintCollage(canvas, video) {
+export function paintCollage(canvas, video) {
   if (video.readyState<2 || !video.videoWidth || !video.videoHeight) return
   const ctx=canvas.getContext('2d')
   ctx.fillStyle='#07070b'
