@@ -5,7 +5,7 @@ x-app: &app
     - path: .env
       required: false
   environment: &app-env
-    DATABASE_URL: postgresql://caption:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/caption
+    DATABASE_URL: postgresql://caption:${POSTGRES_PASSWORD:-}@postgres:5432/caption
     RABBITMQ_URL: amqp://caption:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
     REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
     REMOTION_BROWSER_EXECUTABLE: ${CONTAINER_CHROME_PATH:-/usr/bin/chromium}
@@ -23,7 +23,7 @@ services:
     environment:
       POSTGRES_USER: caption
       POSTGRES_DB: caption
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:
