@@ -2,15 +2,12 @@ import React from 'react';
 import {AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {collageTiles, videoLook} from '../../shared/video-effects.mjs';
 import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
+import {originalFrame} from '../../shared/render-ranges.mjs';
 
 export type VideoEffectClip = { id: string; type: string; start: number; end: number };
 export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]; insert?: {fit: 'cover'|'contain'|'stretch';background?:string}}> =
 ({clips, mask, sourceFps, ranges, insert}) => {
-  let frame = useCurrentFrame();
-  for (const [start, end] of ranges) {
-    if (frame < end - start) { frame += start; break; }
-    frame -= end - start;
-  }
+  const frame = originalFrame(useCurrentFrame(), ranges);
   const {width,height,fps} = useVideoConfig();
   const look = videoLook(clips,frame*1000/fps,width,height,mask);
   const picture = Math.floor(frame * sourceFps / fps);

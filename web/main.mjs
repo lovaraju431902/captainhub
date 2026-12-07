@@ -38,7 +38,7 @@ document.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon
 const state = {
   user: null, project: null, trackId: 'original', cueId: null, view: 'templates', filter: 'all', perCaption: false, zoom: 1,
   revision: 0, dirty: false, saving: null, saveTimer: null, playingMs: 0,
-  job: null, uploading: false, toastTimer: null,
+  job: null, exportSubmitting: false, uploading: false, toastTimer: null,
 }
 const video = $('video')
 const frame = $('frame')
@@ -65,7 +65,7 @@ const effects = setupVideoEffects({
   repaint: () => { paintPlayback(); advanceAnimation() },
   openPanel: () => { state.view = 'effects'; renderInspector() }, locked: () => locked(),
 })
-const locked = () => Boolean(state.job || state.uploading)
+const locked = () => Boolean(state.job || state.uploading || state.exportSubmitting)
 const thumbnailImage=document.createElement('img')
 thumbnailImage.className='end-thumbnail'
 thumbnailImage.alt='End thumbnail'
@@ -130,13 +130,16 @@ const shortTime = ms => {
 }
 const fullTime = ms => shortTime(ms) + '.' + String(Math.floor(ms % 1000 / 10)).padStart(2, '0')
 
-async function api(url, method = 'GET', data) {
+async function api(url, method = 'GET', data, {keepalive = false} = {}) {
   const raw = data instanceof FormData
   const response = await fetch(url, {
-    method, headers: data && !raw ? { 'Content-Type': 'application/json' } : {},
+    method, keepalive, headers: data && !raw ? { 'Content-Type': 'application/json' } : {},
     body: raw ? data : data ? JSON.stringify(data) : undefined,
   })
-  const result = await response.json()
+  const result = await response.json().catch(error => {
+    if (response.ok) throw error
+    return {}
+  })
   if (!response.ok) {
     throw Object.assign(new Error(result.error || result.message || 'The request failed.'), { status: response.status })
   }
@@ -152,7 +155,8 @@ function status(text, name = 'check') {
   $('save-state').innerHTML = icon(name) + '<span>' + esc(text) + '</span>'
 }
 function updateLock() {
-  for (const id of ['translate', 'generate', 'export', 'rename', 'track', 'track-tools', 'add-cue', 'upload', 'projects', 'account', 'new-reel']) $(id).disabled = locked()
+  for (const id of ['translate', 'generate', 'export', 'rename', 'track', 'track-tools', 'add-cue', 'upload', 'account', 'new-reel']) $(id).disabled = locked()
+  $('projects').disabled = locked() && state.job?.type !== 'export'
   $('inspector-content').inert = locked()
   $('cue-list').inert = locked()
   $('template-panel').inert = locked()
@@ -188,7 +192,7 @@ async function save() {
   if (state.dirty) await save()
 }
 window.addEventListener('beforeunload', event => {
-  if (state.dirty || state.saving) event.preventDefault()
+  if (state.dirty || state.saving || state.exportSubmitting) event.preventDefault()
 })
 
 const linkedProjectId = () => projectIdFromLocation(location)
@@ -1754,7 +1758,8 @@ function exportProgress(job) {
     (queued ? 'In queue ' + time : 'Elapsed ' + time + ' · ' + remainingTime(job.progress, now)) + '</span>' +
     (job.cancel ? '<button type="button" class="button secondary export-cancel" data-cancel-export="' + esc(job.id) +
       '" data-cancel-url="' + esc(job.cancel) + '"' + (cancelling ? ' disabled' : '') + '>' +
-      (cancelling ? 'Cancelling…' : 'Cancel export') + '</button>' : '') + '</div></div>'
+      (cancelling ? 'Cancelling…' : 'Cancel export') + '</button>' : '') + '</div>' +
+    '<small>Export continues in the background. Find the MP4 in Your exports.</small></div>'
 }
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-cancel-export]')
@@ -1832,6 +1837,18 @@ async function showExports() {
     if (isOpen()) list.textContent = error.message
   }
 }
+function waitForExportStatus(delay) {
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', shown)
+      resolve()
+    }
+    const shown = () => { if (!document.hidden) finish() }
+    const timer = setTimeout(finish,delay)
+    document.addEventListener('visibilitychange',shown)
+  })
+}
 async function monitor(job) {
   state.job = job
   video.pause()
@@ -1842,9 +1859,18 @@ async function monitor(job) {
   try {
     const url = apiRoot() + '/jobs/' + job.id
     let current = job
+    let delay = 1500
     while (['queued', 'running'].includes(current.state)) {
-      await new Promise(resolve => setTimeout(resolve, 1500))
-      current = await api(url)
+      await waitForExportStatus(delay)
+      try {
+        current = await api(url)
+        delay = 1500
+      } catch (error) {
+        if (job.type !== 'export' || !(error instanceof TypeError || error.status === 429 || error.status >= 500)) throw error
+        delay = Math.min(10_000,delay*2)
+        $('job-status').innerHTML = exportProgress(current) + '<small role="status">Reconnecting to check export status…</small>'
+        continue
+      }
       if (current.type === 'export' && pendingExport(current)) $('job-status').innerHTML = exportProgress(current)
     }
     if (current.state === 'failed') throw new Error(current.error || 'Processing failed.')
@@ -1868,9 +1894,23 @@ async function monitor(job) {
   }
 }
 async function startJob(type, extra = {}) {
-  await save()
-  const job = await api(apiRoot() + '/jobs', 'POST', { type, revision: state.revision, trackId: state.trackId, ...extra })
-  void monitor(job)
+  const exportJob = type === 'export'
+  if (exportJob) {
+    if (state.exportSubmitting) return
+    state.exportSubmitting = true
+    updateLock()
+  }
+  try {
+    await save()
+    const job = await api(apiRoot() + '/jobs', 'POST', {type,revision:state.revision,trackId:state.trackId,...extra},
+      {keepalive:exportJob})
+    void monitor(job)
+  } finally {
+    if (exportJob) {
+      state.exportSubmitting = false
+      updateLock()
+    }
+  }
 }
 const sourceLanguages = [
   ['Auto-detect', ''], ['English', 'en'],

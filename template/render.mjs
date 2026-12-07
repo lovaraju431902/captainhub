@@ -83,7 +83,7 @@ const mask = Boolean(args['mask-video']);
 const outputFps = captions.video.fps;
 const sourceFps = Math.min(outputFps, Math.max(1, Math.ceil(Number(args['source-fps']) || outputFps)));
 const insert = args['insert-fit'] && {fit:args['insert-fit'],background:args['insert-background']};
-const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, ranges:captions.effectRanges ?? [], ...(insert && {insert})} : {captions, style, layer};
+const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, ranges:captions.effectRanges ?? [], ...(insert && {insert})} : {captions, style, layer, ranges:captions.captionRanges ?? []};
 let lastUpdate = 0;
 function report(progress) {
   if (!args.progress || (progress < 1 && Date.now() - lastUpdate < 750)) return;
@@ -159,7 +159,11 @@ try {
       serveUrl,
       inputProps,
       ...(args['alpha-webm']
-        ? {codec: 'vp8', pixelFormat: 'yuva420p', videoBitrate: '8M'}
+        ? {codec: 'vp8', pixelFormat: 'yuva420p', videoBitrate: '8M',
+          ffmpegOverride: ({args: flags}) => {
+            const encoder = flags.indexOf('libvpx');
+            return encoder < 0 ? flags : [...flags.slice(0,encoder+1),'-deadline','good','-cpu-used','4',...flags.slice(encoder+1)];
+          }}
         : videoEffects ? {codec:'h264', pixelFormat:'yuv420p', crf:17, x264Preset:'veryfast'}
         : {codec: 'prores', proResProfile: '4444', pixelFormat: 'yuva444p10le'}),
       imageFormat: videoEffects && !mask && !args['alpha-webm'] ? 'jpeg' : 'png',

@@ -33,6 +33,11 @@ when an existing file calls it `DIRECT_URL`.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAIL` | Use the Google OAuth **Web application** client and the Google email that should have admin access. [Google OAuth setup](https://developers.google.com/identity/protocols/oauth2/web-server) |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Use Test Mode API keys locally. Set the webhook secret to a separate random value and configure that same value in Razorpay. [Razorpay setup](BILLING.md#configuration) |
 
+For verified Supabase TLS, include `sslaccept=strict` and
+`sslcert=/run/captainhub/supabase-ca.crt` in `DATABASE_URL`. The Supabase
+Compose file mounts the bundled public CA into the API, migration, and workers.
+[Supabase SSL configuration](https://supabase.com/docs/guides/platform/ssl-enforcement)
+
 Use test credentials, a separate Supabase database or schema, and a separate R2
 bucket for localhost if you want the test and production data isolated.
 

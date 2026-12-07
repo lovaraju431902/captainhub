@@ -20,7 +20,7 @@ const fromVideo = ({props}: {props: any}) => {
     durationInFrames: Math.max(1, Math.ceil((v.durationMs * v.fps) / 1000 - 1e-6)),
   };
 };
-const fromEffects = ({props}: {props: any}) => {
+const fromRanges = ({props}: {props: any}) => {
   const metadata = fromVideo({props});
   const frames = (props.ranges as [number, number][]).reduce((sum, [start,end]) => sum+end-start, 0);
   return frames ? {...metadata, durationInFrames:frames} : metadata;
@@ -33,9 +33,9 @@ export const Root: React.FC = () => (<>
     height={1280}
     fps={30}
     durationInFrames={30}
-    defaultProps={{captions: emptyCaptions, style: {} as Style, layer: 'all'}}
-    calculateMetadata={fromVideo}
+    defaultProps={{captions: emptyCaptions, style: {} as Style, layer: 'all',ranges:[]}}
+    calculateMetadata={fromRanges}
   />
   <Composition id="VideoEffects" component={VideoEffects as React.FC<any>} width={720} height={1280} fps={30}
-    durationInFrames={30} defaultProps={{captions:emptyCaptions,clips:[],mask:false,sourceFps:30,ranges:[]}} calculateMetadata={fromEffects}/>
+    durationInFrames={30} defaultProps={{captions:emptyCaptions,clips:[],mask:false,sourceFps:30,ranges:[]}} calculateMetadata={fromRanges}/>
 </>);

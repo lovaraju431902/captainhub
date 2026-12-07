@@ -6,12 +6,20 @@ services:
     depends_on: !reset {}
     environment:
       DATABASE_URL: &supabase-url ${DATABASE_URL:?Set DATABASE_URL to your Supabase connection string}
+    volumes:
+      - &supabase-ca ./certs/supabase-ca.crt:/run/captainhub/supabase-ca.crt:ro
   api:
     environment:
       DATABASE_URL: *supabase-url
+    volumes:
+      - *supabase-ca
   captions:
     environment:
       DATABASE_URL: *supabase-url
+    volumes:
+      - *supabase-ca
   render:
     environment:
       DATABASE_URL: *supabase-url
+    volumes:
+      - *supabase-ca

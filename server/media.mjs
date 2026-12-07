@@ -13,6 +13,7 @@ import { alignCaptionWords } from './caption-alignment.mjs'
 import { regionalLanguages } from '../shared/regional.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { canvasInset, hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
+import { mergeFrameRanges, restoreFrameTimeline } from '../shared/render-ranges.mjs'
 
 const exec = promisify(execFile)
 function trackProcess(command, args, options, field, update) {
@@ -544,6 +545,30 @@ export async function burn(input, output, folder, project, style, cues, foregrou
         composition.captions.uploadedOverlayFonts = style.uploadedFonts?.filter(font=>canvas.overlays.some(layer=>layer.fontId===font.id))
       }
     }
+    let restoreLayer = ''
+    let layerWindow = ''
+    if (!fixedBackground && !canvas?.overlay) {
+      const frames = Math.ceil(durationMs * overlayFps / 1000 - 1e-6)
+      const windows = [
+        ...cues.filter(cue=>!captionStyleFor(style,cue).hidden),
+        ...timedBackgrounds,
+        ...(canvas?.overlays ?? []),
+      ]
+      // Leave a frame on each side for caption and artwork timestamp rounding.
+      const ranges = mergeFrameRanges(windows.map(({start,end})=>[
+        Math.floor(start * overlayFps / 1000) - 1, Math.ceil(end * overlayFps / 1000) + 1,
+      ]),frames)
+      const drawn = ranges.reduce((total,[start,end])=>total+end-start,0)
+      if (drawn && drawn < frames && ranges.length <= 90) {
+        composition.captions.captionRanges = ranges
+        restoreLayer = `settb=1/${overlayFps},setpts='N+${restoreFrameTimeline(ranges)}'`
+        layerWindow = ":enable='" + ranges.map(([start,end])=>
+          `gte(t*${overlayFps}+0.00001,${start})*lt(t*${overlayFps}+0.00001,${end})`).join('+') + "'"
+        console.log(`Caption overlay renders ${drawn} of ${frames} frames.`)
+      }
+    }
+    const overlayLayer = (input, name) => restoreLayer ? `[${input}:v]${restoreLayer}[${name}];` : ''
+    const layerInput = (input, name) => restoreLayer ? `[${name}]` : `[${input}:v]`
     await Promise.all([writeFile(captionsFile, JSON.stringify(composition.captions)), writeFile(styleFile, JSON.stringify(composition.style))])
     const renderLayer = async (layer, offset = 0, weight = 1) => {
       const file = path.join(folder, layer + '.webm')
@@ -559,18 +584,20 @@ export async function burn(input, output, folder, project, style, cues, foregrou
       if (!foreground) throw new AppError(409, 'Wait for foreground detection before exporting.')
       const behindLayer = await renderLayer('behind', 0, .5)
       const frontLayer = await renderLayer('front', .5, .5)
-      const graph = `[0:v]${paced},split[background][source];` +
-        '[background][1:v]overlay=eof_action=pass:repeatlast=0[withtext];' +
+      const graph = overlayLayer(1,'behind') + overlayLayer(2,'front') +
+        `[0:v]${paced},split[background][source];` +
+        `[background]${layerInput(1,'behind')}overlay=eof_action=pass:repeatlast=0${layerWindow}[withtext];` +
         `[3:v]fps=${fps},scale=${dimensions}:out_range=full,format=gray${padded}[alpha];` +
         '[source][alpha]alphamerge[subject];[withtext][subject]overlay=eof_action=pass[scene];' +
-        '[scene][2:v]overlay=eof_action=pass:repeatlast=0[v]'
+        `[scene]${layerInput(2,'front')}overlay=eof_action=pass:repeatlast=0${layerWindow}[v]`
       await encodeExport([...source, '-c:v', 'libvpx', '-threads', filterThreads, '-i', behindLayer,
         '-c:v', 'libvpx', '-threads', filterThreads, '-i', frontLayer, '-i', foreground, '-filter_complex_threads', filterThreads,
         '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?'], output, width, height, durationMs, report, signal)
       return
     }
     const layerFile = await renderLayer('all')
-    const graph = `[0:v]${paced}[base];[base][1:v]overlay=eof_action=pass:repeatlast=0[v]`
+    const graph = overlayLayer(1,'captions') +
+      `[0:v]${paced}[base];[base]${layerInput(1,'captions')}overlay=eof_action=pass:repeatlast=0${layerWindow}[v]`
     await encodeExport([...source, '-c:v', 'libvpx', '-threads', filterThreads, '-i', layerFile, '-filter_complex_threads', filterThreads,
       '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?'], output, width, height, durationMs, report, signal)
     return
@@ -580,22 +607,18 @@ export async function burn(input, output, folder, project, style, cues, foregrou
   await encodeExport([...source, '-vf', `${scale},ass=filename=captions.ass:fontsdir=../../fonts`], output, width, height, project.durationMs, report, signal, folder,fast)
 }
 
-export async function renderVideoEffects(input, folder, project, clips, foreground, report = () => {}, signal) {
+export async function renderVideoEffects(input, folder, project, clips, foreground, report = () => {}, signal, resolution = defaultExportResolution) {
   if (!clips?.length) return {input,foreground}
   const infoFile = path.join(folder,'effects-video.json')
   const styleFile = path.join(folder,'effects-style.json')
   const clipsFile = path.join(folder,'effects-timing.json')
-  const {width,height,durationMs} = project
+  const exportSize = fitDimensions(project,exportResolutions[resolution])
+  const {width,height} = exportSize.width < project.width ? exportSize : project
+  const {durationMs} = project
   const fps = Math.min(captionRenderFps, Math.max(30, Math.round(project.fps || 30)))
   const frames = Math.max(1, Math.ceil(durationMs * fps / 1000 - 1e-6))
   const atFrame = ms => Math.min(frames, Math.max(0, Math.ceil(ms * fps / 1000 - 1e-6)))
-  const ranges = []
-  for (const [start, end] of clips.map(clip => [atFrame(clip.start), atFrame(clip.end)]).sort((a, b) => a[0] - b[0])) {
-    if (end <= start) continue
-    const previous = ranges.at(-1)
-    if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end)
-    else ranges.push([start, end])
-  }
+  const ranges = mergeFrameRanges(clips.map(clip => [atFrame(clip.start), atFrame(clip.end)]),frames)
   if (!ranges.length) return {input,foreground}
   const sparse = ranges[0][0] !== 0 || ranges[0][1] !== frames
   await Promise.all([
@@ -614,13 +637,7 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
       {cwd:root,timeout:exportTimeout,signal},'render_progress=', value => report('effects', offset + value * weight * .95))
     if (sparse) {
       // Put each compacted effects segment back at its original frame numbers.
-      let drawn = 0
-      const shifts = ranges.map(([start, end]) => {
-        const shift = start - drawn
-        drawn += end - start
-        return {shift, until:drawn}
-      })
-      const placement = shifts.reduceRight((rest, {shift, until}) => rest ? `if(lt(N,${until}),${shift},${rest})` : String(shift), '')
+      const placement = restoreFrameTimeline(ranges)
       const enabled = ranges.map(([start,end]) => `between(n,${start},${end-1})`).join('+')
       const graph = `[0:v]fps=${fps}:start_time=0,tpad=stop_mode=clone:stop=${frames},trim=end_frame=${frames},scale=${width}:${height},setsar=1[base];` +
         `[1:v]settb=1/${fps},setpts='N+${placement}'[paint];[base][paint]overlay=eof_action=pass:repeatlast=0:enable='${enabled}'[v]`

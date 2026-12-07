@@ -17,7 +17,8 @@ export const foregroundJob = (projectId, states = ['done'], client = db) => clie
   orderBy: { createdAt: 'desc' },
 })
 
-const leaseMs = 90_000
+const leaseMs = 5 * 60_000
+const heartbeatMs = 25_000
 const maxAttempts = 3
 export const availableJob = (now = new Date()) => ({
   OR: [{ state: 'queued' }, { state: 'running', leaseUntil: null }, { state: 'running', leaseUntil: { lte: now } }],
@@ -137,7 +138,7 @@ async function execute(job, finish, publish, signal) {
       }
       const hasBoth = effects.length && inserts.length
       const scene = await renderVideoEffects(input, folder, project, effects, foreground,
-        (stage,fraction)=>report(stage,hasBoth ? fraction*.5 : fraction), signal)
+        (stage,fraction)=>report(stage,hasBoth ? fraction*.5 : fraction), signal,job.input.resolution)
       const composite = await renderTimelineVideo(scene.input,scene.foreground,folder,project,inserts,job.input.resolution,
         (stage,fraction)=>report(stage,hasBoth ? .5+fraction*.5 : fraction),signal)
       await burn(composite.input, rendered, folder, project, document.style, active.cues, composite.foreground, report, job.input.resolution, signal, document.canvas,job.input.renderMode)
@@ -213,10 +214,18 @@ export async function runJob(id, types) {
     writes = writes.then(() => db.job.updateMany({ where: owned(), data: { result: { progress: snapshot } } }))
       .catch(error => console.error('Could not persist export progress:', error.message))
   }
-  const heartbeat = setInterval(() => {
-    void db.job.updateMany({ where: owned(), data: { leaseUntil: new Date(Date.now() + leaseMs) } })
-      .catch(error => console.error('Job heartbeat failed:', error.message))
-  }, leaseMs / 3).unref()
+  let renewing = false
+  const heartbeat = setInterval(async () => {
+    if (renewing) return
+    renewing = true
+    try {
+      await db.job.updateMany({ where: owned(), data: { leaseUntil: new Date(Date.now() + leaseMs) } })
+    } catch (error) {
+      console.error('Job heartbeat failed:', error.message)
+    } finally {
+      renewing = false
+    }
+  }, heartbeatMs).unref()
   const cancellation = types.includes('export') ? new AbortController() : null
   let cancellationCheck
   const finish = async (result, client = db) => {
@@ -231,12 +240,14 @@ export async function runJob(id, types) {
     const job = await db.job.findFirst({ where: owned(), include: { project: true } })
     if (job?.type === 'export') {
       let checking = false
+      let checkAfter = 0
       cancellationCheck = setInterval(async () => {
-        if (checking || cancellation.signal.aborted) return
+        if (checking || cancellation.signal.aborted || Date.now() < checkAfter) return
         checking = true
         try {
           if (!await db.job.findFirst({ where: owned(), select: { id: true } })) cancellation.abort(new LostLease())
         } catch (error) {
+          checkAfter = Date.now() + 10_000
           console.error('Could not check export cancellation:', error.message)
         } finally {
           checking = false

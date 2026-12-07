@@ -31,14 +31,16 @@ await mkdir('.studio',{recursive:true})
 const folder=await mkdtemp(path.resolve('.studio','word-animation-'))
 const src=path.join(folder,'source.mp4'),output=path.join(folder,'animated.mp4')
 const ffmpeg=args=>execFileSync('ffmpeg',['-v','error','-y',...args])
-ffmpeg(['-f','lavfi','-i','color=navy:s=144x256:r=30:d=2.2','-c:v','libx264',src])
+ffmpeg(['-f','lavfi','-i','color=navy:s=144x256:r=30:d=3.5','-c:v','libx264',src])
 const cue=makeCue('ONE TWO THREE',100,2000)
 const starts=[250,800,1350]
 cue.words.forEach((word,i)=>Object.assign(word,{start:starts[i],end:starts[i]+290}))
 cue.transitions={in:'none',out:'none',word:false,wordEffect:'letter-feather'}
-const document=documentSchema.parse({style:{...defaultStyle,color:'#ffffff'},tracks:[{id:'source',label:'Source',cues:[cue]}]})
+const later=makeCue('BACK AGAIN',2650,3200)
+later.transitions={...cue.transitions}
+const document=documentSchema.parse({style:{...defaultStyle,color:'#ffffff'},tracks:[{id:'source',label:'Source',cues:[cue,later]}]})
 const stages=[]
-await burn(src,output,folder,{width:144,height:256,durationMs:2200,fps:30},document.style,document.tracks[0].cues,
+await burn(src,output,folder,{width:144,height:256,durationMs:3500,fps:30},document.style,document.tracks[0].cues,
   undefined,(stage,fraction)=>stages.push([stage,fraction]),'720p')
 assert.ok(stages.some(([name])=>name==='captions'))
 function visibleWordsAt(time){
@@ -52,4 +54,7 @@ assert.equal(counts[0],0,counts)
 assert.ok(counts[1]>20&&counts[2]>counts[1]+20&&counts[3]>counts[2]+20,counts)
 const partial=[.30,.33].map(visibleWordsAt)
 assert.ok(partial[0]>0 && partial[1]>partial[0]+20 && partial[1]<counts[1]*.85,[partial,counts])
+assert.equal(visibleWordsAt(2.35),0,'the skipped gap stays transparent')
+assert.ok(visibleWordsAt(3)>20,'later captions stay aligned after the skipped gap')
+assert.equal(visibleWordsAt(3.36),0,'the overlay clears after the final caption')
 console.log('Verified 38 motion curves and a staggered letter reveal at spoken timestamps in the full-style MP4.',{partial,counts})
