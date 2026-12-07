@@ -135,7 +135,7 @@
     </main>
     <input type="file" id="file" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden>
     <input type="file" id="srt-file" accept=".srt,.txt,text/plain" hidden>
-    <dialog id="dialog"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>
+    <dialog id="dialog" aria-labelledby="dialog-title"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>
     <div id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/web/main.mjs"></script>
   </body>

@@ -12,6 +12,25 @@ const visible = new IntersectionObserver(nodes=>{
   }
 },{rootMargin:'120px'})
 const date = new Intl.DateTimeFormat(undefined,{dateStyle:'medium'})
+const expiryDate = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'})
+function updateCountdowns() {
+  const now=Date.now()
+  for (const expiry of cards.querySelectorAll('.project-expiry')) {
+    const minutes=Math.ceil((Date.parse(expiry.dateTime)-now)/60_000)
+    const expired=minutes<=0
+    expiry.textContent=expired?'Expired':`Expires in ${Math.floor(minutes/60)}h ${minutes%60}m`
+    if (expired) {
+      const card=expiry.closest('a')
+      card.removeAttribute('href')
+      card.setAttribute('aria-disabled','true')
+      const video=card.querySelector('video')
+      if (video) {
+        visible.unobserve(video)
+        video.remove()
+      }
+    }
+  }
+}
 const time = ms => {
   const total=Math.floor(ms/1000)
   return Math.floor(total/60)+':'+String(total%60).padStart(2,'0')
@@ -44,6 +63,14 @@ function createCard(project,name) {
   const updated=document.createElement('small')
   updated.textContent=date.format(new Date(project.updatedAt))
   meta.append(title,updated)
+  if (project.expiresAt) {
+    const expiry=document.createElement('time')
+    expiry.className='project-expiry'
+    expiry.dateTime=project.expiresAt
+    const deadline=document.createElement('small')
+    deadline.textContent='Deletion time · '+expiryDate.format(new Date(project.expiresAt))
+    meta.append(expiry,deadline)
+  }
   card.append(poster,meta)
   return card
 }
@@ -63,5 +90,8 @@ async function load() {
   status.hidden=Boolean(projects.length)
   status.textContent='Your saved reels will appear here.'
   cards.replaceChildren(...projects.map(project=>createCard(project,session.user.name)))
+  updateCountdowns()
 }
+setInterval(updateCountdowns,30_000)
+document.addEventListener('visibilitychange',()=>{if (!document.hidden) updateCountdowns()})
 load().catch(error=>{status.textContent=error.message||'Could not load your projects.'})

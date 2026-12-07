@@ -1504,8 +1504,8 @@ function showAccount(_create = false, _after, { projectLink = false, draft, auth
   const message = authError === 'state_mismatch' || authError === 'state_invalid' || authError === 'state_not_found'
     ? 'This sign-in attempt expired or lost its browser cookie. Continue to start a fresh attempt in this tab.'
     : authError === 'access_denied' ? 'Google sign-in was canceled. You can try again.'
-      : authError ? 'Google sign-in could not finish. You can try again.' : 'Continue with your Google account.'
-  showDialog(projectLink ? 'Sign in to open project' : 'Sign in', '<p>' + esc(message) + '</p>', 'Continue with Google', async () => {
+      : authError ? 'Google sign-in could not finish. You can try again.' : 'Save your edits and pick up your projects from any device.'
+  showDialog(projectLink ? 'Sign in to open this project' : 'Sign in to CaptainHub', '<p>' + esc(message) + '</p>', 'Continue with Google', async () => {
     let callback = authError ? googleReturnPath() : projectLink ? location.pathname + location.search + location.hash : '/projects'
     if (draft?.file) {
       const key=await stageReel(draft.file)
@@ -1516,6 +1516,11 @@ function showAccount(_create = false, _after, { projectLink = false, draft, auth
     await googleSignIn(callback)
     return false
   })
+  dialog.dataset.mode='signin'
+  $('cancel-dialog').hidden=true
+  const google=$('dialog-actions').querySelector('[type="submit"]')
+  google.className='button google-auth-button'
+  google.insertAdjacentHTML('afterbegin','<img src="/google-signin.svg" width="20" height="20" alt="">')
 }
 $('account').onclick = () => {
   const id = linkedProjectId()
@@ -1540,6 +1545,10 @@ async function openLinkedProject(id) {
       dialog.close()
       return
     } catch (error) {
+      if (error.status === 410) {
+        showDialog('Project expired', '<p>The 24-hour download window has ended.</p><p><a href="/projects">Back to my projects</a></p>')
+        return
+      }
       if (error.status === 404) {
         showDialog('Project unavailable', '<p>This project may have been deleted or belong to another account.</p>', 'Switch account', async () => {
           await signOut()
@@ -1785,7 +1794,9 @@ function exportRow(job) {
     esc(job.title) + '</strong><small>' + esc(new Date(job.createdAt).toLocaleString()) + '</small>' +
     (pendingExport(job) ? exportProgress(job) : job.state === 'failed' ? '<small class="export-failure">' + esc(job.error || 'Export failed') + '</small>' :
       job.state === 'cancelled' ? '<small>Export cancelled</small>' :
+      job.state === 'expired' ? '<small>Project expired</small>' :
       '<small>' + (label ? label + ' ' : '') + 'MP4 ready' + exportDuration(job) + '</small>') +
+    (job.download && job.expiresAt ? '<small>Download before ' + esc(new Date(job.expiresAt).toLocaleString()) + '</small>' : '') +
     '</div>' + (job.download ? '<a class="button secondary" href="' + esc(job.download) + '">' + icon('download') + ' Download MP4</a>' : '') + '</article>'
 }
 $('your-exports').onclick = showExports
@@ -1878,7 +1889,10 @@ async function monitor(job) {
       $('job-status').textContent = 'Export cancelled'
       return
     }
-    if (current.download) showRecent([current])
+    if (current.download) {
+      state.project.expiresAt=current.expiresAt
+      showRecent([current])
+    }
     else {
       setProject(await api(apiRoot()), current.trackId, { preserveMedia: true })
       if (selected()) seek(previewTime(selected()))
@@ -1976,6 +1990,9 @@ $('export').onclick = () => {
     '<select id="export-resolution" name="resolution">' + options + '</select></div>' +
     (state.config?.fastExport ? '<div class="field"><label for="export-mode">Render mode</label><select id="export-mode" name="renderMode"><option value="styled">Full style</option><option value="fast">Fast subtitles</option></select></div>' : '') +
     '<p class="credit-warning">'+creditNote('MP4 export uses the credits shown above. SRT download is free.')+'</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
+    '<p class="credit-warning">'+(state.project.expiresAt
+      ? 'This project and all its files will be deleted after '+esc(new Date(state.project.expiresAt).toLocaleString())+'.'
+      : 'The first successful MP4 export starts a 24-hour timer. When it ends, this project and all its files are deleted.')+'</p>'+
     dialogButton('export-srt', 'file-text', 'Subtitle file', 'SRT with text and timing'), 'Export MP4', async form => {
     if (!gate()) return false
     if (!state.project.hasMedia) throw new Error('Upload a video to export an MP4.')

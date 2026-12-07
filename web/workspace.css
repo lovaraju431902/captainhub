@@ -333,6 +333,17 @@ dialog[data-mode="reel"] #dialog-content {padding:15px 18px;max-height:68vh}
 .reel-remove {position:absolute;right:15px;top:15px;background:#fff}
 .reel-languages {display:grid;grid-template-columns:1fr 1fr;gap:9px}
 #dialog-content .reel-help {font-size:11px;margin:0}
+dialog[data-mode="signin"] {width:min(440px,calc(100% - 32px));border-radius:22px;box-shadow:0 24px 80px #24124745;background:linear-gradient(160deg,#f7f3ff,#fff 64%)}
+dialog[data-mode="signin"] header {border:0;padding:30px 28px 0;align-items:flex-start;gap:12px}
+dialog[data-mode="signin"] #dialog-title {font-size:25px;line-height:1.2;letter-spacing:-.035em}
+dialog[data-mode="signin"] #dialog-content {padding:8px 28px 4px}
+dialog[data-mode="signin"] #dialog-content p {margin:0;color:#625875;line-height:1.5}
+dialog[data-mode="signin"] #dialog-error {padding-inline:28px}
+dialog[data-mode="signin"] #dialog-actions {padding:18px 28px 28px;border:0;background:transparent}
+dialog[data-mode="signin"] #cancel-dialog {display:none}
+dialog[data-mode="signin"] .google-auth-button {width:100%;min-height:48px;display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;color:#282239;border:1px solid #d9d1eb;border-radius:12px;font-weight:700}
+dialog[data-mode="signin"] .google-auth-button:hover {background:#f8f5ff;border-color:#a891df}
+dialog[data-mode="signin"] .google-auth-button:focus-visible {outline:2px solid #6343cb;outline-offset:2px}
 @media(max-width:1040px) {
   .studio {grid-template-columns:minmax(0,1fr) minmax(230px,32%)}
 }

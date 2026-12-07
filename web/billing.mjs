@@ -1,5 +1,5 @@
-import './billing.css'
 import './pricing.css'
+import './billing.css'
 import {pricingCards,pricingFeatures,creditRules,trialCredits} from '../shared/billing.mjs'
 import {googleSignIn} from './google-sign-in.mjs'
 
@@ -11,7 +11,15 @@ const dashboard=location.pathname.replace(/\/$/,'')==='/dashboard'
 const pagePath=dashboard?'/dashboard':'/billing'
 const requestedPack=new URLSearchParams(location.search).get('pack')
 document.getElementById('wallet-dashboard').hidden=!dashboard
-if (dashboard) document.title='Dashboard · CaptainHub'
+document.querySelector(`.billing-navbar a[href="${pagePath}"]`).setAttribute('aria-current','page')
+if (dashboard) {
+  document.title='Dashboard · CaptainHub'
+  document.body.classList.add('dashboard-page')
+  const heading=document.createElement('h2')
+  heading.id='pricing-title'
+  heading.textContent='Credit packs'
+  document.getElementById('pricing-title').replaceWith(heading)
+}
 async function request(url,body) {
   const response=await fetch(url,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {})
   if (response.status===401) return null
@@ -41,6 +49,7 @@ function render() {
   for (const button of cards.querySelectorAll('button')) button.disabled=busy || Boolean(wallet?.unlimitedCredits)
   document.getElementById('account-name').textContent=wallet?.account.name || 'Sign in to view'
   document.getElementById('account-email').textContent=wallet?.account.email || ''
+  document.getElementById('account-initial').textContent=wallet?.account.name?.trim().slice(0,1).toUpperCase() || 'CH'
   const latest=wallet?.latestPack
   const plan=pricingCards.find(pack=>pack.id===latest?.pack)
   document.getElementById('account-plan').textContent=wallet?.unlimitedCredits ? 'Administrator' : plan?.name || (wallet?'Free':'—')

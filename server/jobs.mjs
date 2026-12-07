@@ -11,6 +11,7 @@ import { usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
 import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents } from '../shared/caption-sounds.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
+import { retentionMs, storagePrefixFor } from './project-storage.mjs'
 
 export const foregroundJob = (projectId, states = ['done'], client = db) => client.job.findFirst({
   where: { projectId, type: 'foreground', input: { equals: { maskVersion: foregroundMaskVersion } }, state: { in: states } },
@@ -27,10 +28,11 @@ class LostLease extends Error {}
 
 async function saveMedia(job, file, suffix, finish) {
   const { project } = job
-  const key = `${project.userId}/${project.id}/${job.id}-${job.leaseToken}${suffix}.mp4`
+  const prefix = project.storagePrefix || await storagePrefixFor(db,project,project.user.name)
+  const key = `${prefix}/${suffix ? 'foreground' : 'exports'}/${job.id}-${job.leaseToken}${suffix}.mp4`
   await store(key, file)
   try {
-    await finish({ key })
+    await finish({ key },db,job.type==='export')
   } catch (error) {
     // A connection error can leave the commit outcome unknown.
     if (error instanceof LostLease) await remove(key).catch(console.error)
@@ -228,16 +230,23 @@ export async function runJob(id, types) {
   }, heartbeatMs).unref()
   const cancellation = types.includes('export') ? new AbortController() : null
   let cancellationCheck
-  const finish = async (result, client = db) => {
+  const finish = async (result, client = db, startRetention = false) => {
     await writes
     if (progress) result = { ...result, progress: { stage: 'done', percent: 100, startedAt } }
-    const finished = await client.job.updateMany({
-      where: owned(), data: { state: 'done', result, leaseToken: null, leaseUntil: null },
-    })
-    if (!finished.count) throw new LostLease()
+    const finalize = async tx=>{
+      const finished = await tx.job.updateMany({
+        where: owned(), data: { state: 'done', result, leaseToken: null, leaseUntil: null },
+      })
+      if (!finished.count) throw new LostLease()
+      if (startRetention) await tx.project.updateMany({
+        where:{jobs:{some:{id}},expiresAt:null},data:{expiresAt:new Date(Date.now()+retentionMs)},
+      })
+    }
+    if (startRetention) await client.$transaction(finalize)
+    else await finalize(client)
   }
   try {
-    const job = await db.job.findFirst({ where: owned(), include: { project: true } })
+    const job = await db.job.findFirst({ where: owned(), include: { project:{include:{user:{select:{name:true}}}} } })
     if (job?.type === 'export') {
       let checking = false
       let checkAfter = 0

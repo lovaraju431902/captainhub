@@ -1,9 +1,9 @@
 import { createReadStream, createWriteStream } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { mkdir, copyFile, stat, unlink } from 'node:fs/promises'
+import { mkdir, copyFile, readdir, stat, unlink } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
-import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3'
 import { driver, runtime } from './config.mjs'
 
 const env = process.env
@@ -52,7 +52,34 @@ export async function store(key, file, contentType = 'video/mp4') {
 }
 export async function remove(key) {
   if (client) await client.send(new DeleteObjectCommand(object(key)))
-  else await unlink(objectPath(key)).catch(error => { if (error.code !== 'ENOENT') throw error })
+  await unlink(objectPath(key)).catch(error => { if (error.code !== 'ENOENT') throw error })
+}
+
+export async function listProjectObjects(prefix) {
+  const keys = new Set()
+  if (client) {
+    let token
+    do {
+      const page = await client.send(new ListObjectsV2Command({Bucket:bucket,Prefix:prefix+'/',ContinuationToken:token}))
+      for (const entry of page.Contents ?? []) if (entry.Key) keys.add(entry.Key)
+      token = page.NextContinuationToken
+    } while (token)
+  }
+  // Local media may predate a switch to R2.
+  const directory = objectPath(prefix)
+  const walk = async (folder,keyPrefix) => {
+    const entries = await readdir(folder,{withFileTypes:true}).catch(error=>{
+      if (error.code !== 'ENOENT') throw error
+      return []
+    })
+    for (const entry of entries) {
+      const key = keyPrefix+'/'+entry.name
+      if (entry.isDirectory()) await walk(path.join(folder,entry.name),key)
+      else if (entry.isFile()) keys.add(key)
+    }
+  }
+  await walk(directory,prefix)
+  return keys
 }
 export async function download(key, file, signal) {
   signal?.throwIfAborted()

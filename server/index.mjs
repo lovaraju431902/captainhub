@@ -12,6 +12,8 @@ import { hasAdminAccess } from './admin-access.mjs'
 import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
 import { AppError, audioPeaks, inScratch, normalize, normalizeTimelineAsset, openAI } from './media.mjs'
 import { timelineAssets } from './project-assets.mjs'
+import { lockOpenProject, projectOpen, projectPrefix, storagePrefixFor } from './project-storage.mjs'
+import { startProjectRetention } from './project-retention.mjs'
 import { download, remove, serve, store } from './storage.mjs'
 import { foregroundJob, startWorker } from './jobs.mjs'
 import { defaultStyle, documentSchema, languages, offlineRomanization, romanizedAudio, toSrt } from '../shared/captions.mjs'
@@ -46,7 +48,7 @@ const jobSchema = z.object({
   renderMode: z.enum(['styled','fast']).optional(),
 })
 const packed = project => {
-  const { mediaKey, userId, ...data } = project
+  const { mediaKey, userId, storagePrefix, purgeStartedAt, ...data } = project
   return { ...data, hasMedia: Boolean(mediaKey) }
 }
 const publicJob = job => ({
@@ -85,6 +87,7 @@ async function checkJobCapacity(tx, userId) {
 const requireProject = async req => {
   const project = await db.project.findFirst({ where: { id: req.params.id, userId: req.user.id } })
   if (!project) throw new AppError(404, 'Project not found.')
+  if (project.purgeStartedAt || (project.expiresAt && +project.expiresAt <= Date.now())) throw new AppError(410,'This project has expired.')
   return project
 }
 const requireJob = async (req, project) => {
@@ -159,7 +162,7 @@ Focus identifies the main headline row (zero based). Set the average row scale n
 app.get('/api/projects', async (req, res) => {
   const projects = await db.project.findMany({
     where: { userId: req.user.id }, orderBy: { updatedAt: 'desc' },
-    select: { id: true, title: true, updatedAt: true, durationMs: true, mediaKey: true },
+    select: { id: true, title: true, updatedAt: true, durationMs: true, mediaKey: true, expiresAt:true },
   })
   res.json(projects.map(({mediaKey,...project})=>({...project,hasMedia:Boolean(mediaKey)})))
 })
@@ -172,10 +175,14 @@ app.get('/api/exports', async (req, res) => {
   const jobs = await db.job.findMany({
     where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-    include: { project: { select: { title: true } } },
+    include: { project: { select: { title: true, expiresAt:true } } },
   })
   res.json({
-    exports: jobs.slice(0, 20).map(job => ({ ...publicJob(job), title: job.project.title })),
+    exports: jobs.slice(0,20).map(job=>({
+      ...publicJob(job),
+      title:job.project.title,expiresAt:job.project.expiresAt,
+      ...(job.project.expiresAt && +job.project.expiresAt<=Date.now() && {download:undefined,state:'expired'}),
+    })),
     next: jobs.length > 20 ? jobs[19].id : null,
   })
 })
@@ -184,8 +191,9 @@ app.post('/api/projects', async (req, res) => {
   const style = catalog.find(item => item.id === preset)?.style ?? defaultStyle
   const project = await db.$transaction(async tx => {
     if (await tx.project.count({ where: { userId: req.user.id } }) >= 25) throw new AppError(429, 'Your workspace can hold 25 projects.')
+    const identity={id:crypto.randomUUID(),title,userId:req.user.id}
     return tx.project.create({ data: {
-      title, userId: req.user.id,
+      ...identity,storagePrefix:projectPrefix(identity,req.user.name),
       document: { style, tracks: [{ id: 'original', label: 'Original', cues: [] }] },
     } })
   })
@@ -197,7 +205,7 @@ app.patch('/api/projects/:id', async (req, res) => {
   const { revision, title, document } = updateSchema.parse(req.body)
   await timelineAssets(project,document.timelineMedia)
   const saved = await db.project.updateMany({
-    where: { id: project.id, revision },
+    where: { id: project.id, revision, ...projectOpen() },
     data: { title, document, revision: { increment: 1 } },
   })
   if (!saved.count) throw new AppError(409, 'This project was updated elsewhere. Reload it before saving again.')
@@ -233,16 +241,20 @@ app.post('/api/projects/:id/assets/:kind',async(req,res,next)=>{
   const {kind}=req.params
   const project=req.project
   const id=crypto.randomUUID()
-  const key=`${project.userId}/${project.id}/assets/${id}.${kind==='music'?'m4a':'mp4'}`
   try {
     const asset=await inScratch(async folder=>{
       const output=path.join(folder,kind==='music'?'music.m4a':'clip.mp4')
       const durationMs=await normalizeTimelineAsset(req.file.path,output,kind,kind==='video'?3000:project.durationMs)
       if (!Number.isFinite(durationMs) || durationMs<100) throw new AppError(422,'The timeline file is too short.')
-      await store(key,output,assetContentType(kind))
+      const prefix=await storagePrefixFor(db,project,req.user.name)
+      const key=`${prefix}/assets/${kind}-${id}.${kind==='music'?'m4a':'mp4'}`
       try {
         const name=path.basename(req.file.originalname).trim().slice(0,100)||'Timeline media'
-        return await db.projectAsset.create({data:{id,projectId:project.id,key,kind,name,durationMs},select:assetFields})
+        return await db.$transaction(async tx=>{
+          await lockOpenProject(tx,project.id)
+          await store(key,output,assetContentType(kind))
+          return tx.projectAsset.create({data:{id,projectId:project.id,key,kind,name,durationMs},select:assetFields})
+        },{timeout:60_000})
       } catch (error) {
         await remove(key).catch(console.error)
         throw error
@@ -265,7 +277,6 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
 }, upload.single('video'), async (req, res) => {
   if (!req.file) throw new AppError(400, 'Choose a video to upload.')
   const project = req.project
-  const key = `${project.userId}/${project.id}/${crypto.randomUUID()}.mp4`
   try {
     let captions
     if (req.body?.captions !== undefined) {
@@ -281,12 +292,14 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
     const { saved, job } = await inScratch(async folder => {
       const output = path.join(folder, 'source.mp4')
       const metadata = await normalize(req.file.path, output)
+      const prefix = await storagePrefixFor(db,project,req.user.name)
+      const key = `${prefix}/source/source-${crypto.randomUUID()}.mp4`
       try {
         await store(key, output)
         return await db.$transaction(async tx => {
           if (captions) await checkJobCapacity(tx, project.userId)
           const attached = await tx.project.updateMany({
-            where: { id: project.id, mediaKey: null, ...(captions ? { revision: project.revision } : {}) },
+            where: { id: project.id, mediaKey: null, ...projectOpen(), ...(captions ? { revision: project.revision } : {}) },
             data: { ...metadata, mediaKey: key },
           })
           if (!attached.count) throw new AppError(409, 'The project changed during upload. Reopen it and try again.')
@@ -330,6 +343,7 @@ app.post('/api/projects/:id/foreground', async (req, res) => {
     if (existing) return existing
     if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
     await checkJobCapacity(tx, req.user.id)
+    await lockOpenProject(tx,project.id)
     const creditCost=await debitCredits(tx,req,jobCredits('foreground',project.durationMs))
     return tx.job.create({ data: { projectId: project.id, type: 'foreground',creditCost, input: { maskVersion: foregroundMaskVersion } } })
   })
@@ -406,6 +420,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   }
   const job = await db.$transaction(async tx => {
     await checkJobCapacity(tx, req.user.id)
+    await lockOpenProject(tx,project.id)
     const creditCost=await debitCredits(tx,req,jobCredits(input.type,project.durationMs,input))
     return tx.job.create({ data: { projectId: project.id, type: input.type, creditCost, input: {
       ...input, ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
@@ -414,7 +429,14 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   })
   res.status(202).json(publicJob(job))
 })
-app.get('/api/projects/:id/jobs/:job', async (req, res) => res.json(publicJob(await requireJob(req, await requireProject(req)))))
+app.get('/api/projects/:id/jobs/:job', async (req, res) => {
+  const project = await requireProject(req)
+  const job = await requireJob(req, project)
+  const expiry = job.type === 'export' && job.state === 'done' && !project.expiresAt
+    ? await db.project.findUnique({where:{id:project.id},select:{expiresAt:true}})
+    : {expiresAt:project.expiresAt}
+  res.json({...publicJob(job),...expiry})
+})
 app.post('/api/projects/:id/jobs/:job/cancel', async (req, res) => {
   const project = await requireProject(req)
   const job = await requireJob(req, project)
@@ -460,6 +482,7 @@ if (process.env.RABBITMQ_URL) {
   startWorker()
 }
 const port = Number(process.env.PORT || 3000)
+startProjectRetention()
 app.listen(port, process.env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), () => console.log(`Caption Studio listening on port ${port}`))
 
 

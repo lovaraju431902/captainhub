@@ -77,6 +77,9 @@ model Project {
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   mediaKey   String?  @unique
+  storagePrefix String?
+  expiresAt DateTime?
+  purgeStartedAt DateTime?
   width      Int      @default(1920)
   height     Int      @default(1080)
   fps        Float    @default(30)
@@ -88,6 +91,7 @@ model Project {
   jobs       Job[]
   assets     ProjectAsset[]
   @@index([userId, updatedAt])
+  @@index([expiresAt, purgeStartedAt])
 }
 model ProjectAsset {
   id         String   @id @default(uuid())

@@ -20,3 +20,6 @@ a:focus-visible{outline:2px solid #6d47de;outline-offset:4px}
 .project-card-meta{padding:9px 10px}
 .project-card-meta h2{margin:0 0 3px;font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .project-card-meta small,#project-status{color:#6d617e}
+.library-retention{max-width:64ch;margin:0 0 20px;color:#665e76;font-size:14px;line-height:1.5}
+.project-expiry{display:table;margin:6px 0 2px;padding:4px 8px;color:#5940a5;background:#f0eaff;border-radius:7px;font-size:12px;font-weight:650}
+.project-card[aria-disabled="true"]{cursor:default}
