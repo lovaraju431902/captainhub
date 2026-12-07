@@ -1,0 +1,17 @@
+# Use with compose.yaml. Send application and migration traffic to Supabase.
+services:
+  postgres:
+    profiles: [bundled-postgres]
+  migrate:
+    depends_on: !reset {}
+    environment:
+      DATABASE_URL: &supabase-url ${DATABASE_URL:?Set DATABASE_URL to your Supabase connection string}
+  api:
+    environment:
+      DATABASE_URL: *supabase-url
+  captions:
+    environment:
+      DATABASE_URL: *supabase-url
+  render:
+    environment:
+      DATABASE_URL: *supabase-url
