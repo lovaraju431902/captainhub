@@ -13,7 +13,7 @@ import { alignCaptionWords } from './caption-alignment.mjs'
 import { regionalLanguages } from '../shared/regional.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { canvasInset, hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
-import { mergeFrameRanges, restoreFrameTimeline } from '../shared/render-ranges.mjs'
+import { mergeFrameRanges } from '../shared/render-ranges.mjs'
 
 const exec = promisify(execFile)
 function trackProcess(command, args, options, field, update) {
@@ -189,6 +189,32 @@ function fitDimensions({ width, height }, limit) {
 function layerDimensions({width,height}) {
   const scale = layerShortEdge ? Math.min(1,layerShortEdge/Math.min(width,height)) : 1
   return {width:Math.round(width*scale/2)*2,height:Math.round(height*scale/2)*2}
+}
+function stitchRenderFrames({ranges,frames,fps,base,paint,label}) {
+  const pieces = []
+  let last = 0
+  let compacted = 0
+  for (const [start,end] of ranges) {
+    if (last<start) pieces.push({type:'base',start:last,end:start})
+    const next = compacted + end-start
+    pieces.push({type:'paint',start:compacted,end:next})
+    compacted=next
+    last=end
+  }
+  if (last<frames) pieces.push({type:'base',start:last,end:frames})
+  const graph = []
+  for (const [type,input] of [['base',base],['paint',paint]]) {
+    const slots = pieces.map((piece,index)=>piece.type===type?index:-1).filter(index=>index>=0)
+    if (slots.length===1) graph.push(`${input}null[${label}in${slots[0]}]`)
+    if (slots.length>1) graph.push(`${input}split=${slots.length}`+slots.map(index=>`[${label}in${index}]`).join(''))
+  }
+  for (const [index,{start,end}] of pieces.entries()) {
+    graph.push(`[${label}in${index}]trim=start_frame=${start}:end_frame=${end},setpts=PTS-STARTPTS[${label}part${index}]`)
+  }
+  // Joining contiguous segments avoids sparse PTS gaps in older FFmpeg framesync.
+  graph.push(pieces.map((_,index)=>`[${label}part${index}]`).join('')+
+    `concat=n=${pieces.length}:v=1:a=0,setpts=N/(${fps}*TB)[${label}]`)
+  return graph.join(';')+';'
 }
 async function container(file) {
   const reader = await open(file, 'r')
@@ -553,10 +579,9 @@ export async function burn(input, output, folder, project, style, cues, foregrou
         composition.captions.uploadedOverlayFonts = style.uploadedFonts?.filter(font=>canvas.overlays.some(layer=>layer.fontId===font.id))
       }
     }
-    let restoreLayer = ''
-    let layerWindow = ''
+    const frames = Math.ceil(durationMs * overlayFps / 1000 - 1e-6)
+    let captionRanges
     if (!fixedBackground && !canvas?.overlay) {
-      const frames = Math.ceil(durationMs * overlayFps / 1000 - 1e-6)
       const windows = [
         ...cues.filter(cue=>!captionStyleFor(style,cue).hidden),
         ...timedBackgrounds,
@@ -567,18 +592,22 @@ export async function burn(input, output, folder, project, style, cues, foregrou
         Math.floor(start * overlayFps / 1000) - 1, Math.ceil(end * overlayFps / 1000) + 1,
       ]),frames)
       const drawn = ranges.reduce((total,[start,end])=>total+end-start,0)
-      if (drawn && drawn < frames && ranges.length <= 90) {
+      if (drawn && drawn < frames && ranges.length <= 45) {
         composition.captions.captionRanges = ranges
-        restoreLayer = `settb=1/${overlayFps},setpts='N+${restoreFrameTimeline(ranges)}'`
-        layerWindow = ":enable='" + ranges.map(([start,end])=>
-          `gte(t*${overlayFps}+0.00001,${start})*lt(t*${overlayFps}+0.00001,${end})`).join('+') + "'"
+        captionRanges = ranges
         console.log(`Caption overlay renders ${drawn} of ${frames} frames.`)
       }
     }
     const upscale = layerSize.width===width && layerSize.height===height ? '' : `scale=${width}:${height}:flags=bicubic`
-    const layerFilters = [upscale,restoreLayer].filter(Boolean).join(',')
-    const overlayLayer = (input, name) => layerFilters ? `[${input}:v]${layerFilters}[${name}];` : ''
-    const layerInput = (input, name) => layerFilters ? `[${name}]` : `[${input}:v]`
+    const overlayLayer = (input, name) => {
+      if (!captionRanges) return upscale ? `[${input}:v]${upscale}[${name}];` : ''
+      const label = name+'dense'
+      return stitchRenderFrames({ranges:captionRanges,frames,fps:overlayFps,label,
+        base:`color=c=black@0.0:s=${layerSize.width}x${layerSize.height}:r=${overlayFps},format=yuva420p,`,
+        paint:`[${input}:v]format=yuva420p,`,
+      })+`[${label}]${upscale || 'null'}[${name}];`
+    }
+    const layerInput = (input, name) => upscale || captionRanges ? `[${name}]` : `[${input}:v]`
     await Promise.all([writeFile(captionsFile, JSON.stringify(composition.captions)), writeFile(styleFile, JSON.stringify(composition.style))])
     const renderLayer = async (layer, offset = 0, weight = 1) => {
       const file = path.join(folder, layer + '.webm')
@@ -596,10 +625,10 @@ export async function burn(input, output, folder, project, style, cues, foregrou
       const frontLayer = await renderLayer('front', .5, .5)
       const graph = overlayLayer(1,'behind') + overlayLayer(2,'front') +
         `[0:v]${paced},split[background][source];` +
-        `[background]${layerInput(1,'behind')}overlay=eof_action=pass:repeatlast=0${layerWindow}[withtext];` +
+        `[background]${layerInput(1,'behind')}overlay=eof_action=pass:repeatlast=0[withtext];` +
         `[3:v]fps=${fps},scale=${dimensions}:out_range=full,format=gray${padded}[alpha];` +
         '[source][alpha]alphamerge[subject];[withtext][subject]overlay=eof_action=pass[scene];' +
-        `[scene]${layerInput(2,'front')}overlay=eof_action=pass:repeatlast=0${layerWindow}[v]`
+        `[scene]${layerInput(2,'front')}overlay=eof_action=pass:repeatlast=0[v]`
       await encodeExport([...source, '-c:v', 'libvpx', '-threads', filterThreads, '-i', behindLayer,
         '-c:v', 'libvpx', '-threads', filterThreads, '-i', frontLayer, '-i', foreground, '-filter_complex_threads', filterThreads,
         '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?'], output, width, height, durationMs, report, signal)
@@ -607,7 +636,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     }
     const layerFile = await renderLayer('all')
     const graph = overlayLayer(1,'captions') +
-      `[0:v]${paced}[base];[base]${layerInput(1,'captions')}overlay=eof_action=pass:repeatlast=0${layerWindow}[v]`
+      `[0:v]${paced}[base];[base]${layerInput(1,'captions')}overlay=eof_action=pass:repeatlast=0[v]`
     await encodeExport([...source, '-c:v', 'libvpx', '-threads', filterThreads, '-i', layerFile, '-filter_complex_threads', filterThreads,
       '-filter_complex', graph, '-map', '[v]', '-map', '0:a:0?'], output, width, height, durationMs, report, signal)
     return
@@ -630,7 +659,7 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
   const atFrame = ms => Math.min(frames, Math.max(0, Math.ceil(ms * fps / 1000 - 1e-6)))
   const ranges = mergeFrameRanges(clips.map(clip => [atFrame(clip.start), atFrame(clip.end)]),frames)
   if (!ranges.length) return {input,foreground}
-  const sparse = ranges[0][0] !== 0 || ranges[0][1] !== frames
+  const sparse = ranges.length<=45 && (ranges[0][0] !== 0 || ranges[0][1] !== frames)
   await Promise.all([
     writeFile(infoFile, JSON.stringify({video:{width,height,durationMs,fps}, effectRanges:sparse ? ranges : []})),
     writeFile(styleFile,'{}'),
@@ -647,11 +676,10 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
     await runRenderTree(process.execPath,[path.join(root,'template/render.mjs'),...flags],
       {cwd:root,timeout:exportTimeout,signal},'render_progress=', value => report('effects', offset + value * weight * .95))
     if (sparse) {
-      // Put each compacted effects segment back at its original frame numbers.
-      const placement = restoreFrameTimeline(ranges)
-      const enabled = ranges.map(([start,end]) => `between(n,${start},${end-1})`).join('+')
-      const graph = `[0:v]fps=${fps}:start_time=0,tpad=stop_mode=clone:stop=${frames},trim=end_frame=${frames},scale=${width}:${height},setsar=1[base];` +
-        `[1:v]settb=1/${fps},setpts='N+${placement}'[paint];[base][paint]overlay=eof_action=pass:repeatlast=0:enable='${enabled}'[v]`
+      const graph = stitchRenderFrames({ranges,frames,fps,label:'v',
+        base:`[0:v]fps=${fps}:start_time=0,tpad=stop_mode=clone:stop=${frames},trim=end_frame=${frames},scale=${width}:${height},setsar=1,`,
+        paint:'[1:v]',
+      }).slice(0,-1)
       await trackProcess(ffmpeg,[...inputFlags,'-progress','pipe:1','-nostats','-threads',filterThreads,'-i',source,
         '-threads',filterThreads,'-i',painted,'-filter_complex_threads',filterThreads,'-filter_complex',graph,'-map','[v]',
         '-c:v','libx264','-threads',cpuThreads,'-preset','veryfast','-crf','17','-pix_fmt','yuv420p',target],
