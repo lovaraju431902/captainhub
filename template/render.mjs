@@ -8,6 +8,7 @@ import {execFile, spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {usesFilmGrain} from '../shared/long-video-effects.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fontsDir = path.resolve(here, '..', 'fonts');
@@ -130,7 +131,7 @@ if (videoEffects) {
   await decode;
   const last = String(sourceFrames - 1).padStart(6, '0') + (mask ? '.png' : '.jpg');
   if (!fs.existsSync(path.join(pictures, last))) die('FFmpeg could not decode enough video frames for the effects.');
-  if (videoEffects.some(clip => clip.type === 'film-grain')) {
+  if (videoEffects.some(clip => usesFilmGrain(clip.type))) {
     fs.copyFileSync(path.resolve(here, '../public/film-grain.png'), path.join(bundleDir, 'public', 'film-grain.png'));
   }
 }

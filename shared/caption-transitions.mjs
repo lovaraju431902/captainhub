@@ -57,6 +57,36 @@ const letters = {
   'letter-wave': {label:'Wave Landing', y:.35, path:'wave', rotation:12},
   'letter-gravity': {label:'Gravity Catch', y:-.92, easing:'spring', sy:1.18},
   'letter-glass': {label:'Glass Assemble', x:.3, y:-.23, sx:1.7, blur:.12, direction:'edge', order:'centre'},
+  'letter-rack-focus': {label:'Rack Focus', blur:.56, sx:1.16, sy:1.16, duration:420},
+  'letter-satin-blur': {label:'Satin Semi-Blur', blur:.095, y:.18, duration:350},
+  'letter-morning-haze': {label:'Morning Haze', blur:.23, x:-.27, y:.38, order:'centre', duration:460},
+  'letter-soft-lens': {label:'Soft Lens Glide', blur:.16, x:.62, sx:.94, order:'reverse'},
+  'letter-diffusion': {label:'Diffusion Fade', blur:.32, sy:1.2, order:'edges', stagger:.68},
+  'letter-crystal': {label:'Crystal Focus', blur:.44, sx:.86, sy:.86, y:-.17, order:'centre'},
+  'letter-prism': {label:'Prism Defocus', blur:.19, x:.52, rotation:24, direction:'alternate'},
+  'letter-dream': {label:'Dream Dissolve', blur:.38, path:'wave', y:.22, duration:470},
+  'letter-velvet-focus': {label:'Velvet Focus', blur:.08, y:-.28, rotation:6, order:'reverse'},
+  'letter-zoom-dolly': {label:'Dolly In', sx:.24, sy:.24, y:.28, duration:400},
+  'letter-zoom-retreat': {label:'Zoom Retreat', sx:1.86, sy:1.86, blur:.15, order:'reverse'},
+  'letter-centre-bloom': {label:'Centre Bloom', sx:.48, sy:.48, order:'centre', easing:'spring'},
+  'letter-edge-zoom': {label:'Edge Zoom', sx:.65, sy:.65, x:.55, order:'edges',direction:'edge'},
+  'letter-zoom-through': {label:'Zoom Through', sx:2.1, sy:2.1, y:-.43, blur:.24, duration:430},
+  'letter-zoom-twist': {label:'Zoom Twist', sx:.42, sy:.42, rotation:33, direction:'alternate'},
+  'letter-zoom-rise': {label:'Zoom Rise', sx:.72, sy:.63, y:.82, blur:.07, stagger:.42},
+  'letter-zoom-accordion': {label:'Zoom Accordion', sx:1.46, sy:.68, rotation:-5, order:'centre'},
+  'letter-zoom-halo': {label:'Halo Zoom', sx:.6, sy:.6, blur:.24, path:'arc', order:'edges'},
+  'letter-studio-slide': {label:'Studio Slide', x:-.96, y:.04, blur:.06, duration:410},
+  'letter-slow-shutter': {label:'Slow Shutter', reveal:true, sy:.38, y:.32, stagger:.7, duration:470},
+  'letter-editorial-fold': {label:'Editorial Fold', sx:.14, sy:.8, rotation:14, order:'reverse'},
+  'letter-silk-drop': {label:'Silk Drop', y:-.76, sx:1.05, sy:.88, blur:.07},
+  'letter-pivot': {label:'Soft Pivot', rotation:43, x:.2, y:.16, direction:'edge',order:'centre'},
+  'letter-split-reveal': {label:'Split Reveal', reveal:true, x:.38, direction:'edge',order:'centre'},
+  'letter-page-turn': {label:'Page Turn', sx:.04, rotation:32, y:-.14, blur:.11, order:'reverse'},
+  'letter-magnetic': {label:'Magnetic Glide', x:.79, y:.18, direction:'alternate',easing:'spring', stagger:.38},
+  'letter-arc-zoom': {label:'Arc Zoom', path:'arc', sx:.58, sy:.73, x:-.38, rotation:-17},
+  'letter-lantern': {label:'Lantern Sway', path:'wave', y:-.44, rotation:21, direction:'alternate'},
+  'letter-float-in': {label:'Floating Reveal', x:.12, y:.57, path:'arc', blur:.12, duration:440},
+  'letter-slate-wipe': {label:'Slate Wipe', reveal:true, x:-.53, sy:.64, rotation:-8, order:'edges'},
 }
 export const letterAnimations = Object.entries(letters).map(([id,{label}]) => [id,label])
 export const isLetterAnimation = effect => Object.hasOwn(letters,effect)
@@ -67,7 +97,7 @@ export const graphemeSlices = text => Array.from(graphemeSegmenter.segment(text)
 export function letterAnimationPose(effect,at,start,end,captionEnd,index,count) {
   if (at < start) return null
   const options = letters[effect]
-  const budget = Math.min(390,Math.max(185,(end-start)*.95),Math.max(1,(captionEnd-start)*.85))
+  const budget = Math.min(options.duration??390,Math.max(185,(end-start)*.95),Math.max(1,(captionEnd-start)*.85))
   if (at >= start+budget) return identity
   const position = count > 1 ? index/(count-1) : 0
   const order = options.order
@@ -76,7 +106,7 @@ export function letterAnimationPose(effect,at,start,end,captionEnd,index,count) 
   const minDistance = count%2 ? 0 : .5
   const fromCentre = maxDistance > minDistance ? (distance-minDistance)/(maxDistance-minDistance) : 0
   const rank = count < 2 ? 0 : order==='reverse' ? 1-position : order==='centre' ? fromCentre : order==='edges' ? 1-fromCentre : position
-  const stagger = Math.min(budget*.56,(count-1)*31)
+  const stagger = Math.min(budget*(options.stagger??.56),(count-1)*31)
   const t = clamp((at-start-rank*stagger)/(budget-stagger))
   if (t === 0) return null
   if (t === 1) return identity

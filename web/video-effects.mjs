@@ -1,4 +1,5 @@
-import { collageTiles, layouts, layoutIds, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { collageTiles, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { gradeIds, longEffectGroups, longEffectIds } from '../shared/long-video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 
@@ -43,6 +44,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   let selectedId
   let drag
   let painted = false
+  let category = 'quick'
+  const categories = [['quick','Layouts & effects'],['long','Long effects']]
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const place = (node, clip) => {
@@ -50,7 +53,12 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     node.parentElement.style.width = (clip.end - clip.start) / duration() * 100 + '%'
   }
   function renderLane() {
-    timeline.replaceChildren(...entries().map(clip => {
+    const rowEnds = []
+    const clips = [...entries()].sort((a,b)=>a.start-b.start || b.end-a.end)
+    timeline.replaceChildren(...clips.map(clip => {
+      const available = rowEnds.findIndex(end=>end<=clip.start)
+      const row = available<0 ? rowEnds.length : available
+      rowEnds[row]=clip.end
       const node = document.createElement('button')
       node.type = 'button'
       node.className = 'effect-clip' + (layoutIds.has(clip.type) ? ' layout-clip' : '')
@@ -66,12 +74,13 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         node.append(handle)
       }
       const slot=document.createElement('template')
-      slot.innerHTML=clipSlot('top:5px;','', 'data-delete-effect-clip="'+clip.id+'"','Delete effect')
+      slot.innerHTML=clipSlot('top:'+(5+29*row)+'px;','', 'data-delete-effect-clip="'+clip.id+'"','Delete effect')
       const wrapper=slot.content.firstElementChild
       wrapper.prepend(node)
       place(node,clip)
       return wrapper
     }))
+    timeline.closest('.timeline').style.setProperty('--effect-lane-height',(34+29*Math.max(0,rowEnds.length-1))+'px')
   }
   function renderPanel() {
     const cards = (items, offset = 0) => items.map(([id,label], index) => {
@@ -86,11 +95,17 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
-    panel.innerHTML = '<div class="video-effects-panel"><h3>Layouts</h3><p>Add a five-second layout at the playhead.</p><div class="video-effect-grid">' + cards(layouts.filter(([id])=>id!=='torn-headline')) +
-      '</div><h3>Video effects</h3><p>Add at the playhead. Drag clips to move them or drag an edge to trim.</p><div class="video-effect-grid">' + cards(videoEffects, 2) +
-      '</div>' + (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
+    const tabs = categories.map(([key,name])=>'<button class="button secondary" type="button" data-effect-category="'+key+'" aria-pressed="'+(category===key)+'">'+name+'</button>').join('')
+    const groups = category==='long'
+      ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
+        longEffectGroups.map(({label,items})=>'<h3>'+label+'</h3><div class="video-effect-grid">'+cards(items)+'</div>').join('')
+      : '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'))+
+        '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards(shortVideoEffects,2)+'</div>'
+    panel.innerHTML = '<div class="video-effects-panel"><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
+      (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
-      '"></label><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') + '</div>'
+      '"></label><button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
+      '<p>Drag the effect clip to move it or drag an edge to trim it.</p>'+groups+'</div>'
   }
   function commit() { change(); renderLane(); renderPanel(); repaint() }
   function remove(id) {
@@ -102,18 +117,33 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     repaint()
   }
   panel.addEventListener('click', event => {
+    const tab=event.target.closest('[data-effect-category]')
+    if (tab) {
+      category=tab.dataset.effectCategory
+      renderPanel()
+      panel.scrollTop=0
+      panel.querySelector('[aria-pressed="true"][data-effect-category]')?.focus()
+      return
+    }
     if (locked()) return
+    if (event.target.closest('[data-full-effect]') && selected()) {
+      Object.assign(selected(),{start:0,end:project().durationMs || duration()})
+      commit()
+      return
+    }
     const add = event.target.closest('[data-add-effect]')
     if (add && project()?.hasMedia && entries().length < 80) {
       const type = add.dataset.addEffect
       const endOfVideo = project().durationMs || duration()
       if (endOfVideo < 100) return
-      const start = Math.min(time(), Math.max(0,endOfVideo - 100))
-      const end = Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : 1500))
+      const grade=gradeIds.has(type)
+      const start = grade ? 0 : bound(time(),0,Math.max(0,endOfVideo-100))
+      const end = grade ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : 1500))
       const clip = {id:crypto.randomUUID(),type,start,end}
       selectedId = clip.id
-      project().document.videoEffects = [...entries(),clip]
-      if (video.paused && layoutIds.has(type)) seek(Math.round(start + Math.min(450, (end - start) / 2)))
+      const existing=grade ? entries().filter(item=>!gradeIds.has(item.type) || item.start!==0 || item.end!==endOfVideo) : entries()
+      project().document.videoEffects = [...existing,clip]
+      if (video.paused && (layoutIds.has(type) || (longEffectIds.has(type) && !grade))) seek(Math.round(start + Math.min(450, (end - start) / 2)))
       commit()
     }
     if (event.target.closest('[data-remove-effect]') && selected()) {

@@ -4,7 +4,9 @@ import {mkdir,mkdtemp} from 'node:fs/promises'
 import path from 'node:path'
 import {defaultStyle,documentSchema,makeCue} from '../shared/captions.mjs'
 import {graphemeSlices,identity,letterAnimationPose,letterAnimations,wordAnimationPose,wordAnimations} from '../shared/caption-transitions.mjs'
-import {burn} from '../server/media.mjs'
+// Pixel samples below target frames on a 30 FPS caption layer.
+process.env.RENDER_OVERLAY_FPS='30'
+const {burn} = await import('../server/media.mjs')
 
 for (const [effect] of wordAnimations) {
   assert.equal(wordAnimationPose(effect,799,800,990,1600),null)
@@ -15,7 +17,7 @@ for (const [effect] of wordAnimations) {
 const poses = wordAnimations.map(([effect]) => JSON.stringify(wordAnimationPose(effect,880,800,1000,1500)))
 assert.equal(new Set(poses).size,wordAnimations.length)
 assert.equal(wordAnimations.length,14)
-assert.equal(letterAnimations.length,24)
+assert.equal(letterAnimations.length,54)
 assert.equal(graphemeSlices('క్ష👩🏽‍💻é').length,3)
 const letterPoses = letterAnimations.map(([effect]) => {
   const poseAt = (time,index) => letterAnimationPose(effect,time,800,1100,1500,index,5)
@@ -37,7 +39,7 @@ const starts=[250,800,1350]
 cue.words.forEach((word,i)=>Object.assign(word,{start:starts[i],end:starts[i]+290}))
 cue.transitions={in:'none',out:'none',word:false,wordEffect:'letter-feather'}
 const later=makeCue('BACK AGAIN',2650,3200)
-later.transitions={...cue.transitions}
+later.transitions={...cue.transitions,wordEffect:'letter-rack-focus'}
 const document=documentSchema.parse({style:{...defaultStyle,color:'#ffffff'},tracks:[{id:'source',label:'Source',cues:[cue,later]}]})
 const stages=[]
 await burn(src,output,folder,{width:144,height:256,durationMs:3500,fps:30},document.style,document.tracks[0].cues,
@@ -57,4 +59,4 @@ assert.ok(partial[0]>0 && partial[1]>partial[0]+20 && partial[1]<counts[1]*.85,[
 assert.equal(visibleWordsAt(2.35),0,'the skipped gap stays transparent')
 assert.ok(visibleWordsAt(3)>20,'later captions stay aligned after the skipped gap')
 assert.equal(visibleWordsAt(3.36),0,'the overlay clears after the final caption')
-console.log('Verified 38 motion curves and a staggered letter reveal at spoken timestamps in the full-style MP4.',{partial,counts})
+console.log('Verified 68 motion curves and staggered letter reveals at spoken timestamps in the full-style MP4.',{partial,counts})

@@ -1,3 +1,5 @@
+import { gradeIds, longEffectGroups, longEffectLook } from './long-video-effects.mjs'
+
 export const layouts = [
   ['video-boxed','Video boxed'], ['framed-card','Framed card'], ['face-bubble','Face bubble'], ['mobile-phone','Mobile phone'],
   ['film-grain','Film Grain'], ['motivation-box','Motivation Box'], ['cinema-window','Cinema Window'],
@@ -5,12 +7,13 @@ export const layouts = [
   ['lower-split','Lower Split'], ['floating-card','Floating Card'], ['neon-frame','Neon Frame'], ['soft-spotlight','Soft Spotlight'],
   ['rounded-quote','Rounded Quote'], ['portrait-collage','Portrait Collage'], ['torn-headline','Torn Headline'],
 ]
-export const videoEffects = [
+export const shortVideoEffects = [
   ['invert-flash','Invert Flash'], ['flash','Flash'], ['zoom','Zoom'], ['shake','Shake'], ['nudge','Nudge'],
   ['bounce','Bounce'], ['colour','Colour'], ['cinema-bars','Cinema Bars'], ['rainbow','Rainbow'], ['blur-pulse','Blur Pulse'],
   ['vibrant','Vibrant'], ['tilt','Tilt'], ['film-look','Film Look'], ['whip-pan','Whip Pan'], ['ken-burns','Ken Burns'],
   ['breathe','Breathe'], ['glitch','Glitch'], ['fire-flash','Fire Flash'], ['torch','Torch'], ['fade','Fade'],
 ]
+export const videoEffects = [...shortVideoEffects,...longEffectGroups.flatMap(group=>group.items)]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
 export const collageTiles = [[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
@@ -37,6 +40,7 @@ const newLayouts = {
 export function videoLook(clips, ms, width, height, mask = false) {
   const active = clips.filter(clip => ms >= clip.start && ms < clip.end)
   const layout = active.reduce((latest, clip) => layoutIds.has(clip.type) && clip.type!=='film-grain' && (!latest || clip.start >= latest.start) ? clip : latest, undefined)
+  const grade = active.findLast(clip=>gradeIds.has(clip.type))
   const amount = clip => (ms - clip.start) / (clip.end - clip.start)
   let x = 0, y = 0, scale = 1, angle = 0, brightness = 1, saturate = 1, hue = 0, contrast = 1, blur = 0, invert = 0, sepia = 0
   let overlay = '', opacity = 0, bars = 0
@@ -47,6 +51,35 @@ export function videoLook(clips, ms, width, height, mask = false) {
     const p = Math.sin(t * Math.PI)
     const a = .5 - .5 * Math.cos(2 * Math.PI * t)
     const attack = Math.pow(p, 7)
+    const look = longEffectLook(clip.type)
+    if (look) {
+      if (gradeIds.has(clip.type) && grade!==clip) continue
+      const elapsed = (ms-clip.start)/1000
+      const strength = grade===clip ? 1 : ease(Math.min(t,1-t)*(clip.end-clip.start)/300)
+      const blend = value => 1+(value-1)*strength
+      const drift = .72+.28*Math.sin(elapsed*1.7 + .9)
+      if (look.gate) {
+        x += Math.sin(elapsed*15)*.006*look.gate*strength
+        y += Math.sin(elapsed*11)*.004*look.gate*strength
+        scale *= 1+.026*look.gate*strength
+      }
+      if (mask) continue
+      brightness *= blend(look.brightness??1)
+      contrast *= blend(look.contrast??1)
+      saturate *= blend(look.saturate??1)
+      hue += (look.hue??0)*strength
+      sepia += (look.sepia??0)*strength
+      blur += (look.blur??0)*strength
+      if (look.flicker) brightness += Math.sin(elapsed*29)*look.flicker*strength
+      if (look.bars) bars = Math.max(bars,look.bars*strength)
+      if (look.tint) tint(look.tint,look.opacity*strength*(look.drift ? 1+(drift-1)*look.drift : 1))
+      if (look.grain && (grain?.opacity??0)<look.grain*strength) {
+        const tick = Math.floor(elapsed*24)
+        grain = {opacity:look.grain*strength,backgroundPosition:`${tick*37%121}px ${tick*61%149}px`,
+          backgroundSize:`${Math.max(36,Math.min(width,height)*.23)}px`}
+      }
+      continue
+    }
     switch (clip.type) {
       case 'invert-flash': invert = Math.max(invert, attack); brightness += attack * .3; break
       case 'flash': tint('#fff', attack * .88); break

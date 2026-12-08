@@ -119,7 +119,7 @@ h1 {font-size:clamp(24px,2.6vw,34px)}
 .timeline-actions .icon {height:29px;width:25px;font-size:17px}
 #zoom-level {font-size:11px;min-width:24px;text-align:center;color:var(--muted)}
 .timeline-body {display:grid;grid-template-columns:66px minmax(0,1fr);padding-right:6px}
-.timeline-labels {display:grid;grid-template-rows:25px 34px 36px 35px 34px var(--overlay-lane-height,34px) var(--sound-fx-lane-height,34px) 34px var(--background-lane-height,34px) var(--media-video-height,34px) var(--media-music-height,34px);border-right:1px solid #eae3f1;background:#fcfafd}
+.timeline-labels {display:grid;grid-template-rows:25px 34px 36px 35px var(--effect-lane-height,34px) var(--overlay-lane-height,34px) var(--sound-fx-lane-height,34px) 34px var(--background-lane-height,34px) var(--media-video-height,34px) var(--media-music-height,34px);border-right:1px solid #eae3f1;background:#fcfafd}
 #timeline-backgrounds {height:var(--background-lane-height,34px);background:#f2faf5}
 .timeline-cue.background-clip {background:#d8f3e2;color:#18563a;border-color:#91cdb0;cursor:grab;touch-action:none}
 .thumbnail-panel .thumbnail-picker {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px;border-radius:12px}
@@ -202,6 +202,9 @@ h1 {font-size:clamp(24px,2.6vw,34px)}
 .video-effects-panel {display:grid;gap:6px;padding:4px 2px 8px}
 .video-effects-panel h3 {font-size:12px;margin:5px 0 0}
 .video-effects-panel p {font-size:10px;color:var(--muted);margin:0 0 3px}
+.effect-category {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:4px}
+.effect-category .button {min-width:0;justify-content:center;font-size:11px}
+.effect-category button[aria-pressed="true"] {border-color:#a88ce6;background:#eee8ff;color:#49278e}
 .video-effect-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(63px,1fr));gap:6px}
 .video-effect-card {display:grid;gap:4px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink);font-size:9px}
 .video-effect-card:hover {border-color:#a589eb;background:#f8f3ff}
@@ -215,7 +218,7 @@ h1 {font-size:clamp(24px,2.6vw,34px)}
 .selected-effect label {display:grid;gap:2px}
 .selected-effect input {width:62px;padding:4px}
 .selected-effect .button {height:31px}
-#timeline-effects {background:#f8f5ff}
+#timeline-effects {height:var(--effect-lane-height,34px);background:#f8f5ff}
 #timeline-overlays {height:var(--overlay-lane-height,34px);background:#f4fbf8}
 .timed-overlay-clip {position:absolute;height:21px;border:1px solid #a7d3c6;border-radius:5px;background:#e1f5ee;color:#215d4d;
   white-space:nowrap;overflow:hidden;text-align:left;font-size:10px;padding:2px 0;cursor:grab;touch-action:none}
@@ -278,6 +281,7 @@ h1 {font-size:clamp(24px,2.6vw,34px)}
 .overlay-background-grid button[aria-pressed="true"] {outline:2px solid #ad93ef;outline-offset:-1px;background:#eee8ff}
 .overlay-background-grid svg {width:100%;display:block;border-radius:4px;background:#292334}
 .overlay-background-grid button:first-child svg {background:#f3eff9;color:#695188}
+.text-png-library svg {display:block;width:100%;aspect-ratio:256/60;background:#e9e3ed;border-radius:4px}
 .font-script-sample {opacity:.75;margin-inline-start:4px}
 .image-template-add {width:100%;justify-content:center;gap:6px;font-size:11px}
 .image-template-add svg {width:14px;height:14px}
