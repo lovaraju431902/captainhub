@@ -120,8 +120,13 @@ export function videoLook(clips, ms, width, height, mask = false) {
       if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + `0 ${12*p}px ${36*p}px #0007`
     }
   }
-  const camera = `translate(${percent(x)},${percent(y)}) rotate(${angle.toFixed(2)}deg) scale(${scale.toFixed(4)})`
-  const filter = mask ? 'none' : `brightness(${brightness}) saturate(${saturate}) hue-rotate(${hue}deg) contrast(${contrast}) blur(${blur * Math.min(width,height)/540}px) invert(${invert}) sepia(${Math.min(1,sepia)})`
+  const camera = [x || y ? `translate(${percent(x)},${percent(y)})` : '', angle ? `rotate(${angle.toFixed(2)}deg)` : '',
+    scale!==1 ? `scale(${scale.toFixed(4)})` : ''].filter(Boolean).join(' ') || 'none'
+  const filter = mask ? 'none' : [
+    brightness!==1 && `brightness(${brightness})`, saturate!==1 && `saturate(${saturate})`, hue!==0 && `hue-rotate(${hue}deg)`,
+    contrast!==1 && `contrast(${contrast})`, blur!==0 && `blur(${blur * Math.min(width,height)/540}px)`,invert!==0 && `invert(${invert})`,
+    sepia!==0 && `sepia(${Math.min(1,sepia)})`,
+  ].filter(Boolean).join(' ') || 'none'
   return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, grain:mask ? null : grain, decor,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }

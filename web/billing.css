@@ -24,6 +24,7 @@ body{margin:0;background:#faf8f5;color:#272019;font:16px system-ui,sans-serif}
 #billing-status{min-height:26px;color:#5735a4}
 #google-signin{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:8px 16px;border:1px solid #dbd2ed;border-radius:10px;background:#fff;color:#282239;font:inherit;font-weight:650;cursor:pointer;margin-bottom:14px}
 #google-signin:hover{background:#f6f1ff}
+#google-signin[hidden]{display:none}
 .billing-brand span{color:#6847d6}
 .billing-navbar a[aria-current="page"]{background:#eee8ff;border-radius:8px;padding:6px 9px}
 .dashboard-page{background:#f8f7fc;color:#201b31}

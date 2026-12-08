@@ -122,15 +122,18 @@ export async function audioPeaks(file, durationMs) {
   return bins.map(level => Math.round(Math.sqrt(level) * 100))
 }
 const mp4 = ['-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart']
-function renderThreads(name, fallback) {
+function renderThreads(name, fallback, limit = 32) {
   const value = Number(process.env[name] || fallback)
   if (!Number.isInteger(value) || value < 1 || value > 32) throw new Error('Invalid ' + name + ' (expected 1–32).')
-  return String(value)
+  return String(Math.min(value, limit))
 }
-const browserThreads = renderThreads('RENDER_FRAME_CONCURRENCY', Math.max(1,Math.min(4,Math.floor(availableParallelism()/2))))
+const renderCpus = availableParallelism()
+const browserThreads = renderThreads('RENDER_FRAME_CONCURRENCY', Math.max(1,Math.min(4,Math.floor(renderCpus/2))), renderCpus)
 const overlayFpsLimit = Number(process.env.RENDER_OVERLAY_FPS || 15)
 if (!Number.isInteger(overlayFpsLimit) || overlayFpsLimit<12 || overlayFpsLimit>60) throw new Error('Set RENDER_OVERLAY_FPS to an integer between 12 and 60.')
-const effectThreads = renderThreads('RENDER_EFFECT_CONCURRENCY', 2)
+const layerShortEdge = Number(process.env.RENDER_LAYER_SHORT_EDGE ?? (renderCpus<=2 ? 540 : 0))
+if (!Number.isInteger(layerShortEdge) || layerShortEdge<0 || (layerShortEdge>0 && layerShortEdge<240)) throw new Error('Set RENDER_LAYER_SHORT_EDGE to 0 or at least 240.')
+const effectThreads = renderThreads('RENDER_EFFECT_CONCURRENCY', 2, renderCpus)
 const filterThreads = renderThreads('RENDER_FILTER_THREADS', 2)
 const cpuThreads = renderThreads('RENDER_CPU_THREADS', 2)
 const cpuEncode = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-threads', cpuThreads]
@@ -182,6 +185,10 @@ async function encodeExport(args, output, width, height, durationMs, report, sig
 function fitDimensions({ width, height }, limit) {
   const scale = Math.min(limit.width / Math.max(width, height), limit.height / Math.min(width, height))
   return { width: Math.max(2, Math.round(width * scale / 2) * 2), height: Math.max(2, Math.round(height * scale / 2) * 2) }
+}
+function layerDimensions({width,height}) {
+  const scale = layerShortEdge ? Math.min(1,layerShortEdge/Math.min(width,height)) : 1
+  return {width:Math.round(width*scale/2)*2,height:Math.round(height*scale/2)*2}
 }
 async function container(file) {
   const reader = await open(file, 'r')
@@ -527,7 +534,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     const styleFile = path.join(folder, 'animated-style.json')
     const { durationMs } = project
     const fps = Math.min(60, Math.max(30, Math.round(project.fps || 30)))
-    const overlayFps=Math.min(fps,Math.max(overlayFpsLimit,cues.some(cue=>cue.transitions?.wordEffect)?30:0))
+    const overlayFps=Math.min(fps,Math.max(overlayFpsLimit,cues.some(cue=>cue.transitions?.wordEffect)?(layerShortEdge?24:30):0))
     const fixedBackground=canvas?.background || canvas?.backgroundImage
     const timedBackgrounds=canvas?.backgrounds || []
     const insetX = fixedBackground || timedBackgrounds.length ? Math.floor(width * canvasInset / 2) * 2 : 0
@@ -537,7 +544,8 @@ export async function burn(input, output, folder, project, style, cues, foregrou
     const dimensions=timing?`w='if(${timing},${innerW},${width})':h='if(${timing},${innerH},${height})':eval=frame`:`${innerW}:${innerH}`
     const padded = insetX || insetY ? `,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black:eval=frame` : ''
     const paced = `fps=${fps},scale=${dimensions}:flags=lanczos,setsar=1${padded}`
-    const composition = compositionFor(cues, style, { width, height, fps:overlayFps, durationMs })
+    const layerSize = layerDimensions({width,height})
+    const composition = compositionFor(cues, style, { ...layerSize, fps:overlayFps, durationMs })
     if (hasCanvas) {
       composition.captions.canvas = canvas
       if (canvas.overlays?.some(layer=>layer.font==='uploaded')) {
@@ -567,8 +575,10 @@ export async function burn(input, output, folder, project, style, cues, foregrou
         console.log(`Caption overlay renders ${drawn} of ${frames} frames.`)
       }
     }
-    const overlayLayer = (input, name) => restoreLayer ? `[${input}:v]${restoreLayer}[${name}];` : ''
-    const layerInput = (input, name) => restoreLayer ? `[${name}]` : `[${input}:v]`
+    const upscale = layerSize.width===width && layerSize.height===height ? '' : `scale=${width}:${height}:flags=bicubic`
+    const layerFilters = [upscale,restoreLayer].filter(Boolean).join(',')
+    const overlayLayer = (input, name) => layerFilters ? `[${input}:v]${layerFilters}[${name}];` : ''
+    const layerInput = (input, name) => layerFilters ? `[${name}]` : `[${input}:v]`
     await Promise.all([writeFile(captionsFile, JSON.stringify(composition.captions)), writeFile(styleFile, JSON.stringify(composition.style))])
     const renderLayer = async (layer, offset = 0, weight = 1) => {
       const file = path.join(folder, layer + '.webm')
@@ -613,7 +623,7 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
   const styleFile = path.join(folder,'effects-style.json')
   const clipsFile = path.join(folder,'effects-timing.json')
   const exportSize = fitDimensions(project,exportResolutions[resolution])
-  const {width,height} = exportSize.width < project.width ? exportSize : project
+  const {width,height} = layerDimensions(exportSize.width < project.width ? exportSize : project)
   const {durationMs} = project
   const fps = Math.min(captionRenderFps, Math.max(30, Math.round(project.fps || 30)))
   const frames = Math.max(1, Math.ceil(durationMs * fps / 1000 - 1e-6))
@@ -627,6 +637,7 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
     writeFile(clipsFile, JSON.stringify(clips)),
   ])
   async function render(source,target,mask,offset,weight) {
+    const started=performance.now()
     report('effects', offset)
     const painted = sparse ? path.join(folder, mask ? 'mask-painted.mp4' : 'effects-painted.mp4') : target
     const flags = ['--captions',infoFile,'--style',styleFile,'--source-video',source,
@@ -647,6 +658,7 @@ export async function renderVideoEffects(input, folder, project, clips, foregrou
       {timeout:exportTimeout,signal},'out_time_us=', value => report('effects', offset + weight * (.95 + .05 * value / (durationMs * 1000))))
     }
     report('effects', offset + weight)
+    console.log('Video effects render ('+(mask?'mask':'video')+', '+width+'x'+height+'): '+Math.round((performance.now()-started)/1000)+'s')
   }
   const stage = path.join(folder,'effects-stage.mp4')
   const withAudio = path.join(folder,'effects-with-audio.mp4')

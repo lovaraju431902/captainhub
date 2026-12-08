@@ -5,6 +5,7 @@ import {googleSignIn} from './google-sign-in.mjs'
 
 const status=document.getElementById('billing-status')
 const signIn=document.getElementById('google-signin')
+const testNotice=document.getElementById('billing-test-notice')
 const format=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0})
 let wallet, busy=false, checkoutScript
 const dashboard=location.pathname.replace(/\/$/,'')==='/dashboard'
@@ -46,6 +47,7 @@ cards.innerHTML=pricingCards.map(pack=>`<article class="price-card" data-plan="$
 document.getElementById('credit-rates').innerHTML=creditRules.map(rule=>'<li>'+rule+'</li>').join('')
 function render() {
   signIn.hidden=Boolean(wallet)
+  testNotice.hidden=wallet?.checkoutMode!=='test'
   for (const button of cards.querySelectorAll('button')) button.disabled=busy || Boolean(wallet?.unlimitedCredits)
   document.getElementById('account-name').textContent=wallet?.account.name || 'Sign in to view'
   document.getElementById('account-email').textContent=wallet?.account.email || ''

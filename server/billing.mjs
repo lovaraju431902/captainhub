@@ -8,6 +8,7 @@ const key=process.env.RAZORPAY_KEY_ID?.trim()
 const secret=process.env.RAZORPAY_KEY_SECRET?.trim()
 const webhookSecret=process.env.RAZORPAY_WEBHOOK_SECRET?.trim()
 export const checkoutReady=Boolean(key && secret && webhookSecret)
+const checkoutMode=key?.startsWith('rzp_test_')?'test':'live'
 const packId=z.enum(creditPacks.map(pack=>pack.id))
 const verifyInput=z.object({orderId:z.string().max(80),paymentId:z.string().regex(/^pay_[a-zA-Z0-9]+$/),signature:z.string().length(64)})
 async function razorpay(endpoint,body) {
@@ -56,7 +57,7 @@ export function installBilling(app) {
         select:{pack:true,credits:true,paidAt:true}}),
     ])
     const {name,email}=req.user
-    res.json({balance:remaining,unlimitedCredits:req.isAdmin,checkoutReady,packs:creditPacks,account:{name,email},latestPack})
+    res.json({balance:remaining,unlimitedCredits:req.isAdmin,checkoutReady,checkoutMode:checkoutReady?checkoutMode:null,packs:creditPacks,account:{name,email},latestPack})
   })
   app.post('/api/billing/orders',async(req,res)=>{
     if (req.isAdmin) throw new AppError(409,'Your admin account already has unlimited credits.')

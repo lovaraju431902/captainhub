@@ -162,7 +162,7 @@ try {
         ? {codec: 'vp8', pixelFormat: 'yuva420p', videoBitrate: '8M',
           ffmpegOverride: ({args: flags}) => {
             const encoder = flags.indexOf('libvpx');
-            return encoder < 0 ? flags : [...flags.slice(0,encoder+1),'-deadline','good','-cpu-used','4',...flags.slice(encoder+1)];
+            return encoder < 0 ? flags : [...flags.slice(0,encoder+1),'-deadline','realtime','-cpu-used','6',...flags.slice(encoder+1)];
           }}
         : videoEffects ? {codec:'h264', pixelFormat:'yuv420p', crf:17, x264Preset:'veryfast'}
         : {codec: 'prores', proResProfile: '4444', pixelFormat: 'yuva444p10le'}),
