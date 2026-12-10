@@ -94,14 +94,23 @@ export async function serve(req, res, key, contentType = 'video/mp4') {
   const range = req.headers.range
   if (range && !/^bytes=(\d+-\d*|-\d+)$/.test(range)) return res.sendStatus(416)
   if (!client || await hasLocalObject(key)) return res.sendFile(objectPath(key), { cacheControl: false, dotfiles: 'allow' })
+  const controller = new AbortController()
+  const disconnected = () => controller.abort()
+  const deadline = setTimeout(()=>controller.abort(),20_000)
+  res.once('close',disconnected)
   try {
-    const { Body, ContentRange, ContentLength } = await client.send(new GetObjectCommand({ ...object(key), ...encryption, Range: range }))
+    const { Body, ContentRange, ContentLength } = await client.send(new GetObjectCommand({ ...object(key), ...encryption, Range: range }), {abortSignal:controller.signal})
+    clearTimeout(deadline)
     if (ContentRange) res.status(206).set('Content-Range', ContentRange)
     res.set('Content-Length', String(ContentLength))
     await pipeline(Body, res)
   } catch (error) {
     if (error.$metadata?.httpStatusCode === 416 && !res.headersSent) return res.sendStatus(416)
+    if (controller.signal.aborted && !res.destroyed && !res.headersSent) return res.sendStatus(504)
     if (!res.destroyed) throw error
+  } finally {
+    clearTimeout(deadline)
+    res.off('close',disconnected)
   }
 }
 

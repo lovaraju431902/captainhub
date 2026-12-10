@@ -12,6 +12,7 @@ import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffec
 import { audioGain } from '../shared/audio-mix.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 import { retentionMs, storagePrefixFor } from './project-storage.mjs'
+import { usesVideoMatte } from '../shared/video-backdrops.mjs'
 
 export const foregroundJob = (projectId, states = ['done'], client = db, version = foregroundMaskVersion) => client.job.findFirst({
   where: { projectId, type: 'foreground', input: { equals: { maskVersion: version } }, state: { in: states } },
@@ -119,7 +120,7 @@ async function execute(job, finish, publish, signal) {
       const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain))
       const rendered = hasMix ? path.join(folder, 'rendered.mp4') : main
       const fast = job.input.renderMode === 'fast'
-      const foregroundNeeded = !fast && trackUsesForeground(document.style,active.cues)
+      const foregroundNeeded = usesVideoMatte(inserts) || !fast && trackUsesForeground(document.style,active.cues)
       const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (active.cues.length && usesAnimatedStyle(document.style, active.cues)))
       const effects = document.videoEffects?.filter(clip => clip.start < project.durationMs) || []
       const effectsStart = foregroundNeeded ? 17 : 6

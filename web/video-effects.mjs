@@ -1,4 +1,4 @@
-import { collageTiles, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { collageTiles, flashEffects, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { gradeIds, longEffectGroups, longEffectIds } from '../shared/long-video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
@@ -45,7 +45,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   let drag
   let painted = false
   let category = 'quick'
-  const categories = [['quick','Layouts & effects'],['long','Long effects']]
+  const categories = [['quick','Layouts & effects'],['flash','Flashes'],['long','Long effects']]
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const place = (node, clip) => {
@@ -90,6 +90,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         '<span class="effect-card-frame" style="left:' + box.left + ';top:' + box.top + ';width:' + box.width + ';height:' + box.height + ';border-radius:' + box.borderRadius + ';box-shadow:' + box.boxShadow + ';transform:' + box.transform + '">' +
         '<img src="/editor-portraits/' + ((index + offset) % 6) + '.webp" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
         (look.overlay ? '<span class="effect-art-tint" style="background:' + look.overlay + ';opacity:' + look.opacity + '"></span>' : '') +
+        (look.bottom ? '<span class="effect-bottom" style="opacity:' + look.bottom + '"></span>' : '') +
         (look.grain ? '<span class="effect-grain" style="opacity:' + look.grain.opacity + ';background-size:' + look.grain.backgroundSize + '"></span>' : '') +
         (look.bars ? '<span class="effect-art-bars" style="--bar:' + look.bars * 100 + '%"></span>' : '') +
         (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
@@ -99,15 +100,27 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     const groups = category==='long'
       ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
         longEffectGroups.map(({label,items})=>'<h3>'+label+'</h3><div class="video-effect-grid">'+cards(items)+'</div>').join('')
-      : '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'))+
+      : category==='flash' ? '<div class="video-effect-grid">'+cards(flashEffects,2)+'</div>' :
+        '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'))+
         '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards(shortVideoEffects,2)+'</div>'
     panel.innerHTML = '<div class="video-effects-panel"><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
       (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
-      '"></label><button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
+      '"></label>'+(layoutIds.has(item.type) && item.type!=='film-grain' ? '<label>Layout background<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#171320')+'"></label>'+
+        '<label>Corner radius<input type="range" min="0" max="45" step="1" data-layout-paint="radius" value="'+(item.radius??7)+'"></label>'+
+        '<button class="button secondary" type="button" data-reset-layout-paint>Reset colors and corners</button>':'')+
+      '<button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
       '<p>Drag the effect clip to move it or drag an edge to trim it.</p>'+groups+'</div>'
   }
   function commit() { change(); renderLane(); renderPanel(); repaint() }
+  panel.addEventListener('input',event=>{
+    const key=event.target.dataset.layoutPaint
+    const item=selected()
+    if(!key || !item || locked())return
+    item[key]=key==='radius'?event.target.valueAsNumber:event.target.value
+    change()
+    repaint()
+  })
   function remove(id) {
     project().document.videoEffects=entries().filter(clip=>clip.id!==id)
     if (selectedId===id) selectedId=undefined
@@ -126,6 +139,11 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       return
     }
     if (locked()) return
+    if (event.target.closest('[data-reset-layout-paint]') && selected()){
+      delete selected().backgroundColor
+      delete selected().radius
+      return commit()
+    }
     if (event.target.closest('[data-full-effect]') && selected()) {
       Object.assign(selected(),{start:0,end:project().durationMs || duration()})
       commit()
@@ -220,11 +238,12 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     Object.assign(foreground.style,look.viewport,{boxShadow:''})
     Object.assign(video.style,look.media)
     Object.assign(subject.style,look.media)
-    treatment.hidden = !(look.opacity || look.bars || look.grain?.opacity)
+    treatment.hidden = !(look.opacity || look.bars || look.bottom || look.grain?.opacity)
     grain.hidden = !look.grain?.opacity
     if (!grain.hidden) Object.assign(grain.style,look.grain)
     tint.style.background = look.overlay
     tint.style.opacity = look.opacity
+    treatment.style.setProperty('--bottom-vignette', look.bottom)
     treatment.style.setProperty('--effect-bar',look.bars * 100 + '%')
     const kind=look.decor?.kind
     decor.hidden=!kind

@@ -160,7 +160,10 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
     const art = isRaster(background.image?.data)
       ? `<image href="${background.image.data}" width="${100*aspect}" height="100" transform="scale(${1/aspect} 1)" preserveAspectRatio="xMidYMid slice"/>`
       : backgroundArtwork(background.id, serial+'-art', ms, background.color)
-    parts.push(`<defs><clipPath id="${serial}"><path clip-rule="evenodd" d="M0 0H100V100H0ZM${inset} ${inset}H${100-inset}V${100-inset}H${inset}Z"/></clipPath></defs><g clip-path="url(#${serial})">${art}</g>`)
+    const edge = 100-inset
+    const radius = (edge-inset)*.07
+    const cutout = `M${inset+radius} ${inset}H${edge-radius}Q${edge} ${inset} ${edge} ${inset+radius}V${edge-radius}Q${edge} ${edge} ${edge-radius} ${edge}H${inset+radius}Q${inset} ${edge} ${inset} ${edge-radius}V${inset+radius}Q${inset} ${inset} ${inset+radius} ${inset}Z`
+    parts.push(`<defs><clipPath id="${serial}"><path clip-rule="evenodd" d="M0 0H100V100H0Z${cutout}"/></clipPath></defs><g clip-path="url(#${serial})">${art}</g>`)
   }
   const image = canvas.overlay
   if (isRaster(image?.data) && [image.x,image.y,image.size].every(Number.isFinite)) {

@@ -42,6 +42,7 @@
             <button id="sound-effects-tab" data-view="sound-effects" title="Sound Effects" aria-label="Sound Effects" aria-pressed="false"><span data-icon="audio-lines"></span><span>Sound Effects</span></button>
             <button id="audio-mixer-tab" data-view="audio-mixer" title="Audio mixer" aria-label="Audio mixer" aria-pressed="false"><span data-icon="volume-2"></span><span>Audio mixer</span></button>
             <button id="thumbnail-tab" data-view="thumbnail" title="Thumbnail" aria-label="Thumbnail" aria-pressed="false"><span data-icon="film"></span><span>Thumbnail</span></button>
+            <button id="custom-tab" data-view="custom" title="Custom mix" aria-label="Custom mix" aria-pressed="false"><span data-icon="sparkles"></span><span>Custom mix</span></button>
           </div>
         </aside>
         <div class="project-header" aria-labelledby="project-name">
@@ -74,10 +75,12 @@
         </section>
 
         <section class="panel video-panel" aria-label="Video preview">
-          <div class="panel-heading"><div class="panel-identity"><span class="panel-icon" data-icon="monitor-play"></span><h2>Preview</h2></div><div class="preview-options"><span class="ratio" id="ratio"></span><button class="icon" id="fullscreen" title="Fullscreen preview" aria-label="Fullscreen preview"><span data-icon="maximize"></span></button></div></div>
+          <div class="panel-heading"><div class="panel-identity"><span class="panel-icon" data-icon="monitor-play"></span><h2>Preview</h2></div><div class="preview-options"><div class="preview-compare" aria-label="Preview version"><button type="button" data-preview-version="edited" aria-pressed="true">Edited</button><button type="button" data-preview-version="original" aria-pressed="false">Original</button></div><span class="ratio" id="ratio"></span><button class="icon" id="fullscreen" title="Fullscreen preview" aria-label="Fullscreen preview"><span data-icon="maximize"></span></button></div></div>
           <div class="preview-area" id="preview">
             <div class="frame" id="frame">
-              <div id="video-viewport" class="video-viewport"><video id="video" preload="metadata" playsinline></video></div>
+              <div id="video-backdrop-under" class="video-backdrop-host" aria-hidden="true"></div>
+              <div id="video-viewport" class="video-viewport"><video id="video" preload="auto" playsinline></video></div>
+              <div id="video-backdrop-subject" class="video-backdrop-host" aria-hidden="true"></div>
               <div id="behind-layer" class="animated-layer" tabindex="0" aria-label="Place the text behind the subject" hidden></div>
               <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
               <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>

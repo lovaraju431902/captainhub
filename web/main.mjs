@@ -29,6 +29,8 @@ import { audioChannels, audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { jobCredits } from '../shared/billing.mjs'
+import { backdropAt } from '../shared/video-backdrops.mjs'
+import { mixOptions, mixProject } from './custom-mix.mjs'
 
 const $ = id => document.getElementById(id)
 const one = selector => document.querySelector(selector)
@@ -104,7 +106,7 @@ const mediaView = () => ({'video-clips':'video','background-music':'music','soun
 const timelineMedia = setupTimelineMedia({project:()=>state.project,video,panel:$('inspector-content'),layer:$('timeline-media-preview'),
   lanes:{video:$('timeline-video-clips'),music:$('timeline-music')},api,time:()=>state.playingMs,duration,seek,change,
   open:kind=>{state.view={video:'video-clips',music:'background-music',sfx:'sound-effects'}[kind];renderInspector();paintPlayback()},
-  current:mediaView,notice,locked,icon,escape:esc,available:()=>Boolean(state.config?.timelineMedia)})
+  current:mediaView,notice,locked,icon,escape:esc,available:()=>Boolean(state.config?.timelineMedia),suspended:()=>state.originalPreview})
 const transitions = setupCaptionTransitions({
   panel:$('inspector-content'),selected,captionList:() => track().cues,
   trackKey:() => (state.project.id ?? 'workspace') + ':' + state.trackId,locked,change,escape:esc,
@@ -161,7 +163,7 @@ function updateLock() {
   $('cue-list').inert = locked()
   $('template-panel').inert = locked()
 }
-function change({audioOnly=false}={}) {
+function change({audioOnly=false, immediate=false}={}) {
   if (!audioOnly) {
     animationInput = undefined
     captionSounds.invalidate()
@@ -171,11 +173,11 @@ function change({audioOnly=false}={}) {
   state.dirty = true
   status('Saving…', 'clock')
   clearTimeout(state.saveTimer)
-  state.saveTimer = setTimeout(() => save().catch(error => notice(error.message)), 450)
+  state.saveTimer = setTimeout(() => save().catch(error => notice(error.message)), immediate ? 0 : 180)
 }
 async function save() {
   clearTimeout(state.saveTimer)
-  if (state.saving) await state.saving
+  while (state.saving) await state.saving
   if (!state.dirty || !state.project.id) return
   state.dirty = false
   state.saving = api(apiRoot(), 'PATCH', {
@@ -269,6 +271,7 @@ function renderCues() {
   $('seek').max = total
   const tickCount = 6 * state.zoom
   $('timeline-track').style.width = state.zoom * 100 + '%'
+  $('timeline-track').style.setProperty('--timeline-grid-step',100/tickCount+'%')
   $('zoom-level').value = state.zoom + '×'
   $('zoom-out').disabled = state.zoom <= 1
   $('zoom-in').disabled = state.zoom >= 8
@@ -282,7 +285,9 @@ function renderCues() {
     const length = (cue.end - cue.start) * 100 / total
     return clipSlot('top:5px;left:'+cue.start*100/total+'%;width:'+length+'%',
       '<button type="button" class="timeline-cue '+(cue.id===state.cueId?'selected':'')+'" data-cue="'+esc(cue.id)+
-      '" title="'+esc(cueText(cue))+'">'+esc(cueText(cue))+'</button>',
+      '" title="'+esc(cueText(cue))+' · '+fullTime(cue.start)+'–'+fullTime(cue.end)+'">'+
+      '<span class="effect-handle start" data-caption-edge="start"></span><span class="overlay-clip-label">'+esc(cueText(cue))+
+      '</span><span class="effect-handle end" data-caption-edge="end"></span></button>',
       'data-delete-timeline-cue="'+esc(cue.id)+'"','Delete caption')
   }).join('')
   effects.renderLane()
@@ -378,13 +383,15 @@ $('foreground-retry').onclick = () => {
 }
 function paintPlayback() {
   const ms = state.playingMs
-  thumbnail.paint(ms)
-  effects.paint(ms)
-  backgrounds.paint(ms)
   paintMainAudio()
-  timelineMedia.paint(ms)
-  overlays.paint()
-  captionSounds.tick(ms)
+  if (!state.originalPreview) {
+    thumbnail.paint(ms)
+    effects.paint(ms)
+    backgrounds.paint(ms)
+    timelineMedia.paint(ms)
+    overlays.paint()
+    captionSounds.tick(ms)
+  }
   const total = duration()
   $('playhead').textContent = fullTime(ms)
   $('duration').textContent = fullTime(total)
@@ -395,7 +402,7 @@ function paintPlayback() {
     const position = ms / total * $('timeline-track').offsetWidth
     if (position < rail.scrollLeft || position > rail.scrollLeft + rail.clientWidth - 14) rail.scrollLeft = position - 20
   }
-  paintCaption(total)
+  if (!state.originalPreview) paintCaption(total)
 }
 function captionLayers(cues, total) {
   const { document: { style }, width, height } = state.project
@@ -416,8 +423,10 @@ function paintCaption(total = duration()) {
   const animated = Boolean(transitionPreview) || usesAnimatedStyle(trackStyle,track().cues)
   const style = captionStyleFor(trackStyle,active)
   const depth = Boolean(active && !style.hidden && usesForeground(style))
-  const maskUrl = foregroundSource(depth) || (foregroundState?.id === state.project.id && foregroundState?.url)
-  const showBehind = foreground.update(maskUrl, ms, depth)
+  const subject = backdropAt(state.project.document.timelineMedia,ms)?.backdropMode==='subject'
+  const maskUrl = foregroundSource(depth||subject) || (foregroundState?.id === state.project.id && foregroundState?.url)
+  const showBehind = foreground.update(maskUrl, ms, depth||subject)
+  frame.classList.toggle('backdrop-matte-ready',showBehind)
   overlay.dataset.cue = active?.id || ''
   animatedLayer.dataset.cue = active?.id || ''
   behindLayer.dataset.cue = active?.id || ''
@@ -452,7 +461,7 @@ function paintCaption(total = duration()) {
   const showAnimation = Boolean(active && animated && !style.hidden && committedAnimation &&
     (committedAnimation === input || (committedAnimation.style.name === input?.style.name && committedAnimation.layer === input?.layer)))
   animatedLayer.hidden = !showAnimation
-  behindLayer.hidden = !showAnimation || !showBehind
+  behindLayer.hidden = !showAnimation || !showBehind || !depth
   behindPreview?.update(behind ?? null, captionMs)
   overlay.hidden = !active || depth || Boolean(style.hidden) || showAnimation
   if (overlay.hidden) return
@@ -475,8 +484,11 @@ new ResizeObserver(([entry]) => {
 }).observe(frame)
 function seek(ms) {
   stopThumbnailPlayback()
-  state.playingMs = clamp(ms, 0, duration())
-  if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, state.playingMs / 1000)
+  state.playingMs = clamp(ms, 0, state.originalPreview ? state.project.durationMs || duration() : duration())
+  if (Number.isFinite(video.duration)) {
+    const target = Math.min(video.duration, state.playingMs / 1000)
+    if (Math.abs(target-video.currentTime) > .012) video.currentTime = target
+  }
   paintPlayback()
 }
 function stopThumbnailPlayback() {
@@ -504,47 +516,61 @@ function pausePlay() {
   if (!state.project.hasMedia) { notice('Upload a video to play the preview.'); return }
   if (thumbnailFrame!==undefined) return stopThumbnailPlayback()
   const item=state.project.document.thumbnail
-  if (item && state.playingMs>=state.project.durationMs) {
+  if (!state.originalPreview && item && state.playingMs>=state.project.durationMs) {
     if (state.playingMs<state.project.durationMs+item.duration) return playThumbnail()
     seek(0)
   }
   if (video.paused) {
     const sound = state.project.document.captionSound
-    if ((sound?.id && sound.id !== 'none' && sound.volume) || state.project.document.soundEffects?.length) captionSounds.unlock()
+    if (!state.originalPreview && ((sound?.id && sound.id !== 'none' && sound.volume) || state.project.document.soundEffects?.length)) captionSounds.unlock()
     video.play().catch(() => notice('This video could not be played.'))
   }
   else video.pause()
 }
-video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(video.duration, state.playingMs / 1000) })
+video.addEventListener('loadedmetadata', () => {
+  if (state.playingMs > 15) video.currentTime = Math.min(video.duration, state.playingMs / 1000)
+})
+let bufferTimer
+for (const event of ['waiting','playing','pause','seeked','canplay','emptied','error']) video.addEventListener(event,()=>{
+  clearTimeout(bufferTimer)
+  frame.classList.remove('preview-buffering')
+  if (event==='waiting' && !video.paused) bufferTimer=setTimeout(()=>frame.classList.add('preview-buffering'),500)
+  if (['playing','seeked','canplay'].includes(event)) advanceAnimation()
+})
 for (const event of ['loadeddata', 'seeked']) video.addEventListener(event, () => {
-  if (state.project && trackUsesForeground(state.project.document.style,track().cues)) paintPlayback()
+  if (state.project && (trackUsesForeground(state.project.document.style,track().cues) ||
+    backdropAt(state.project.document.timelineMedia,state.playingMs)?.backdropMode==='subject'))paintPlayback()
 })
 video.addEventListener('timeupdate', () => {
-  const thumb=state.project?.document.thumbnail
+  const thumb=!state.originalPreview && state.project?.document.thumbnail
   if (thumb && state.playingMs>=state.project.durationMs) return
   if (Math.abs(video.currentTime * 1000 - state.playingMs) < 50 && video.paused) return
   state.playingMs = Math.min(thumb ? state.project.durationMs-1 : Infinity,Math.round(video.currentTime * 1000))
   paintPlayback()
 })
 video.addEventListener('ended',()=>{
-  if (!state.project?.document.thumbnail || state.playingMs>=state.project.durationMs) return
+  if (state.originalPreview || !state.project?.document.thumbnail || state.playingMs>=state.project.durationMs) return
   state.playingMs=state.project.durationMs
   playThumbnail()
 })
 for (const type of ['play', 'pause']) video.addEventListener(type, () => {
   $('play').innerHTML = icon(video.paused && thumbnailFrame===undefined ? 'play' : 'pause')
+  if (state.view==='templates' || state.view==='my-templates') {
+    if (type==='play') cancelCardAnimation()
+    else renderTemplates()
+  }
   if (state.project) paintPlayback()
   if (type === 'play') advanceAnimation()
 })
 function advanceAnimation() {
-  if (animationFrame != null || video.paused || video.ended) return
+  if (animationFrame != null || video.paused || video.ended || state.originalPreview) return
   animationFrame = requestAnimationFrame(() => {
     animationFrame = undefined
-    if (video.paused || video.ended) return
+    if (video.paused || video.ended || video.seeking || video.readyState<3 || state.originalPreview) return
     const sound = state.project.document.captionSound
     if (usesAnimatedStyle(state.project.document.style,track().cues) || state.project.document.canvas?.background || state.project.document.canvas?.backgrounds?.length || state.project.document.canvas?.overlays?.length || state.project.document.videoEffects?.length || (sound?.id !== 'none' && sound?.volume) || state.project.document.soundEffects?.length || state.project.document.timelineMedia?.length) {
-      state.playingMs = Math.min(state.project.document.thumbnail?state.project.durationMs-1:Infinity,Math.round(video.currentTime * 1000))
-      paintPlayback()
+      const ms=Math.min(state.project.document.thumbnail?state.project.durationMs-1:Infinity,Math.round(video.currentTime * 1000))
+      if (ms!==state.playingMs) {state.playingMs=ms;paintPlayback()}
       advanceAnimation()
     }
   })
@@ -555,11 +581,11 @@ $('forward').onclick = () => seek(duration())
 const mixPanel = $('inspector-content')
 function paintMainAudio() {
   const mix = state.project.document.audioMix
-  const gain = audioGain(mix?.original)*audioGain(mix?.master)
+  const muted = Boolean(state.originalPreview ? state.originalMuted : mix?.master?.muted)
+  const gain = state.originalPreview ? (muted ? 0 : 1) : audioGain(mix?.original)*audioGain(mix?.master)
   if (video.volume !== gain) video.volume = gain
   if (video.muted !== (gain===0)) video.muted = gain===0
   const button = $('mute')
-  const muted = Boolean(mix?.master?.muted)
   if (button.getAttribute('aria-pressed') !== String(muted)) {
     button.setAttribute('aria-pressed',String(muted))
     button.title = muted ? 'Unmute final audio' : 'Mute final audio'
@@ -577,7 +603,28 @@ function renderAudioMixer() {
   mixPanel.innerHTML='<div class="audio-mixer"><p>Set the levels for preview and export. Select a timeline clip to adjust it individually.</p>'+
     audioChannels.map(([id,label])=>audioControl('mix-'+id,label,mix?.[id],icon)).join('')+'</div>'
 }
-$('mute').onclick=()=>toggleMix('master')
+$('mute').onclick=()=>{
+  if (!state.originalPreview) return toggleMix('master')
+  state.originalMuted=!state.originalMuted
+  paintMainAudio()
+}
+one('.preview-compare').onclick=event=>{
+  const version=event.target.closest('[data-preview-version]')
+  if(!version)return
+  state.originalPreview=version.dataset.previewVersion==='original'
+  frame.classList.toggle('original-preview',state.originalPreview)
+  for(const button of version.parentElement.children)button.setAttribute('aria-pressed',button===version)
+  if(state.originalPreview){
+    stopThumbnailPlayback()
+    captionSounds.invalidate()
+    timelineMedia.pause()
+    foreground.update('',0,false)
+    $('foreground-status').hidden=true
+    if(state.playingMs>state.project.durationMs)seek(state.project.durationMs)
+  }
+  paintPlayback()
+  advanceAnimation()
+}
 function toggleMix(channel) {
   if (locked()) return
   setMix(channel,{muted:!state.project.document.audioMix?.[channel]?.muted})
@@ -605,6 +652,56 @@ function seekTimeline(event) {
 }
 $('timeline-scale').onclick = seekTimeline
 $('waveform').onclick = seekTimeline
+function markTimelineLane(event){
+  const row=event.target.closest('.timeline-lane,.timeline-scale')
+  if(!row)return
+  const lanes=[...$('timeline-track').querySelectorAll('.timeline-scale,.timeline-lane')]
+  const active=lanes.indexOf(row)
+  lanes.forEach((lane,index)=>lane.classList.toggle('active-lane',index===active))
+  Array.from(one('.timeline-labels').children).forEach((label,index)=>label.classList.toggle('active-lane',index===active))
+}
+for(const event of ['pointerdown','focusin'])$('timeline-track').addEventListener(event,markTimelineLane)
+const cueLane=$('timeline-cues')
+let cueTrim
+cueLane.addEventListener('pointerdown',event=>{
+  const edge=event.target.closest('[data-caption-edge]')?.dataset.captionEdge
+  const button=event.target.closest('[data-cue]')
+  const cue=track().cues.find(item=>item.id===button?.dataset.cue)
+  if(!edge||!cue||locked()||event.button!==0)return
+  event.preventDefault()
+  video.pause()
+  cueTrim={id:event.pointerId,edge,cue,start:cue.start,end:cue.end,x:event.clientX,slot:button.parentElement,owner:track(),total:duration()}
+})
+window.addEventListener('pointermove',event=>{
+  if(cueTrim?.id!==event.pointerId||cueTrim.owner!==track())return
+  const {x,edge,cue,start,end,slot,total}=cueTrim
+  const width=cueLane.getBoundingClientRect().width
+  if(!width)return
+  const delta=Math.round((event.clientX-x)*total/width)
+  const min=Math.min(100,end-start)
+  const maximum=Math.max(end,state.project.durationMs||duration())
+  cue[edge]=edge==='start'?clamp(start+delta,0,end-min):clamp(end+delta,start+min,maximum)
+  slot.style.left=cue.start*100/total+'%'
+  slot.style.width=(cue.end-cue.start)*100/total+'%'
+  slot.firstElementChild.title=fullTime(cue.start)+'–'+fullTime(cue.end)
+})
+function finishCueTrim(event){
+  if(!cueTrim || (event.pointerId!=null&&cueTrim.id!==event.pointerId))return
+  const {cue,start,end,owner}=cueTrim
+  cueTrim=undefined
+  if(owner!==track())return
+  if(event.type!=='pointerup'){Object.assign(cue,{start,end});renderCues();return}
+  if(cue.start!==start||cue.end!==end){
+    const retime=ms=>cue.start+Math.round(clamp((ms-start)/(end-start),0,1)*(cue.end-cue.start))
+    for(const word of cue.words){
+      if(Number.isFinite(word.start))word.start=retime(word.start)
+      if(Number.isFinite(word.end))word.end=retime(word.end)
+    }
+    change({immediate:true})
+  }
+  chooseCue(cue.id)
+}
+for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,finishCueTrim)
 $('timeline-words').onclick = event => {
   if (locked()) return
   const deletion=event.target.closest('[data-delete-word]')
@@ -847,7 +944,7 @@ function renderTemplates() {
 }
 function animateTemplate(card, personal) {
   const preset = personal ? {id:'personal',style:personal.style,sample:personal.style.referenceDesign?.sample || 'Make it yours.'} : styleById.get(card?.dataset.preset)
-  if (!preset || cardAnimations.has(card)) return
+  if (!preset || !video.paused || cardAnimations.has(card)) return
   const active = {card}
   active.footage=card.querySelector('.demo-footage')
   if(active.footage)active.stopFootage=mountDemoFootage(active.footage,Number(active.footage.dataset.demoId))
@@ -916,7 +1013,7 @@ $('template-grid').onclick = event => {
   } else applyPreset(card.dataset.preset)
 }
 function refreshCueTemplate() {
-  change()
+  change({immediate:true})
   if (video.paused && selected()) seek(previewTime(selected(),captionStyleFor(state.project.document.style,selected())))
   renderInspector()
   paintPlayback()
@@ -934,7 +1031,7 @@ $('template-scope').onclick = event => {
   refreshCueTemplate()
 }
 $('create-image-template').onclick = () => { if (!locked()) showImageTemplateDialog() }
-function applyPreset(id) {
+function applyPreset(id, quiet = false) {
   const preset = styleById.get(id)
   if (!preset) return
   for (const cue of track().cues) delete cue.template
@@ -943,14 +1040,19 @@ function applyPreset(id) {
   if (previous.uploadedFont) state.project.document.style.uploadedFont = previous.uploadedFont
   if (previous.uploadedFonts) state.project.document.style.uploadedFonts = previous.uploadedFonts
   if (previous.background === 'solid') state.project.document.style.backdrop = previous.backdrop
-  change()
+  if (quiet) return
+  change({immediate:true})
   for (const card of $('template-grid').querySelectorAll('[data-preset]')) card.setAttribute('aria-pressed', card.dataset.preset === id)
   $('current-style').textContent = preset.label
   const cue = track().cues.find(item => state.playingMs >= item.start && state.playingMs < item.end) || selected() || ordered(track().cues)[0]
   if (video.paused && cue) {
     state.cueId = cue.id
-    seek(previewTime(cue))
-    renderCues()
+    if (state.playingMs<cue.start || state.playingMs>=cue.end)seek(previewTime(cue))
+    document.querySelectorAll('[data-cue].cue,[data-cue].timeline-cue').forEach(button=>{
+      const active=button.dataset.cue===cue.id
+      button.classList.toggle('selected',active)
+      button.setAttribute('aria-pressed',active)
+    })
   }
   paintPlayback()
   advanceAnimation()
@@ -1114,7 +1216,7 @@ function renderInspector() {
   $('workspace-heading').textContent = {
     text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
     transition:'Transitions', 'sound-effects':'Sound Effects', 'background-music':'Background music', 'video-clips':'Video clips','audio-mixer':'Audio mixer',
-    backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',
+    backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',custom:'Custom mix',
   }[view]
   $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   document.querySelectorAll('.workspace-tabs [data-view]').forEach(button => {
@@ -1143,9 +1245,32 @@ function renderInspector() {
   if (view==='video-clips'||view==='background-music') {timelineMedia.renderPanel(mediaView());return}
   if (view === 'thumbnail') { thumbnail.renderPanel(); return }
   if (view === 'backdrop') { backgrounds.render(); return }
+  if (view === 'custom') { renderCustomMix(panel); return }
 
   renderEditTools(panel, cue, style)
 }
+const customChoices=new Set(['templates','transitions','effects'])
+function renderCustomMix(panel){
+  panel.innerHTML='<section class="custom-mix"><p>Choose what to randomize at the playhead.</p><div>'+
+    mixOptions.map(([id,label,help])=>'<label><input type="checkbox" data-mix-option="'+id+'"'+(customChoices.has(id)?' checked':'')+'>'+
+    '<span><strong>'+label+'</strong><small>'+help+'</small></span></label>').join('')+
+    '</div><button type="button" class="button primary" data-apply-mix>'+icon('sparkles')+' Apply random mix</button></section>'
+  panel.querySelector('[data-apply-mix]').disabled=!customChoices.size
+}
+$('inspector-content').addEventListener('change',event=>{
+  const option=event.target.dataset.mixOption
+  if(!option)return
+  if(event.target.checked)customChoices.add(option)
+  else customChoices.delete(option)
+  $('inspector-content').querySelector('[data-apply-mix]').disabled=!customChoices.size
+})
+$('inspector-content').addEventListener('click',event=>{
+  if(!event.target.closest('[data-apply-mix]')||locked()||!customChoices.size)return
+  const skipped=mixProject(state.project.document,track(),state.playingMs,state.project.durationMs,customChoices,id=>applyPreset(id,true))
+  if(skipped.length<customChoices.size){change({immediate:true});render()}
+  const names=mixOptions.filter(([id])=>skipped.includes(id)).map(([,label])=>label)
+  notice(names.length?'Skipped: '+names.join(', ')+'. These options need media or available timeline space.':'Custom mix applied.')
+})
 function updateWordColor() {
   const cue = selected()
   const style = captionStyleFor(state.project.document.style,cue)

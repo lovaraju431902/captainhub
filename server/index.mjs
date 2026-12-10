@@ -23,6 +23,7 @@ import { catalog, trackUsesForeground } from '../shared/styles.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
 import { referenceDesignSchema } from '../shared/reference-design.mjs'
 import { cachedRead } from './read-cache.mjs'
+import { usesVideoMatte } from '../shared/video-backdrops.mjs'
 
 const app = express()
 app.disable('x-powered-by')
@@ -256,7 +257,7 @@ app.post('/api/projects/:id/assets/:kind',async(req,res,next)=>{
   try {
     const asset=await inScratch(async folder=>{
       const output=path.join(folder,kind==='music'?'music.m4a':'clip.mp4')
-      const durationMs=await normalizeTimelineAsset(req.file.path,output,kind,kind==='video'?3000:project.durationMs)
+      const durationMs=await normalizeTimelineAsset(req.file.path,output,kind,kind==='video'&&req.query.background!=='1'?3000:project.durationMs)
       if (!Number.isFinite(durationMs) || durationMs<100) throw new AppError(422,'The timeline file is too short.')
       const prefix=await storagePrefixFor(db,project,req.user.name)
       const key=`${prefix}/assets/${kind}-${id}.${kind==='music'?'m4a':'mp4'}`
@@ -414,7 +415,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   if (input.type !== 'translate' && !project.mediaKey) throw new AppError(422, 'Upload a video first.')
   if (input.type === 'translate' && !cloudCaptions) throw new AppError(503, 'Translation between languages requires OpenAI to be configured.')
   if (input.type === 'transcribe') checkCaptionProvider(input)
-  if(input.type==='export'&&input.renderMode!=='fast'&&trackUsesForeground(project.document.style,track.cues)&&!await foregroundJob(project.id)) {
+  if(input.type==='export'&&(usesVideoMatte(project.document.timelineMedia) || input.renderMode!=='fast'&&trackUsesForeground(project.document.style,track.cues))&&!await foregroundJob(project.id)) {
     throw new AppError(409,'Run foreground detection in the preview before exporting this style.')
   }
   let target

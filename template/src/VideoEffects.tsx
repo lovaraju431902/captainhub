@@ -4,7 +4,7 @@ import {collageTiles, videoLook} from '../../shared/video-effects.mjs';
 import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
 import {originalFrame} from '../../shared/render-ranges.mjs';
 
-export type VideoEffectClip = { id: string; type: string; start: number; end: number };
+export type VideoEffectClip = { id: string; type: string; start: number; end: number; backgroundColor?:string; radius?:number };
 export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]; insert?: {fit: 'cover'|'contain'|'stretch';background?:string}}> =
 ({clips, mask, sourceFps, ranges, insert}) => {
   const frame = originalFrame(useCurrentFrame(), ranges);
@@ -15,6 +15,7 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const image = staticFile(file);
   const decor = look.decor;
   const treatment = <>
+    {!mask && look.bottom > 0 && <AbsoluteFill style={{background:'linear-gradient(transparent 36%,#10091c 92%)',opacity:look.bottom}}/>}
     {!mask && look.opacity > 0 && <AbsoluteFill style={{background:look.overlay,opacity:look.opacity}}/>}
     {!mask && look.grain && look.grain.opacity > 0 && <AbsoluteFill style={{
       ...look.grain, backgroundImage:`url("${staticFile('film-grain.png')}")`, mixBlendMode:'soft-light',

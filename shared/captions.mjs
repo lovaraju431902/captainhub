@@ -61,9 +61,10 @@ export const timelineMediaSchema = z.discriminatedUnion('kind',[
   timelineAsset.extend({...audioLevel.shape,kind:z.literal('video'),x:percent,y:percent,width:percent.min(5),height:percent.min(5),
     scale:z.number().min(25).max(200),fit:z.enum(['cover','contain','stretch']),
     backing:z.enum(['float','color','layout']).optional(),backingColor:color.optional(),
+    radius:z.number().min(0).max(45).optional(),backdropMode:z.enum(['card','split','subject']).optional(),
     effects:z.array(z.enum(effectIds)).max(effectIds.length)}),
   timelineAsset.extend({kind:z.literal('music'),volume:percent,muted:z.boolean().optional()}),
-]).refine(clip=>clip.end>clip.start && (clip.kind!=='video' || clip.end-clip.start<=3000),'Invalid timeline clip')
+]).refine(clip=>clip.end>clip.start && (clip.kind!=='video' || clip.backdropMode || clip.end-clip.start<=3000),'Invalid timeline clip')
 const captionAppearance = styleSchema.pick({color:true,highlight:true,backdrop:true,box:true,font:true,bold:true,outline:true,
   scale:true,caseMode:true,lines:true,hidden:true,useUploadedFont:true,uploadedFontId:true,lineTypography:true}).partial().extend({
   lines:styleSchema.shape.lines.nullable(),
@@ -118,6 +119,7 @@ export const documentSchema = z.object({
   }).optional(),
   videoEffects: z.array(z.object({
     id: z.string().uuid(), type: z.enum(effectIds), start: time, end: time,
+    backgroundColor:color.optional(), radius:z.number().min(0).max(45).optional(),
   }).refine(clip => clip.end > clip.start, 'End must be after start')).max(80).optional(),
   tracks: z.array(z.object({ id: z.string().min(1).max(64), label: z.string().min(1).max(100), cues: z.array(cueSchema).max(1500) })).min(1).max(12),
 }).superRefine((document, ctx) => {

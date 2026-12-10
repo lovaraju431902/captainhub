@@ -3,6 +3,7 @@ import { clipSlot } from './timeline-clips.mjs'
 import { decoration, paintCollage } from './video-effects.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
+import { backdropAt, videoBackdropModes } from '../shared/video-backdrops.mjs'
 
 const types = {
   video:{label:'Video clips',singular:'video clip',accept:'.mp4,.mov,.m4v,.webm,.mkv',help:'Place up to 3 seconds of a local video over your main footage.'},
@@ -15,7 +16,7 @@ const activeAt = (clip,ms) => ms>=clip.start && ms<clip.end
 const clipLayouts = new Set(['video-boxed','face-bubble','mobile-phone','motivation-box','cinema-window','polaroid',
   'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline'])
 
-export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available}){
+export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available,suspended}){
   const clips=()=>project()?.document.timelineMedia ?? []
   const currentClip=kind=>clips().find(clip=>clip.kind===kind&&clip.id===selected[kind])
   const selected={}
@@ -23,7 +24,10 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   let owner, assets=[], libraryRequest, upload, drag
   const url=()=>'/api/projects/'+project().id+'/assets'
   const assetFor=clip=>assets.find(item=>item.id===clip.assetId)
-  const remaining=clip=>(assetFor(clip)?.durationMs ?? clip.sourceStart+span(clip))-clip.sourceStart
+  const remaining=clip=>Math.min(clip.kind==='video'&&!clip.backdropMode?3000:Infinity,(assetFor(clip)?.durationMs ?? clip.sourceStart+span(clip))-clip.sourceStart)
+  const frame=layer.parentElement
+  const under=frame.querySelector('#video-backdrop-under')
+  const subject=frame.querySelector('#video-backdrop-subject')
 
   function syncProject() {
     if (owner===project()?.id) return
@@ -44,13 +48,13 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if (current()==='video'||current()==='music') renderPanel(current())
     }).catch(error=>{if(owner===projectId){libraryRequest=undefined;notice(error.message)}})
   }
-  function add(asset) {
+  function add(asset, backdropMode) {
     if (clips().length>=24) return notice('A project can have up to 24 timeline media clips.')
     const start=bound(Math.round(time()),0,Math.max(0,project().durationMs-100))
-    const end=Math.min(project().durationMs,start+asset.durationMs)
+    const end=Math.min(project().durationMs,start+Math.min(asset.durationMs,asset.kind==='video'&&!backdropMode?3000:Infinity))
     if (end-start<100) return notice('Move the playhead earlier to add this clip.')
     const clip={id:crypto.randomUUID(),assetId:asset.id,kind:asset.kind,name:asset.name,start,end,sourceStart:0,
-      ...(asset.kind==='video'?{x:50,y:50,width:100,height:100,scale:100,fit:'cover',backing:'float',effects:[],volume:100}:{volume:25})}
+      ...(asset.kind==='video'?{x:50,y:50,width:100,height:100,scale:100,fit:'cover',backing:'float',effects:[],volume:backdropMode?0:100,backdropMode}:{volume:25})}
     project().document.timelineMedia=[...clips(),clip]
     selected[asset.kind]=clip.id
     if (current()===asset.kind) seek(start)
@@ -80,7 +84,8 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     panel.innerHTML='<div class="timeline-media-panel" data-media-panel="'+kind+'">'+(kind==='music'?soundTabs('music'):'')+
       (ready?'<label class="media-add"><span class="media-add-icon">'+icon(kind==='music'?'audio-lines':'film')+'</span><span><strong>'+
       (upload?'Preparing media…':'Upload '+type.singular)+'</strong><small>'+type.help+'</small></span>'+
-      '<input aria-label="Upload '+type.singular+'" data-media-file type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>':
+      '<input aria-label="Upload '+type.singular+'" data-media-file type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>'+
+      (kind==='video'?'<label class="media-add"><span class="media-add-icon">'+icon('layers')+'</span><span><strong>Upload background video</strong><small>Place footage behind a card, split or cutout.</small></span><input aria-label="Upload background video" data-media-file="background" type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>':''):
       '<p class="blank">Open a saved project with a main video to add '+type.label.toLowerCase()+'.</p>')+
       (library.length?'<label class="field">Project uploads<select data-media-library aria-label="Add media from project uploads"><option value="">Choose a file to insert</option>'+
         library.map(asset=>'<option value="'+asset.id+'">'+escape(asset.name)+' · '+seconds(asset.durationMs)+'s</option>').join('')+'</select></label>':'')+
@@ -96,8 +101,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       number('end','End (s)',seconds(clip.end),seconds(clip.start+100),seconds(Math.min(project().durationMs,clip.start+remaining(clip))))+'</div>'+
       audioControl('media',clip.kind==='music'?'Music clip':'Video clip audio',clip,icon,clip.kind==='video'?0:100)+
       (clip.kind==='music'?'':
-        '<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
-        range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>'+
+        '<label>Placement<select data-media-choice="backdropMode"><option value="">Above main video</option>'+
+        videoBackdropModes.map(([id,label])=>'<option value="'+id+'"'+(clip.backdropMode===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+        (!clip.backdropMode?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
+        range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>':'')+
+        (!clip.backdropMode||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode?7:0),0,45):'')+
         '<div class="media-fit"><label>Fit<select data-media-fit>'+[['cover','Fill'],['contain','Fit inside'],['stretch','Stretch']].map(([id,label])=>
           '<option value="'+id+'"'+(clip.fit===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
         '<button type="button" class="button secondary" data-media-fill>Fill frame</button></div>'+
@@ -120,15 +128,16 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if (!file || upload) return
       if (file.size>150*1024*1024) return notice('Choose a media file under 150 MB.')
       const projectId=owner
+      const background=target.dataset.mediaFile==='background'
       const form=new FormData()
       form.append('asset',file)
       upload=true
       renderPanel(kind)
       try {
-        const asset=await api(url()+'/'+kind,'POST',form)
+        const asset=await api(url()+'/'+kind+(background?'?background=1':''),'POST',form)
         if (owner!==projectId) return
         assets=[asset,...assets.filter(item=>item.id!==asset.id)]
-        add(asset)
+        add(asset,background?'card':undefined)
       } catch(error){ notice(error.message) }
       finally {upload=false;if(current()===kind)renderPanel(kind)}
       return
@@ -142,6 +151,10 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     if (!clip) return
     if (target.dataset.audioVolume==='media') return
     if(target.matches('[data-media-fit]')) clip.fit=target.value
+    else if(target.dataset.mediaChoice==='backdropMode'){
+      clip.backdropMode=target.value||undefined
+      if(!clip.backdropMode)clip.end=Math.min(clip.end,clip.start+3000)
+    }
     else if(target.dataset.mediaChoice) clip[target.dataset.mediaChoice]=target.value
     else {
       const key=target.dataset.mediaField, value=target.valueAsNumber
@@ -250,9 +263,9 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       const {clip,start,end,sourceStart,edge}=drag
       const mediaEnd=assetFor(clip)?.durationMs ?? sourceStart+end-start
       if(edge==='start'){
-        clip.start=bound(start+newMs,Math.max(0,start-sourceStart),end-100)
+        clip.start=bound(start+newMs,Math.max(0,start-sourceStart,clip.kind==='video'&&!clip.backdropMode?end-3000:0),end-100)
         clip.sourceStart=sourceStart+clip.start-start
-      } else if(edge==='end')clip.end=bound(end+newMs,start+100,Math.min(project().durationMs,start+mediaEnd-sourceStart))
+      } else if(edge==='end')clip.end=bound(end+newMs,start+100,Math.min(project().durationMs,start+mediaEnd-sourceStart,clip.kind==='video'&&!clip.backdropMode?start+3000:Infinity))
       else {
         clip.start=bound(start+newMs,0,project().durationMs-(end-start))
         clip.end=clip.start+end-start
@@ -311,10 +324,13 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   }
   function paint(ms){
     syncProject()
+    if(suspended())return pause()
     const entries=clips()
-    const active=entries.filter(clip=>activeAt(clip,ms))
+    const backdrop=backdropAt(entries,ms)
+    const active=entries.filter(clip=>activeAt(clip,ms)&&(!clip.backdropMode||clip===backdrop))
     for(const [id,entry] of playing){
-      if(!entries.some(clip=>clip.id===id)){dispose(entry);playing.delete(id);continue}
+      const item=entries.find(clip=>clip.id===id)
+      if(!item||ms<item.start-5000||ms>item.end+5000){dispose(entry);playing.delete(id);continue}
       if(!active.some(clip=>clip.id===id)){
         entry.media.pause()
         if(entry.box)entry.box.hidden=true
@@ -336,16 +352,22 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if(!shouldPlay && !media.paused)media.pause()
       if(clip.kind==='video')paintVideo(entry,clip,elapsed,index)
     }
+    const backdropReady=backdrop && playing.get(backdrop.id)?.media.readyState>=2
+    frame.dataset.videoBackdrop=backdropReady?backdrop.backdropMode:''
+    frame.style.setProperty('--backdrop-radius',(backdrop?.radius??7)+'%')
   }
   function paintVideo(entry,clip,elapsed,index){
     const {box,viewport,media,treatment,decor}=entry
-    box.hidden=false
+    const host=clip.backdropMode==='subject'?subject:clip.backdropMode?under:layer
+    if(box.parentElement!==host)host.append(box)
+    box.hidden=Boolean(clip.backdropMode && media.readyState<2)
     box.style.zIndex=index
-    box.style.left=clip.x+'%'
-    box.style.top=clip.y+'%'
-    box.style.width=clip.width*clip.scale/100+'%'
-    box.style.height=clip.height*clip.scale/100+'%'
-    box.classList.toggle('selected-video',selected.video===clip.id&&current()==='video'&&video.paused)
+    box.style.left=(clip.backdropMode?50:clip.x)+'%'
+    box.style.top=(clip.backdropMode?50:clip.y)+'%'
+    box.style.width=(clip.backdropMode?100:clip.width*clip.scale/100)+'%'
+    box.style.height=(clip.backdropMode?100:clip.height*clip.scale/100)+'%'
+    box.style.borderRadius=clip.backdropMode?'0':(clip.radius??0)+'%'
+    box.classList.toggle('selected-video',!clip.backdropMode&&selected.video===clip.id&&current()==='video'&&video.paused)
     const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip)})),elapsed,box.clientWidth,box.clientHeight)
     box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
     Object.assign(viewport.style,look.viewport)
@@ -357,6 +379,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const [tint,grain]=treatment.children
     tint.style.background=look.overlay
     tint.style.opacity=look.opacity
+    treatment.style.setProperty('--bottom-vignette',look.bottom)
     grain.hidden=!look.grain
     if(look.grain)Object.assign(grain.style,look.grain)
     treatment.style.setProperty('--effect-bar',look.bars*100+'%')
@@ -404,5 +427,8 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       for(const entry of playing.values())entry.media.pause()
     } else if(project())paint(time())
   })
-  return {renderLanes,renderPanel,paint,soundTabs}
+  function pause(){
+    for(const entry of playing.values())entry.media.pause()
+  }
+  return {renderLanes,renderPanel,paint,soundTabs,pause}
 }

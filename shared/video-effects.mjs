@@ -12,8 +12,33 @@ export const shortVideoEffects = [
   ['bounce','Bounce'], ['colour','Colour'], ['cinema-bars','Cinema Bars'], ['rainbow','Rainbow'], ['blur-pulse','Blur Pulse'],
   ['vibrant','Vibrant'], ['tilt','Tilt'], ['film-look','Film Look'], ['whip-pan','Whip Pan'], ['ken-burns','Ken Burns'],
   ['breathe','Breathe'], ['glitch','Glitch'], ['fire-flash','Fire Flash'], ['torch','Torch'], ['fade','Fade'],
+  ['bottom-vignette','Bottom Vignette'],
 ]
-export const videoEffects = [...shortVideoEffects,...longEffectGroups.flatMap(group=>group.items)]
+const flashDefinitions = [
+  ['white-bloom','White Bloom','radial-gradient(ellipse,#fff 0%,#eefdff 36%,transparent 78%)',.88,1,.50,9],
+  ['warm-shutter','Warm Shutter','#ffedbb',.70,1,.30,21],
+  ['ice-burst','Ice Burst','radial-gradient(circle at 35% 32%,#f3fdff,#6ecbff 52%,transparent 80%)',.65,1,.38,7],
+  ['pink-leak','Pink Light Leak','linear-gradient(110deg,#fa4cc2,transparent 64%)',.79,1,.50,6],
+  ['amber-leak','Amber Light Leak','linear-gradient(240deg,#ffbe58,#f85129 23%,transparent 62%)',.75,1,.65,5],
+  ['blue-shutter','Blue Shutter','#76a7ff',.66,1,.66,18],
+  ['mint-flare','Mint Flare','radial-gradient(ellipse at 75% 74%,#c1ffde,#27de9c 35%,transparent 72%)',.65,1,.56,7],
+  ['sun-edge','Sun Edge','linear-gradient(20deg,#fff5c7,#fa8e41 24%,transparent 62%)',.82,1,.38,12],
+  ['violet-bloom','Violet Bloom','radial-gradient(ellipse,#e6ceff,#9d47ed 45%,transparent 77%)',.72,1,.54,10],
+  ['ruby-sweep','Ruby Sweep','linear-gradient(128deg,transparent 23%,#ff3861 55%,transparent 75%)',.79,1,.57,9],
+  ['golden-double','Golden Double','#ffd681',.7,2,.38,19],
+  ['silver-double','Silver Double','linear-gradient(150deg,#fff,#c6e9ff)',.65,2,.54,25],
+  ['rose-double','Rose Double','radial-gradient(ellipse at 15% 70%,#fff5f7,#ff6ba2 49%,transparent 74%)',.75,2,.48,13],
+  ['cyan-rim','Cyan Rim','radial-gradient(ellipse,transparent 24%,#46e3fb 83%)',.83,1,.62,9],
+  ['diamond-sweep','Diamond Sweep','linear-gradient(112deg,transparent 25%,#f4f9ff 49%,transparent 72%)',.93,1,.44,22],
+  ['cream-wash','Cream Wash','#fff1d7',.42,1,.55,4],
+  ['neon-cross','Neon Cross','linear-gradient(145deg,#f051fe,transparent 56%,#2ce2ff)',.83,2,.47,16],
+  ['red-edge','Red Edge','radial-gradient(ellipse,transparent 35%,#ff2531 92%)',.77,1,.39,13],
+  ['daylight-kick','Daylight Kick','linear-gradient(180deg,#fff,transparent 75%)',.84,1,.66,15],
+  ['iris-burst','Iris Burst','radial-gradient(circle at 45% 50%,#fff 8%,#b397ff 34%,transparent 70%)',.88,1,.5,27],
+]
+export const flashEffects = flashDefinitions.map(([id,label]) => ['flash-'+id,label])
+const flashes = new Map(flashDefinitions.map(([id,,...settings]) => ['flash-'+id,settings]))
+export const videoEffects = [...shortVideoEffects,...flashEffects,...longEffectGroups.flatMap(group=>group.items)]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
 export const collageTiles = [[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
@@ -43,7 +68,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
   const grade = active.findLast(clip=>gradeIds.has(clip.type))
   const amount = clip => (ms - clip.start) / (clip.end - clip.start)
   let x = 0, y = 0, scale = 1, angle = 0, brightness = 1, saturate = 1, hue = 0, contrast = 1, blur = 0, invert = 0, sepia = 0
-  let overlay = '', opacity = 0, bars = 0
+  let overlay = '', opacity = 0, bars = 0, bottom = 0
   let grain = null
   const tint = (color, alpha) => { if (alpha >= opacity) { overlay = color; opacity = alpha } }
   for (const clip of active) {
@@ -51,6 +76,18 @@ export function videoLook(clips, ms, width, height, mask = false) {
     const p = Math.sin(t * Math.PI)
     const a = .5 - .5 * Math.cos(2 * Math.PI * t)
     const attack = Math.pow(p, 7)
+    const flash = flashes.get(clip.type)
+    if (flash) {
+      if (!mask) {
+        const [paint, strength, count, peak, sharpness] = flash
+        const pulse = Math.exp(-((t-peak)**2) * sharpness*6)
+        const second = count === 2 ? Math.exp(-((t-peak-.21)**2) * sharpness*7)*.76 : 0
+        const power = Math.max(pulse,second) * ease(Math.min(t,1-t)*12)
+        tint(paint, power*strength)
+        brightness += power*.17
+      }
+      continue
+    }
     const look = longEffectLook(clip.type)
     if (look) {
       if (gradeIds.has(clip.type) && grade!==clip) continue
@@ -110,6 +147,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
       case 'fire-flash': tint('radial-gradient(ellipse at 50% 90%, #ffb243, #e53713)', attack * .7); break
       case 'torch': tint('radial-gradient(circle at 52% 42%, transparent 14%, #090a13 74%)', p * .87); break
       case 'fade': tint('#000', a * .88); break
+      case 'bottom-vignette': bottom = Math.max(bottom, ease(Math.min(t,1-t)*(clip.end-clip.start)/350)*.84); break
     }
   }
   let box = {x:0,y:0,w:1,h:1}, radius = '0', background = '#000', border = '', shadow = '', objectPosition = '50% 50%'
@@ -152,6 +190,8 @@ export function videoLook(clips, ms, width, height, mask = false) {
       radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
       if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + `0 ${12*p}px ${36*p}px #0007`
     }
+    if (layout.backgroundColor) background = layout.backgroundColor
+    if (layout.radius != null) radius = percent(layout.radius * p / 100)
   }
   const camera = [x || y ? `translate(${percent(x)},${percent(y)})` : '', angle ? `rotate(${angle.toFixed(2)}deg)` : '',
     scale!==1 ? `scale(${scale.toFixed(4)})` : ''].filter(Boolean).join(' ') || 'none'
@@ -160,7 +200,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
     contrast!==1 && `contrast(${contrast})`, blur!==0 && `blur(${blur * Math.min(width,height)/540}px)`,invert!==0 && `invert(${invert})`,
     sepia!==0 && `sepia(${Math.min(1,sepia)})`,
   ].filter(Boolean).join(' ') || 'none'
-  return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, grain:mask ? null : grain, decor,
+  return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, bottom: mask ? 0 : bottom, grain:mask ? null : grain, decor,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }
 }

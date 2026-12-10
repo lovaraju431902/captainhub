@@ -1,4 +1,4 @@
-import { entrances, exits, transitionWindow } from '../shared/caption-transitions.mjs'
+import { cueMotion, entrances, exits, transitionWindow } from '../shared/caption-transitions.mjs'
 import { overlayFont } from '../shared/canvas-backgrounds.mjs'
 import { projectFont, projectFonts, teluguFontFiles, typefaces } from '../shared/fonts.mjs'
 import { localImage } from './local-media.mjs'
@@ -118,7 +118,52 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         (id ? textBackgroundArtwork(id,'overlay-swatch-'+id,2,3,61,18)+'<text x="32.5" y="16" text-anchor="middle" fill="white">Aa</text>' : '<path d="M25 17L40 7" stroke="currentColor"/>')+
         '</svg><span>'+name+'</span></button>').join('')+'</div></details>'
   }
+  function animationCards(item){
+    return '<details class="png-motion" style="--png-motion-image:url('+item.image.data+')"><summary>Preview PNG animations</summary>'+
+      '<div class="png-motion-tabs" aria-label="Animation phase"><button type="button" data-png-phase="in" aria-pressed="true">Enter</button>'+
+      '<button type="button" data-png-phase="out" aria-pressed="false">Exit</button></div>'+
+      [['in',entrances],['out',exits]].map(([phase,choices])=>'<div class="png-motion-grid" data-png-grid="'+phase+'"'+(phase==='out'?' hidden':'')+'>'+
+        choices.map(([id,label])=>'<button type="button" data-png-animation="'+id+'" data-png-direction="'+phase+'" aria-pressed="'+
+          (item[phase]===id)+'"><span class="png-motion-art"><span class="png-motion-image"></span></span><span>'+label+'</span></button>').join('')+'</div>').join('')+
+      '</details>'
+  }
+  let pngPreview
+  function stopPngPreview(){
+    if(!pngPreview)return
+    cancelAnimationFrame(pngPreview.frame)
+    pngPreview.image.removeAttribute('style')
+    pngPreview=undefined
+  }
+  function startPngPreview(button){
+    if(pngPreview?.button===button||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+    stopPngPreview()
+    const direction=button.dataset.pngDirection
+    const image=button.querySelector('.png-motion-image')
+    const duration=1250
+    const start=performance.now()
+    const style={in:'none',out:'none',[direction]:button.dataset.pngAnimation}
+    const active={button,image}
+    pngPreview=active
+    const tick=now=>{
+      if(!button.isConnected){stopPngPreview();return}
+      const pose=cueMotion(style,(now-start)%(duration+250),0,duration,1000)
+      image.style.transform='translate('+pose.x*20+'%,'+pose.y*20+'%) rotate('+pose.rotation+'deg) scale('+pose.sx+','+pose.sy+')'
+      image.style.opacity=pose.opacity
+      image.style.filter=pose.blur?'blur('+pose.blur*2+'px)':'none'
+      image.style.clipPath='inset(0 '+(1-pose.reveal)*100+'% 0 0)'
+      active.frame=requestAnimationFrame(tick)
+    }
+    active.frame=requestAnimationFrame(tick)
+  }
+  for(const type of ['pointerover','focusin'])panel.addEventListener(type,event=>{
+    const button=event.target.closest('[data-png-animation]')
+    if(button)startPngPreview(button)
+  })
+  for(const type of ['pointerout','focusout'])panel.addEventListener(type,event=>{
+    if(pngPreview&&!pngPreview.button.contains(event.relatedTarget))stopPngPreview()
+  })
   function renderPanel() {
+    stopPngPreview()
     const item = selected()
     const layers=[...entries()].reverse()
     const index=layers.indexOf(item)
@@ -150,7 +195,8 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         '<section class="timed-group timed-card"><h3>Timing</h3><div class="timed-pair"><label>Start (s)<input type="number" min="0" step=".01" data-overlay-field="start" value="'+seconds(item.start)+'"></label>'+
         '<label>End (s)<input type="number" min=".001" step=".01" data-overlay-field="end" value="'+seconds(item.end)+'"></label></div></section>'+
         '<section class="timed-group timed-card"><h3>Transitions</h3><div class="timed-pair"><label>Entrance<select data-overlay-field="in">'+options(entrances,item.in)+'</select></label>'+
-        '<label>Exit<select data-overlay-field="out">'+options(exits,item.out)+'</select></label></div></section>'+
+        '<label>Exit<select data-overlay-field="out">'+options(exits,item.out)+'</select></label></div>'+
+        (item.kind==='image'?animationCards(item):'')+'</section>'+
         '<button type="button" class="button timed-remove" data-delete-overlay>'+icon('trash-2')+' Remove layer</button></div>' : '')+'</div>'
     paint()
   }
@@ -193,6 +239,22 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     if (locked()) return
     const button=event.target.closest('.timed-overlays-panel button')
     if (!button) return
+    if(button.dataset.pngPhase){
+      stopPngPreview()
+      const group=button.closest('.png-motion')
+      for(const tab of group.querySelectorAll('[data-png-phase]'))tab.setAttribute('aria-pressed',tab===button)
+      for(const grid of group.querySelectorAll('[data-png-grid]'))grid.hidden=grid.dataset.pngGrid!==button.dataset.pngPhase
+      return
+    }
+    if(button.dataset.pngAnimation&&selected()?.kind==='image'){
+      const phase=button.dataset.pngDirection
+      selected()[phase]=button.dataset.pngAnimation
+      const control=panel.querySelector('[data-overlay-field="'+phase+'"]')
+      control.value=selected()[phase]
+      for(const card of button.closest('.png-motion-grid').querySelectorAll('button'))card.setAttribute('aria-pressed',card===button)
+      commit()
+      return
+    }
     if (button.hasAttribute('data-new-overlay-text')) add('text')
     else if (button.dataset.addPaper) add('image',paperAsset(button.dataset.addPaper).asset,true)
     else if (button.dataset.addTextPng) {

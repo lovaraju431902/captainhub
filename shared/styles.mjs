@@ -15,6 +15,7 @@ import glass from '../styles/glass.json' with { type: 'json' }
 import glide from '../styles/glide.json' with { type: 'json' }
 import haiku from '../styles/haiku.json' with { type: 'json' }
 import highlighter from '../styles/highlighter.json' with { type: 'json' }
+import { recolorTemplatePaint } from './template-colors.mjs'
 import hype from '../styles/hype.json' with { type: 'json' }
 import impact from '../styles/impact.json' with { type: 'json' }
 import karaoke from '../styles/karaoke.json' with { type: 'json' }
@@ -174,10 +175,20 @@ function rendererStyle(style, video) {
   }
   const customFont = style.useUploadedFont && projectFont(style,style.uploadedFontId)
   if (customFont) result.font = uploadedFontChoice(customFont)
-  if (overrides.has('color')) result.color = style.color
+  if (overrides.has('color')) {
+    result.color = style.color
+    if (result.anim?.gradTop && result.anim.gradBottom) {
+      const {gradient:[gradTop,gradBottom]}=recolorTemplatePaint({gradient:[result.anim.gradTop,result.anim.gradBottom]},style.color)
+      result.anim={...result.anim,gradTop,gradBottom}
+    }
+  }
   if (overrides.has('highlight')) {
     result.activeColor = style.highlight
     result.emphasis = { ...result.emphasis, color: style.highlight }
+    if (result.emphasis.gradTop && result.emphasis.gradBottom) {
+      const {gradient:[gradTop,gradBottom]}=recolorTemplatePaint({gradient:[result.emphasis.gradTop,result.emphasis.gradBottom]},style.highlight)
+      Object.assign(result.emphasis,{gradTop,gradBottom})
+    }
     if (result.recipe) result.recipe = { ...result.recipe, emphasis: { ...result.recipe.emphasis, color: style.highlight } }
     if (result.behind?.enabled) result.behind = { ...result.behind, bigColor: style.highlight }
   }
@@ -189,8 +200,9 @@ function rendererStyle(style, video) {
     }
   }
   if (overrides.has('box') || overrides.has('backdrop')) {
-    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: style.box ? { ...result.recipe.plate, color: style.backdrop } : null }
-    else if (result.container && style.box) result.container = { ...result.container, fill: style.backdrop }
+    const hideBox=overrides.has('box')&&!style.box
+    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: hideBox ? null : { ...result.recipe.plate, color: style.backdrop } }
+    else if (result.container && !hideBox) result.container = { ...result.container, fill: style.backdrop }
     else if (style.box && (!lyricStyles.has(base.name) || overrides.has('box'))) result.studio.backdrop = style.backdrop
     // Styles whose original containers are part of the animation (glass, ticket, chip) keep that geometry.
   }
@@ -212,10 +224,9 @@ function rendererStyle(style, video) {
       ...row,
       ...((overrides.has('font') || customFont) ? { font: result.font } : {}),
       ...(style.caseMode ? { case: undefined } : overrides.has('uppercase') ? { case: style.uppercase ? 'upper' : undefined } : {}),
-      ...(overrides.has('color') && index !== base.reference.focus ? { color: style.color } : {}),
-      ...(overrides.has('highlight') && index === base.reference.focus ? { color: style.highlight, gradient: undefined } : {}),
-      ...(overrides.has('backdrop') && row.plate ? { plate: style.backdrop } : {}),
-      ...(overrides.has('backdrop') && row.plateGradient ? {plate:style.backdrop,plateGradient:undefined} : {}),
+      ...(overrides.has('color') && (index !== base.reference.focus || !overrides.has('highlight')) ? recolorTemplatePaint(row, style.color) : {}),
+      ...(overrides.has('highlight') && index === base.reference.focus ? recolorTemplatePaint(row, style.highlight) : {}),
+      ...(overrides.has('backdrop') && (row.plate || row.plateGradient) ? recolorTemplatePaint(row, style.backdrop, 'plateGradient') : {}),
     })) }
   }
   return result

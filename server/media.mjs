@@ -13,6 +13,7 @@ import { alignCaptionWords } from './caption-alignment.mjs'
 import { regionalLanguages } from '../shared/regional.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { canvasInset, hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
+import { backdropBox } from '../shared/video-backdrops.mjs'
 import { mergeFrameRanges } from '../shared/render-ranges.mjs'
 
 const exec = promisify(execFile)
@@ -726,15 +727,33 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
       `decrease,format=rgba,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=${background||'black@0'}`
     return `scale=${w}:${h}:force_original_aspect_ratio=${fitFilter},setsar=1`
   }
-  const inputs = [], filters = [`[0:v]fps=${fps},scale=${width}:${height},setsar=1[v0]`], maskBoxes=[]
-  for (const [index,clip] of clips.entries()) {
-    const w=Math.max(2,Math.round(width*clip.width*clip.scale/20000)*2)
-    const h=Math.max(2,Math.round(height*clip.height*clip.scale/20000)*2)
-    const x=Math.round((width*clip.x/100-w/2)/2)*2
-    const y=Math.round((height*clip.y/100-h/2)/2)*2
+  const even=value=>Math.round(value/2)*2
+  const rounded=(w,h,percent) => {
+    if (!percent) return ''
+    const rx=(w*percent/100).toFixed(2),ry=(h*percent/100).toFixed(2)
+    const distance=`hypot(max(0,1-min(X,W-1-X)/${rx}),max(0,1-min(Y,H-1-Y)/${ry}))`
+    return `,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((1.01-${distance})*100,0,1)'`
+  }
+  const orderedClips=[...clips.filter(clip=>clip.backdropMode),...clips.filter(clip=>!clip.backdropMode)]
+  const inputs = [], filters = [`[0:v]fps=${fps},scale=${width}:${height},setsar=1[v0]`], maskSteps=[]
+  const subjectCount=clips.filter(clip=>clip.backdropMode==='subject').length
+  let subjectIndex=0
+  if(subjectCount){
+    if(!foreground)throw new AppError(409,'Run foreground detection before exporting this background.')
+    filters.push(`[${clips.length+1}:v]fps=${fps},scale=${width}:${height},format=gray${subjectCount>1?',split='+subjectCount:''}`+
+      Array.from({length:subjectCount},(_,index)=>`[person${index}]`).join(''))
+  }
+  for (const [index,clip] of orderedClips.entries()) {
+    const mode=clip.backdropMode
+    const w=mode?width:Math.max(2,even(width*clip.width*clip.scale/10000))
+    const h=mode?height:Math.max(2,even(height*clip.height*clip.scale/10000))
+    const x=mode?0:even(width*clip.x/100-w/2)
+    const y=mode?0:even(height*clip.y/100-h/2)
     const start=clip.start/1000, end=clip.end/1000
     const length=(clip.end-clip.start)/1000
-    const enabled=`gte(t,${start})*lt(t,${end})`
+    const overlaps=mode?orderedClips.slice(index+1).filter(item=>item.backdropMode&&item.start<clip.end&&item.end>clip.start):[]
+    const enabled=`gte(t,${start})*lt(t,${end})`+
+      overlaps.map(item=>`*not(gte(t,${item.start/1000})*lt(t,${item.end/1000}))`).join('')
     const background=clip.backing==='color' ? clip.backingColor||'#181520' : clip.backing==='layout' ? 'layout' : undefined
     let source=clip.file, from=clip.sourceStart/1000, fit=scaleBox(w,h,clip.fit,background==='layout'?'#181520':background)
     const decoder=[]
@@ -759,18 +778,42 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
       fit='setsar=1'
     }
     inputs.push(...decoder,'-threads',filterThreads,'-i',source)
-    filters.push(`[${index+1}:v]trim=start=${from}:duration=${length},${fit},fps=${fps},setpts=PTS-STARTPTS+${start}/TB[c${index}]`)
-    filters.push(`[v${index}][c${index}]overlay=x=${x}:y=${y}:enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
-    maskBoxes.push(`drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=black:t=fill:enable='${enabled}'`)
+    filters.push(`[${index+1}:v]trim=start=${from}:duration=${length},${fit}${mode?'':rounded(w,h,clip.radius)},fps=${fps},setpts=PTS-STARTPTS+${start}/TB[c${index}]`)
+    if(mode){
+      const box = backdropBox(mode)
+      const bx=even(box.x*width),by=even(box.y*height),bw=even(box.width*width),bh=even(box.height*height)
+      filters.push(`[v${index}]split[base${index}][main${index}]`)
+      if(mode==='subject'){
+        filters.push(`[main${index}][person${subjectIndex++}]alphamerge[portrait${index}]`)
+      }else{
+        filters.push(`[main${index}]${scaleBox(bw,bh,'cover')}${rounded(bw,bh,mode==='card'?clip.radius??box.radius:0)}[portrait${index}]`)
+        maskSteps.push({enabled,box:{bx,by,bw,bh}})
+      }
+      filters.push(`[c${index}][portrait${index}]overlay=x=${mode==='subject'?0:bx}:y=${mode==='subject'?0:by}:shortest=1[layout${index}]`)
+      filters.push(`[base${index}][layout${index}]overlay=enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
+    }else{
+      filters.push(`[v${index}][c${index}]overlay=x=${x}:y=${y}:enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
+      maskSteps.push({enabled,rect:{x,y,w,h}})
+    }
   }
+  if(subjectCount)inputs.push('-threads',filterThreads,'-i',foreground)
   const output=path.join(folder,'timeline-video.mp4')
   await trackProcess(ffmpeg,[...inputFlags,'-progress','pipe:1','-nostats','-threads',filterThreads,'-i',input,...inputs,
     '-filter_complex_threads',filterThreads,'-filter_complex',filters.join(';'),'-map',`[v${clips.length}]`,'-map','0:a:0?',
     ...cpuEncode,'-pix_fmt','yuv420p','-c:a','copy',output],{timeout:exportTimeout,signal},'out_time_us=',
   value=>report('effects',.8+.18*value/(project.durationMs*1000)))
-  if (foreground) {
+  if (foreground && maskSteps.length) {
     const mask=path.join(folder,'timeline-mask.mp4')
-    await exec(ffmpeg,[...inputFlags,'-i',foreground,'-vf',`scale=${width}:${height},${maskBoxes.join(',')}`,
+    const graph=[`[0:v]scale=${width}:${height},format=gray[m0]`]
+    for(const [index,{enabled,rect,box}] of maskSteps.entries()){
+      if(rect)graph.push(`[m${index}]drawbox=x=${rect.x}:y=${rect.y}:w=${rect.w}:h=${rect.h}:color=black:t=fill:enable='${enabled}'[m${index+1}]`)
+      else{
+        graph.push(`[m${index}]split[keep${index}][resize${index}]`)
+        graph.push(`[resize${index}]${scaleBox(box.bw,box.bh,'cover')},pad=${width}:${height}:${box.bx}:${box.by}:black[placed${index}]`)
+        graph.push(`[keep${index}][placed${index}]overlay=enable='${enabled}'[m${index+1}]`)
+      }
+    }
+    await exec(ffmpeg,[...inputFlags,'-i',foreground,'-filter_complex_threads',filterThreads,'-filter_complex',graph.join(';'),'-map',`[m${maskSteps.length}]`,
       '-an',...cpuEncode,mask],{timeout:exportTimeout,signal})
     foreground=mask
   }
