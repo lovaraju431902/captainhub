@@ -28,7 +28,8 @@ export const localTelugu = teluguModel && teluguTokens &&
   : undefined
 const foregroundModelPath = path.resolve(root, process.env.PERSON_SEGMENTATION_MODEL_PATH || 'models/pphumanseg/person.onnx')
 export const foregroundModel = existsSync(foregroundModelPath) ? foregroundModelPath : undefined
-export const foregroundMaskVersion = 'person-v1'
+export const foregroundMaskVersion = 'person-v2'
+export const previousForegroundMaskVersion = 'person-v1'
 process.env.DATABASE_URL ||= 'file:./studio.db'
 
 if (!secret || secret.length < 32) throw new Error('Set BETTER_AUTH_SECRET to at least 32 characters.')

@@ -130,10 +130,10 @@ const shortTime = ms => {
 }
 const fullTime = ms => shortTime(ms) + '.' + String(Math.floor(ms % 1000 / 10)).padStart(2, '0')
 
-async function api(url, method = 'GET', data, {keepalive = false} = {}) {
+async function api(url, method = 'GET', data, {keepalive = false, signal} = {}) {
   const raw = data instanceof FormData
   const response = await fetch(url, {
-    method, keepalive, headers: data && !raw ? { 'Content-Type': 'application/json' } : {},
+    method, keepalive, signal, headers: data && !raw ? { 'Content-Type': 'application/json' } : {},
     body: raw ? data : data ? JSON.stringify(data) : undefined,
   })
   const result = await response.json().catch(error => {
@@ -327,6 +327,10 @@ async function prepareForeground(entry) {
   const url = '/api/projects/' + entry.id
   try {
     let job = entry.approved ? await api(url + '/foreground', 'POST', {}) : await api(url+'/foreground')
+    if (job?.needsRefresh) {
+      entry.freeRefresh = true
+      job = await api(url + '/foreground', 'POST', {})
+    }
     if(!job){
       entry.message=state.user?.unlimitedCredits ? 'Foreground detection is included in your admin access.'
         : 'Foreground detection uses '+jobCredits('foreground',state.project.durationMs)+' credits.'
@@ -366,7 +370,7 @@ function foregroundSource(enabled) {
   return url || ''
 }
 $('foreground-retry').onclick = () => {
-  if(locked()||!state.project.id||!confirm(state.user?.unlimitedCredits ? 'Run foreground detection?'
+  if(locked()||!state.project.id||!confirm(state.user?.unlimitedCredits || foregroundState?.freeRefresh ? 'Run foreground detection?'
     : 'Run foreground detection for '+jobCredits('foreground',state.project.durationMs)+' credits?'))return
   foregroundState={id:state.project.id,approved:true,message:'Preparing the foreground…'}
   void prepareForeground(foregroundState)
@@ -399,9 +403,8 @@ function captionLayers(cues, total) {
   const front = compositionFor(cues, style, dimensions)
   const depth = trackUsesForeground(style,cues)
   const behind = depth ? { ...front, layer: 'behind' } : null
-  const flat = depth ? compositionFor(cues, style, dimensions, { foreground:false }) : null
   if (depth) front.layer = 'front'
-  return { front, behind, flat }
+  return { front, behind }
 }
 function paintCaption(total = duration()) {
   const ms = state.playingMs
@@ -413,8 +416,8 @@ function paintCaption(total = duration()) {
   const animated = Boolean(transitionPreview) || usesAnimatedStyle(trackStyle,track().cues)
   const style = captionStyleFor(trackStyle,active)
   const depth = Boolean(active && !style.hidden && usesForeground(style))
-  const maskUrl = foregroundSource(depth)
-  const showBehind = foreground.update(depth && active ? maskUrl : '', ms)
+  const maskUrl = foregroundSource(depth) || (foregroundState?.id === state.project.id && foregroundState?.url)
+  const showBehind = foreground.update(maskUrl, ms, depth)
   overlay.dataset.cue = active?.id || ''
   animatedLayer.dataset.cue = active?.id || ''
   behindLayer.dataset.cue = active?.id || ''
@@ -422,7 +425,7 @@ function paintCaption(total = duration()) {
   let behind
   if (animated && !style.hidden) {
     const layers = transitionPreview?.layers ?? (animationInput ??= captionLayers(track().cues, total))
-    input = (!showBehind && layers.flat) || layers.front
+    input = layers.front
     behind = layers.behind
     if (animatedPreview) animatedPreview.update(input, captionMs)
     else if (!animatedPromise) {
@@ -451,7 +454,7 @@ function paintCaption(total = duration()) {
   animatedLayer.hidden = !showAnimation
   behindLayer.hidden = !showAnimation || !showBehind
   behindPreview?.update(behind ?? null, captionMs)
-  overlay.hidden = !active || Boolean(style.hidden) || showAnimation
+  overlay.hidden = !active || depth || Boolean(style.hidden) || showAnimation
   if (overlay.hidden) return
   const position = cuePosition(active)
   overlay.style.left = position.x + '%'
@@ -1100,7 +1103,9 @@ function renderEditTools(panel, cue, style) {
   if (cue) updateWordColor()
 }
 
+let fontMenuObserver
 function renderInspector() {
+  fontMenuObserver?.disconnect()
   const cue = selected()
   const style = captionStyleFor(state.project.document.style,state.view === 'text' ? cue : undefined)
   const view = state.view
@@ -1178,12 +1183,23 @@ $('inspector-content').addEventListener('input', event => {
 })
 $('inspector-content').addEventListener('toggle', event => {
   const picker = event.target
-  if (!picker.matches?.('.font-picker') || !picker.open) return
+  if (!picker.matches?.('.font-picker')) return
+  if (!picker.open) return
   for (const other of picker.parentElement.closest('.inspector-content').querySelectorAll('.font-picker[open]')) {
     if (other!==picker) other.open=false
   }
-  const faces = [...typefaces.map(name=>fontChoice(name)), ...projectFonts(state.project.document.style).map(uploadedFontChoice)]
-  void import('./animated-preview.tsx').then(module=>module.loadFontPickerFaces(faces)).catch(()=>{})
+  fontMenuObserver?.disconnect()
+  fontMenuObserver = new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting || !picker.open) continue
+      observer.unobserve(entry.target)
+      const value = entry.target.dataset.fontChoice
+      const local = value.startsWith('local:') && projectFont(state.project.document.style, value.slice(6))
+      const face = local ? uploadedFontChoice(local) : typefaces.includes(value) && fontChoice(value)
+      if (face) void import('./animated-preview.tsx').then(module => module.loadFontPickerFaces([face])).catch(() => {})
+    }
+  }, {root: picker.querySelector('.font-menu'), rootMargin: '48px'})
+  for (const button of picker.querySelectorAll('[data-font-choice]')) fontMenuObserver.observe(button)
 }, true)
 $('inspector-content').addEventListener('click', event => {
   if (event.target.id==='edit-cue-template' && selected() && !locked()) {
@@ -1527,21 +1543,32 @@ $('account').onclick = () => {
   if (!state.project.id && id) void openLinkedProject(id).catch(error => notice(error.message))
   else showAccount()
 }
-async function openProject(id) {
+const loadProject = id => api('/api/projects/' + id, 'GET', undefined, {signal: AbortSignal.timeout(30_000)})
+async function openProject(id, initialRequest) {
   await save()
   const url = '/api/projects/' + id
-  const jobs = await api(url + '/jobs')
-  const project = await api(url)
-  const generated = jobs.find(item => item.type === 'transcribe' && item.state === 'done')
-  setProject(project, generated?.trackId)
-  const pending = jobs.find(item => item.type !== 'foreground' && ['queued', 'running'].includes(item.state))
-  if (pending) void monitor(pending)
-  else showRecent(jobs)
+  status('Opening project…', 'clock')
+  const project = await (initialRequest || loadProject(id))
+  $('job-status').textContent = ''
+  setProject(project)
+  const initialTrack = state.trackId
+  const initialTime = state.playingMs
+  void api(url + '/jobs', 'GET', undefined, {signal: AbortSignal.timeout(30_000)}).then(jobs => {
+    if (state.project !== project || locked()) return
+    const generated = jobs.find(item => item.type === 'transcribe' && item.state === 'done')
+    if (!state.dirty && !state.saving && state.trackId === initialTrack && state.playingMs === initialTime &&
+      generated?.trackId && generated.trackId !== initialTrack) {
+      setProject(project, generated.trackId, {preserveMedia: true, preserveUrl: true})
+    }
+    const pending = jobs.find(item => item.type !== 'foreground' && ['queued', 'running'].includes(item.state))
+    if (pending) void monitor(pending)
+    else showRecent(jobs)
+  }).catch(() => {})
 }
-async function openLinkedProject(id) {
+async function openLinkedProject(id, initialRequest) {
   if (state.user) {
     try {
-      await openProject(id)
+      await openProject(id, initialRequest)
       dialog.close()
       return
     } catch (error) {
@@ -1558,7 +1585,14 @@ async function openLinkedProject(id) {
         })
         return
       }
-      if (error.status !== 401) throw error
+      if (error.status !== 401) {
+        status('Project could not load', 'clock')
+        showDialog('Project could not load', '<p>Try opening the project again.</p>', 'Retry', async () => {
+          await openLinkedProject(id)
+          return false
+        })
+        return
+      }
       state.user = null
       render()
     }
@@ -1620,9 +1654,7 @@ function languageOptions(form) {
   return { language, target: target === spoken ? undefined : target || undefined }
 }
 async function showReel(draft = {}) {
-  await configReady
   const existing = draft.projectId && state.project.id === draft.projectId
-  const canGenerate = Boolean(state.config?.captions)
   const preset = !draft.projectId && styleById.get(draft.preset || (!state.project.id && state.project.document.style.preset))
   if (preset) draft.preset = preset.id
   const title = draft.title ?? (existing ? state.project.title : '')
@@ -1631,7 +1663,7 @@ async function showReel(draft = {}) {
     '</button><div class="reel-drop-actions" id="reel-choose-panel"><button class="button secondary" type="button" id="reel-choose">' + icon('upload') + ' Choose or drop a video</button><small>MP4, MOV, WebM or MKV · Up to ' + (state.config?.maxUploadMb || 150) + ' MB</small></div></div>' +
     '<div id="reel-file-name" class="reel-file-name"></div>' + field('Project name','title','text','maxlength="100" value="' + esc(title) + '" placeholder="Use the video filename"') +
     languageFields(draft) + (preset ? '<p class="reel-help">Template · <strong>' + esc(preset.label) + '</strong></p>' : '') +
-    '<p class="reel-help">' + captionHelp() + '</p><p class="credit-warning">'+creditNote('Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.')+'</p>', 'Upload & generate captions', async (form, button) => {
+    '<p class="reel-help" id="reel-caption-help">' + (state.config ? captionHelp() : 'Checking caption availability…') + '</p><p class="credit-warning">'+creditNote('Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.')+'</p>', 'Upload & generate captions', async (form, button) => {
       if (!draft.file && !draft.uploaded) throw new Error('Choose a video first.')
       const generate = button?.id !== 'reel-upload-only'
       const options = generate ? languageOptions(form) : undefined
@@ -1654,6 +1686,8 @@ async function showReel(draft = {}) {
         if (!draft.projectId) {
           const project = await api('/api/projects', 'POST', {title:draft.title, preset:draft.preset})
           draft.projectId = project.id
+          setProject(project)
+          status('Uploading and preparing video…', 'clock')
         }
         let captionJob
         if (!draft.uploaded) {
@@ -1688,14 +1722,14 @@ async function showReel(draft = {}) {
   function syncButtons() {
     if (!generateButton.isConnected) return
     const disabled = (!draft.file && !draft.uploaded) || state.uploading
-    generateButton.disabled = disabled || !canGenerate || !matchesLocalLanguage($('speech-language').value, $('caption-language').value)
+    generateButton.disabled = disabled || !state.config?.captions || !matchesLocalLanguage($('speech-language').value, $('caption-language').value)
     $('reel-upload-only').disabled = disabled
     $('reel-generate').textContent = state.uploading ? 'Uploading video…' : 'Upload & generate captions'
   }
   function setFile(file) {
     if (state.uploading || draft.uploaded) return
     if (file && !/\.(mp4|mov|webm|mkv|m4v)$/i.test(file.name)) { $('dialog-error').textContent = 'Choose an MP4, MOV, WebM, MKV or M4V video.'; return }
-    if (file && file.size > (state.config?.maxUploadMb || 150) * 1024 * 1024) { $('dialog-error').textContent = 'This video exceeds the upload limit.'; return }
+    if (file && state.config && file.size > state.config.maxUploadMb * 1024 * 1024) { $('dialog-error').textContent = 'This video exceeds the upload limit.'; return }
     if (previewUrl) URL.revokeObjectURL(previewUrl)
     draft.file = file
     previewUrl = file && URL.createObjectURL(file)
@@ -1723,6 +1757,11 @@ async function showReel(draft = {}) {
   bindLanguageFields(syncButtons)
   if (!draft.uploaded) setFile(draft.file)
   else syncButtons()
+  void loadConfig().then(() => {
+    if (!generateButton.isConnected || !dialog.open) return
+    $('reel-caption-help').textContent = state.config ? captionHelp() : 'Caption availability could not be checked. Upload only is available.'
+    syncButtons()
+  })
 }
 $('new-reel').onclick = () => showReel()
 $('upload').onclick = () => showReel({projectId:state.project.id})
@@ -1933,7 +1972,7 @@ const sourceLanguages = [
   ['Chinese', 'zh'], ['Portuguese', 'pt'],
 ]
 $('generate').onclick = async () => {
-  await configReady
+  await loadConfig()
   if (!state.project.id || !state.project.hasMedia) { showReel({projectId:state.project.id}); return }
   if (!gate()) return
   if (!state.config?.captions) return notice(captionHelp())
@@ -1958,7 +1997,7 @@ $('generate').onclick = async () => {
   bindLanguageFields()
 }
 $('translate').onclick = async () => {
-  await configReady
+  await loadConfig()
   if (!gate()) return
   if (!track().cues.length) return notice('Add captions before translating.')
   if (state.config?.captions !== 'cloud') return notice('Translation between languages requires OpenAI to be configured.')
@@ -2010,16 +2049,28 @@ $('export').onclick = () => {
 }
 const initialProject = linkedProjectId()
 const entry = new URLSearchParams(location.search)
+if (initialProject) state.view = 'transcript'
 openWorkspace({ preserveUrl: Boolean(initialProject) })
-const configReady = api('/api/config').then(config => { state.config = config }).catch(() => {})
-api('/api/auth/get-session').then(async session => {
+let configRequest
+function loadConfig() {
+  if (state.config) return Promise.resolve(state.config)
+  return configRequest ??= api('/api/config', 'GET', undefined, {signal: AbortSignal.timeout(12_000)})
+    .then(config => { state.config = config })
+    .catch(() => {})
+    .finally(() => { configRequest = undefined })
+}
+void loadConfig()
+const initialRequest = initialProject ? loadProject(initialProject) : undefined
+initialRequest?.catch(() => {})
+api('/api/auth/get-session', 'GET', undefined, {signal: AbortSignal.timeout(30_000)}).then(async session => {
   state.user = session?.user || null
   if (state.user) {
-    const wallet = await api('/api/billing').catch(() => null)
-    if (state.user?.id === session.user.id) state.user.unlimitedCredits = Boolean(wallet?.unlimitedCredits)
+    void api('/api/billing', 'GET', undefined, {signal: AbortSignal.timeout(12_000)}).then(wallet => {
+      if (state.user?.id === session.user.id) state.user.unlimitedCredits = Boolean(wallet?.unlimitedCredits)
+    }).catch(() => {})
   }
   render()
-  if (initialProject && linkedProjectId() === initialProject) await openLinkedProject(initialProject)
+  if (initialProject && linkedProjectId() === initialProject) await openLinkedProject(initialProject, initialRequest)
   if (initialProject) return
   const pendingReel = entry.get('reel')
   const template = entry.get('template')

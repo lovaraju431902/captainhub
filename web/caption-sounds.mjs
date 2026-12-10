@@ -1,11 +1,14 @@
-import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
+import { captionSoundEvents, decodeSoundPcm, defaultCaptionSound, importedSound, randomCaptionClips, soundEffectEvents, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
 import { decodeLocalSound, localSound } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
 
 const soundCards = new Map()
+const waveBar = level => '<i style="--level:' + level + '%"></i>'
 function soundCard(id, asset) {
+  const imported = importedSound(id)
+  if (imported) return { duration: imported.duration, bars: imported.peaks.map(waveBar).join('') }
   if (asset || !soundCards.has(id)) {
     const sample = asset ? decodeLocalSound(asset.data) : soundSamples(id)
     const bars = Array.from({ length: 14 }, (_, index) => {
@@ -13,7 +16,7 @@ function soundCard(id, asset) {
       const end = Math.floor((index + 1) * sample.length / 14)
       let peak = 0
       for (let i = start; i < end; i++) peak = Math.max(peak, Math.abs(sample[i]))
-      return '<i style="--level:' + Math.round(14 + peak * 86) + '%"></i>'
+      return waveBar(Math.round(14 + peak * 86))
     }).join('')
     const card = { bars, duration:Math.round(sample.length * 1000 / soundSampleRate) }
     if (asset) return card
@@ -26,6 +29,18 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
   let context, timelineGain, audition, cachedTrack, events = [], cursor = 0, positioned = false
   let cachedLocalSound
   const buffers = new Map()
+  const loadedSamples = new Map()
+  const requests = new Map()
+  function preload(id) {
+    if (!importedSound(id) || loadedSamples.has(id)) return Promise.resolve()
+    if (!requests.has(id)) {
+      requests.set(id, fetch('/caption-audio/' + id + '.pcm').then(async response => {
+        if (!response.ok) throw new Error('This sound could not load.')
+        loadedSamples.set(id, decodeSoundPcm(new Uint8Array(await response.arrayBuffer())))
+      }).finally(() => requests.delete(id)))
+    }
+    return requests.get(id)
+  }
   const playing = new Set()
   const projectDocument = () => project().document
   const settings = () => projectDocument().captionSound ?? { ...defaultCaptionSound, id: 'none' }
@@ -155,7 +170,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       buffers.delete('local')
     }
     if (!buffers.has(id)) {
-      const sample = id === 'local' ? decodeLocalSound(projectDocument().localSound.data) : soundSamples(id)
+      const sample = id === 'local' ? decodeLocalSound(projectDocument().localSound.data) : loadedSamples.get(id) ?? soundSamples(id)
       const buffer = context.createBuffer(1, sample.length, soundSampleRate)
       buffer.copyToChannel(sample, 0)
       buffers.set(id, buffer)
@@ -191,6 +206,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       const sound = settings()
       const synced = projectDocument().style.hidden || (sound.id==='local' && !projectDocument().localSound) ? [] : captionSoundEvents(activeTrack.cues, sound, project().durationMs)
       events=[...synced,...soundEffectEvents(clips())].sort((a,b)=>a.ms-b.ms)
+      for (const id of new Set(events.map(event => event.id).filter(importedSound))) void preload(id).catch(() => {})
     }
     if (!events.length || context?.state !== 'running' || video.paused || video.seeking || video.readyState < 3 || video.playbackRate <= 0) return
     if (!positioned) {
@@ -207,6 +223,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     while (cursor < events.length && events[cursor].ms <= ms + 55 * video.playbackRate) {
       const event = events[cursor++]
       if (event.ms < ms - 55) continue
+      if (importedSound(event.id) && !loadedSamples.has(event.id)) continue
       const start = context.currentTime + Math.max(.004, (event.ms - ms) / 1000 / video.playbackRate)
       playing.add(play(event.id, event.gain, start, timelineGain))
     }
@@ -244,17 +261,22 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     change()
     repaint()
   }
-  panel.addEventListener('click', event => {
+  let auditionRequest = 0
+  panel.addEventListener('click', async event => {
     const button = event.target.closest('[data-sound-select], [data-sound-preview]')
     if (!button || locked()) return
     if (button.dataset.soundPreview) {
       if (!unlock()) { notice('Sound preview is unavailable in this browser.'); return }
+      const request = ++auditionRequest
       const previous = audition
       if (previous) {
         previous.reset()
         previous.source.stop()
       }
       if (previous?.button === button) return
+      try { await preload(button.dataset.soundPreview) }
+      catch (error) { if (request === auditionRequest) notice(error.message); return }
+      if (request !== auditionRequest || !button.isConnected) return
       const source = play(button.dataset.soundPreview, Math.max(.24, settings().volume / 100), context.currentTime + .01)
       const label = button.getAttribute('aria-label')
       const reset = () => {

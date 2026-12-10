@@ -1,7 +1,8 @@
 import { createWriteStream } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { soundSampleRate, soundSamples } from '../shared/caption-sounds.mjs'
+import { decodeSoundPcm, importedSound, soundSampleRate, soundSamples } from '../shared/caption-sounds.mjs'
 
 export async function writeCaptionAudio(file, events, durationMs, signal, localSound) {
   const length = Math.round(durationMs * soundSampleRate / 1000)
@@ -20,8 +21,11 @@ export async function writeCaptionAudio(file, events, durationMs, signal, localS
   header.writeUInt32LE(length * 2, 40)
   const pcm = localSound ? Buffer.from(localSound.data,'base64') : Buffer.alloc(0)
   const localSamples = Float32Array.from({length:Math.floor(pcm.length/2)},(_,index)=>pcm.readInt16LE(index*2)/32767)
+  const assets = new Map(await Promise.all([...new Set(events.map(event => event.id).filter(importedSound))].map(async id => [
+    id, decodeSoundPcm(await readFile(new URL('../public/caption-audio/' + id + '.pcm', import.meta.url), {signal})),
+  ])))
   const clips = events.map(({ id, ms, gain }) => ({
-    start: Math.round(ms * soundSampleRate / 1000), samples: id==='local' ? localSamples : soundSamples(id), gain,
+    start: Math.round(ms * soundSampleRate / 1000), samples: id==='local' ? localSamples : assets.get(id) ?? soundSamples(id), gain,
   }))
   function* chunks() {
     yield header

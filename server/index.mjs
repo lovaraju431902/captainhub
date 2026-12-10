@@ -9,7 +9,7 @@ import { debitCredits, installBilling, razorpayWebhook, refundJobCredits } from 
 import { jobCredits } from '../shared/billing.mjs'
 import { installAdmin } from './admin.mjs'
 import { hasAdminAccess } from './admin-access.mjs'
-import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
+import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, previousForegroundMaskVersion, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
 import { AppError, audioPeaks, inScratch, normalize, normalizeTimelineAsset, openAI } from './media.mjs'
 import { timelineAssets } from './project-assets.mjs'
 import { lockOpenProject, projectOpen, projectPrefix, storagePrefixFor } from './project-storage.mjs'
@@ -22,6 +22,7 @@ import { defaultExportResolution, exportResolutions } from '../shared/export-res
 import { catalog, trackUsesForeground } from '../shared/styles.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
 import { referenceDesignSchema } from '../shared/reference-design.mjs'
+import { cachedRead } from './read-cache.mjs'
 
 const app = express()
 app.disable('x-powered-by')
@@ -84,8 +85,11 @@ async function checkJobCapacity(tx, userId) {
   const daily = await tx.job.count({ where: { ...where, createdAt: { gte: new Date(Date.now() - 86400000) } } })
   if (daily >= 20) throw new AppError(429, 'Your daily processing limit has been reached.')
 }
-const requireProject = async req => {
-  const project = await db.project.findFirst({ where: { id: req.params.id, userId: req.user.id } })
+const requireProject = async (req, fields) => {
+  const project = await db.project.findFirst({
+    where: { id: req.params.id, userId: req.user.id },
+    ...(fields && { select: { id: true, expiresAt: true, purgeStartedAt: true, ...fields } }),
+  })
   if (!project) throw new AppError(404, 'Project not found.')
   if (project.purgeStartedAt || (project.expiresAt && +project.expiresAt <= Date.now())) throw new AppError(410,'This project has expired.')
   return project
@@ -199,7 +203,15 @@ app.post('/api/projects', async (req, res) => {
   })
   res.status(201).json(packed(project))
 })
-app.get('/api/projects/:id', async (req, res) => res.json(packed(await requireProject(req))))
+app.get('/api/projects/:id', async (req, res) => {
+  const { id, revision, updatedAt, expiresAt } = await requireProject(req, { revision: true, updatedAt: true })
+  const ttl = expiresAt ? Math.max(0, Math.min(600, Math.floor((+expiresAt - Date.now()) / 1000))) : 600
+  const snap = await cachedRead('project', [req.user.id, id, revision, updatedAt], ttl, async () => {
+    const project = await db.project.findFirst({ where: { id, userId: req.user.id, revision, updatedAt, ...projectOpen() } })
+    return project && packed(project)
+  })
+  res.set('Cache-Control', 'private, no-store').json(snap ?? packed(await requireProject(req)))
+})
 app.patch('/api/projects/:id', async (req, res) => {
   const project = await requireProject(req)
   const { revision, title, document } = updateSchema.parse(req.body)
@@ -325,14 +337,16 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
   }
 })
 app.get('/api/projects/:id/media', async (req, res) => {
-  const project = await requireProject(req)
+  const project = await requireProject(req, { mediaKey: true })
   if (!project.mediaKey) throw new AppError(404, 'Upload a video first.')
   await serve(req, res, project.mediaKey)
 })
 app.get('/api/projects/:id/foreground',async(req,res)=>{
-  const project=await requireProject(req)
+  const project=await requireProject(req, {})
   const existing=await foregroundJob(project.id,['queued','running','done'])
-  res.json(existing ? publicJob(existing) : null)
+  if (existing) return res.json(publicJob(existing))
+  const previous = await foregroundJob(project.id, ['done'], db, previousForegroundMaskVersion)
+  res.json(previous && {needsRefresh: true})
 })
 app.post('/api/projects/:id/foreground', async (req, res) => {
   const project = await requireProject(req)
@@ -344,13 +358,14 @@ app.post('/api/projects/:id/foreground', async (req, res) => {
     if (!foregroundModel) throw new AppError(503, 'Foreground detection is unavailable on this server.')
     await checkJobCapacity(tx, req.user.id)
     await lockOpenProject(tx,project.id)
-    const creditCost=await debitCredits(tx,req,jobCredits('foreground',project.durationMs))
+    const previous = await foregroundJob(project.id, ['done'], tx, previousForegroundMaskVersion)
+    const creditCost = previous ? 0 : await debitCredits(tx,req,jobCredits('foreground',project.durationMs))
     return tx.job.create({ data: { projectId: project.id, type: 'foreground',creditCost, input: { maskVersion: foregroundMaskVersion } } })
   })
   res.status(job.state === 'done' ? 200 : 202).json(publicJob(job))
 })
 app.get('/api/projects/:id/foreground/video', async (req, res) => {
-  const project = await requireProject(req)
+  const project = await requireProject(req, {})
   const job = await foregroundJob(project.id)
   if (!job?.result?.key) throw new AppError(404, 'Foreground detection is not ready.')
   await serve(req, res, job.result.key)
@@ -358,18 +373,18 @@ app.get('/api/projects/:id/foreground/video', async (req, res) => {
 const waveforms = new Map()
 let waveformRequests = 0
 app.get('/api/projects/:id/waveform', async (req, res) => {
-  const project = await requireProject(req)
+  const project = await requireProject(req, { mediaKey: true, durationMs: true })
   const { mediaKey, durationMs } = project
   if (!mediaKey) throw new AppError(404, 'Upload a video first.')
   if (!waveforms.has(mediaKey)) {
     if (waveformRequests >= 2) throw new AppError(429, 'Audio previews are busy.')
     waveformRequests++
     if (waveforms.size >= 32) waveforms.delete(waveforms.keys().next().value)
-    waveforms.set(mediaKey, inScratch(async folder => {
+    waveforms.set(mediaKey, cachedRead('waveform', [mediaKey], 86400, () => inScratch(async folder => {
       const file = path.join(folder, 'waveform-source.mp4')
       await download(mediaKey, file)
       return audioPeaks(file, durationMs)
-    }).catch(error => {
+    })).catch(error => {
       waveforms.delete(mediaKey)
       throw error
     }).finally(() => { waveformRequests-- }))
@@ -383,7 +398,7 @@ app.get('/api/projects/:id/srt', async (req, res) => {
   res.attachment('captions.srt').type('text/plain; charset=utf-8').send(toSrt(track.cues))
 })
 app.get('/api/projects/:id/jobs', async (req, res) => {
-  const project = await requireProject(req)
+  const project = await requireProject(req, {})
   const jobs = await db.job.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'desc' }, take: 30 })
   res.json(jobs.map(publicJob))
 })
@@ -430,7 +445,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   res.status(202).json(publicJob(job))
 })
 app.get('/api/projects/:id/jobs/:job', async (req, res) => {
-  const project = await requireProject(req)
+  const project = await requireProject(req, {})
   const job = await requireJob(req, project)
   const expiry = job.type === 'export' && job.state === 'done' && !project.expiresAt
     ? await db.project.findUnique({where:{id:project.id},select:{expiresAt:true}})
@@ -462,6 +477,7 @@ app.get(['/studio', projectPagePattern], (req, res) => res.sendFile(path.join(ro
 app.get('/projects', (req, res) => res.sendFile(path.join(root, 'dist', 'projects.html')))
 app.get(['/billing','/dashboard'], (req,res)=>res.sendFile(path.join(root,'dist','billing.html')))
 app.get('/admin',(req,res)=>res.sendFile(path.join(root,'dist','admin.html')))
+app.get('/deploy-guide',(req,res)=>res.sendFile(path.join(root,'dist','deploy-guide.html')))
 app.get('/', (req, res) => res.status(503).send('Build the Caption Studio frontend with npm run build.'))
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)

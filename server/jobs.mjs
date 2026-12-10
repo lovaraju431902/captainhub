@@ -13,8 +13,8 @@ import { audioGain } from '../shared/audio-mix.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 import { retentionMs, storagePrefixFor } from './project-storage.mjs'
 
-export const foregroundJob = (projectId, states = ['done'], client = db) => client.job.findFirst({
-  where: { projectId, type: 'foreground', input: { equals: { maskVersion: foregroundMaskVersion } }, state: { in: states } },
+export const foregroundJob = (projectId, states = ['done'], client = db, version = foregroundMaskVersion) => client.job.findFirst({
+  where: { projectId, type: 'foreground', input: { equals: { maskVersion: version } }, state: { in: states } },
   orderBy: { createdAt: 'desc' },
 })
 
@@ -47,7 +47,7 @@ async function execute(job, finish, publish, signal) {
       const input = path.join(folder, 'input.mp4')
       const output = path.join(folder, 'foreground.mp4')
       await download(project.mediaKey, input, signal)
-      await createForeground(input, output)
+      await createForeground(input, output, signal)
       await saveMedia(job, output, '-foreground', finish)
     })
     return

@@ -34,21 +34,17 @@ export const effectSoundIds = soundPresets.map(sound=>sound.id)
 export const soundEffectEvents = (clips = []) => clips.filter(clip=>!clip.muted && clip.volume>0)
   .map(clip=>({id:clip.sound,ms:clip.start,gain:clip.volume/100})).sort((a,b)=>a.ms-b.ms)
 const recipes = new Map(sounds.map(sound => [sound[0], sound.slice(3)]))
-const imported = new Map(importedSounds.map(([id, , , pcm]) => [id, pcm]))
+const imported = new Map(importedSounds.map(([id, , , duration, peaks]) => [id, {duration, peaks}]))
+export const importedSound = id => imported.get(id)
 const samples = new Map()
+
+export function decodeSoundPcm(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return Float32Array.from({ length: bytes.byteLength / 2 }, (_, i) => view.getInt16(i * 2, true) / 32768)
+}
 
 export function soundSamples(id) {
   if (samples.has(id)) return samples.get(id)
-  if (imported.has(id)) {
-    const bytes = atob(imported.get(id))
-    const signal = new Float32Array(bytes.length / 2)
-    for (let i = 0; i < signal.length; i++) {
-      const value = bytes.charCodeAt(2*i) | (bytes.charCodeAt(2*i+1) << 8)
-      signal[i] = (value < 32768 ? value : value-65536) / 32768
-    }
-    samples.set(id, signal)
-    return signal
-  }
   const [ms, tones, noise, attack] = recipes.get(id)
   const signal = new Float32Array(Math.round(ms * soundSampleRate / 1000))
   let random = 92821, low = 0

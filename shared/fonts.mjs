@@ -1,3 +1,5 @@
+import { teluguPack } from './telugu-pack.mjs'
+
 // Labels match the editor picker. Files are bundled for both preview and rendering.
 const teluguFaces = {
   'Noto Sans Telugu': ['NotoSansTelugu-wght.ttf'],
@@ -21,6 +23,7 @@ const teluguFaces = {
   'Suravaram': ['Suravaram-Regular.ttf'],
   'Tenali Ramakrishna': ['TenaliRamakrishna-Regular.ttf'],
   'Timmana': ['Timmana-Regular.ttf'],
+  ...teluguPack,
 }
 export const teluguFontFiles = new Set(Object.values(teluguFaces).flat())
 const files = {

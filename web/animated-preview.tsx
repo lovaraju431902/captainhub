@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import { CaptionLayer, CaptionLayerProps } from '../template/src/CaptionLayer';
 import { loadCaptionFonts, loadFonts } from '../template/src/engine/fonts';
 
-const fonts = import.meta.glob('../fonts/*.ttf', { eager: true, import: 'default', query: '?url' }) as Record<string, string>;
+const fonts = import.meta.glob('../fonts/*.{ttf,otf}', { eager: true, import: 'default', query: '?url&no-inline' }) as Record<string, string>;
 const fontUrl = (file: string) => fonts['../fonts/' + file];
 export const loadRegionalPreviewFonts = (text: string) => loadFonts({} as CaptionLayerProps['style'], text, fontUrl);
 export const loadFontPickerFaces = (faces: ReturnType<typeof import('../shared/fonts.mjs').fontChoice>[]) =>

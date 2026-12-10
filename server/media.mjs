@@ -101,7 +101,8 @@ export async function probe(file, format) {
   const video = info.streams.find(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic)
   const durationMs = Math.round(Number(info.format.duration) * 1000)
   const [numerator, denominator] = (video?.avg_frame_rate || '30/1').split('/').map(Number)
-  return { video, durationMs, fps: numerator / denominator || 30, hasAudio: info.streams.some(stream => stream.codec_type === 'audio') }
+  const audio = info.streams.find(stream => stream.codec_type === 'audio')
+  return { video, durationMs, fps: numerator / denominator || 30, hasAudio: Boolean(audio), audio }
 }
 const inputFlags = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe']
 export async function audioPeaks(file, durationMs) {
@@ -239,7 +240,21 @@ export async function normalize(input, output) {
   }
   if (!source.video || !source.durationMs || source.durationMs < 0 || source.durationMs > maxDuration) throw new AppError(422, 'Use a video with a duration between 0 and 15 minutes.')
   if (source.video.width * source.video.height > 35_000_000) throw new AppError(422, 'The video resolution is too large.')
-  await exec(ffmpeg, [...inputFlags, '-threads', '2', '-f', format, '-i', input, '-map', `0:${source.video.index}`, '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1', '-vf', "scale='min(7680,iw)':'min(7680,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1", '-fpsmax', '60', ...mp4, '-crf', '17', '-maxrate', '40M', '-bufsize', '80M', output], { timeout: 30 * 60_000 })
+  const video = source.video
+  const flags = [...inputFlags, '-threads', '2', '-f', format, '-i', input, '-map', `0:${video.index}`, '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1']
+  let remuxed = false
+  const browserReady = format === 'mov' && video.codec_name === 'h264' && ['yuv420p', 'yuvj420p'].includes(video.pix_fmt) &&
+    (!video.sample_aspect_ratio || ['1:1', '0:1'].includes(video.sample_aspect_ratio)) &&
+    !(video.side_data_list ?? []).some(data => data.rotation) &&
+    video.width <= 7680 && video.height <= 7680 && video.width % 2 === 0 && video.height % 2 === 0 &&
+    source.fps <= 60 && (!source.audio || source.audio.profile === 'LC' && source.audio.codec_name === 'aac')
+  if (browserReady) {
+    remuxed = await exec(ffmpeg, [...flags, '-c', 'copy', '-movflags', '+faststart', output], { timeout: 120_000 })
+      .then(() => true, () => false)
+  }
+  if (!remuxed) {
+    await exec(ffmpeg, [...flags, '-vf', "scale='min(7680,iw)':'min(7680,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1", '-fpsmax', '60', ...mp4, '-crf', '17', '-maxrate', '40M', '-bufsize', '80M', output], { timeout: 30 * 60_000 })
+  }
   const result = await probe(output)
   return { width: result.video.width, height: result.video.height, durationMs: result.durationMs, fps: result.fps }
 }

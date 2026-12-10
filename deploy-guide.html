@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#eef1fc">
+    <meta name="description" content="Deploy CaptainHub on Hetzner from a ZIP, with copyable commands and service setup in Teluglish.">
+    <title>CaptainHub | Hetzner deployment guide</title>
+  </head>
+  <body>
+    <div id="deploy-guide">
+      <main>
+        <h1>CaptainHub deployment guide</h1>
+        <p><a href="../output/html/CaptainHub-Hetzner-Deployment-Guide.html">Open the standalone HTML guide</a></p>
+      </main>
+    </div>
+    <script type="module">
+      if (location.protocol === 'file:' && /\/deploy-guide\.html$/i.test(location.pathname)) {
+        location.replace(new URL('../output/html/CaptainHub-Hetzner-Deployment-Guide.html', location.href))
+      } else {
+        void import('/landing/deploy-guide.tsx')
+      }
+    </script>
+  </body>
+</html>
