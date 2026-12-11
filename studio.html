@@ -3,11 +3,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f9f8fc">
+    <meta name="theme-color" content="#11141b">
     <meta name="description" content="Generate, edit and translate subtitles in Caption Studio.">
     <title>Caption Studio — Subtitle editor</title>
   </head>
-  <body>
+  <body class="editor-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="CaptainHub home"><span class="brand-icon" data-icon="captions"></span><span>captain<span class="brand-accent">hub.</span></span></a>
       <span class="divider"></span>
@@ -27,6 +27,7 @@
         <aside class="tool-rail" aria-label="Editor tools">
           <div class="rail-heading"><h2>Tools</h2><button id="toggle-tools" class="icon" type="button" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="tool-options"><span data-icon="chevron-right"></span></button></div>
           <div id="tool-options" class="tabs workspace-tabs" role="group" aria-label="Caption tools">
+            <button id="library-tab" data-view="library" title="Project library" aria-label="Project library" aria-pressed="false"><span data-icon="folder-open"></span><span>Library</span></button>
             <span class="tools-group">Words</span>
             <button id="transcript-tab" data-view="transcript" title="Transcript" aria-label="Transcript" aria-pressed="false"><span data-icon="captions"></span><span>Transcript</span></button>
             <button id="text-tab" data-view="text" title="Customize captions" aria-label="Customize captions" aria-pressed="true"><span data-icon="type"></span><span>Customize</span></button>
@@ -105,6 +106,8 @@
           </div>
         </section>
 
+        <aside id="prompt-panel" class="prompt-panel" aria-label="Prompt editor"></aside>
+
         <section class="panel timeline" aria-label="Caption timeline">
           <div class="timeline-heading">
             <div class="panel-identity"><span class="panel-icon" data-icon="audio-lines"></span><h2>Timeline</h2></div>
@@ -114,22 +117,36 @@
             </div>
           </div>
           <div class="timeline-body">
-            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span><span>Overlays</span><span>Sound FX</span><span>Thumbnail</span><span>Backgrounds</span><span>Clips</span><span>Music</span></div>
+            <div class="timeline-labels">
+              <span data-lane="time">Time</span>
+              <button data-lane="captions" data-timeline-group="captions" type="button" aria-expanded="false" aria-controls="timeline-words">Captions</button>
+              <span data-lane="words" data-group-detail="captions" hidden>Words</span>
+              <button data-lane="overlays" data-timeline-group="graphics" type="button" aria-expanded="false" aria-controls="timeline-effects timeline-backgrounds timeline-thumbnail">Graphics</button>
+              <span data-lane="effects" data-group-detail="graphics" hidden>Effects</span>
+              <span data-lane="backgrounds" data-group-detail="graphics" hidden>Backgrounds</span>
+              <span data-lane="thumbnail" data-group-detail="graphics" hidden>Thumbnail</span>
+              <button data-lane="video" data-timeline-group="video" type="button" aria-expanded="false" aria-controls="timeline-source">Video</button>
+              <span data-lane="source" data-group-detail="video" hidden>Original</span>
+              <button data-lane="waveform" data-timeline-group="audio" type="button" aria-expanded="false" aria-controls="timeline-sound-effects timeline-music">Audio</button>
+              <span data-lane="sound" data-group-detail="audio" hidden>Sound FX</span>
+              <span data-lane="music" data-group-detail="audio" hidden>Music</span>
+            </div>
             <div id="timeline-scroll" class="timeline-scroll">
               <div id="timeline-track" class="timeline-track">
                 <div class="timeline-scale" id="timeline-scale"></div>
                 <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Video position">
-                <div class="timeline-lane" id="timeline-words"></div>
                 <div class="timeline-lane" id="timeline-cues"></div>
-                <div class="timeline-lane wave-lane"><svg id="waveform" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true"><path id="waveform-path"></path></svg></div>
+                <div class="timeline-lane" id="timeline-words" data-group-detail="captions" hidden></div>
                 <span class="timeline-marker" id="timeline-marker"></span>
-                <div class="timeline-lane" id="timeline-effects" aria-label="Video effect clips"></div>
                 <div class="timeline-lane" id="timeline-overlays" aria-label="Overlay clips"></div>
-                <div class="timeline-lane" id="timeline-sound-effects" aria-label="Sound effect clips"></div>
-                <div class="timeline-lane" id="timeline-thumbnail" aria-label="End thumbnail clip"></div>
-                <div class="timeline-lane" id="timeline-backgrounds" aria-label="Background clips"></div>
+                <div class="timeline-lane" id="timeline-effects" data-group-detail="graphics" aria-label="Video effect clips" hidden></div>
+                <div class="timeline-lane" id="timeline-backgrounds" data-group-detail="graphics" aria-label="Background clips" hidden></div>
+                <div class="timeline-lane" id="timeline-thumbnail" data-group-detail="graphics" aria-label="End thumbnail clip" hidden></div>
                 <div class="timeline-lane" id="timeline-video-clips" aria-label="Inserted video clips"></div>
-                <div class="timeline-lane" id="timeline-music" aria-label="Background music clips"></div>
+                <div class="timeline-lane" id="timeline-source" data-group-detail="video" aria-label="Original video" hidden></div>
+                <div class="timeline-lane wave-lane"><svg id="waveform" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true"><path id="waveform-path"></path></svg></div>
+                <div class="timeline-lane" id="timeline-sound-effects" data-group-detail="audio" aria-label="Sound effect clips" hidden></div>
+                <div class="timeline-lane" id="timeline-music" data-group-detail="audio" aria-label="Background music clips" hidden></div>
               </div>
             </div>
           </div>

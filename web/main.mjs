@@ -1,6 +1,8 @@
+import '../landing/theme.css'
 import './style.css'
 import './workspace.css'
 import './demo-footage.css'
+import './editor-shell.css'
 import { demoCaptionRows, demoCaptionTime, demoDuration, demoPoster, mountDemoFootage } from './demo-footage.mjs'
 import { observePreview } from './visible-previews.mjs'
 import { setupBackgroundPanel } from './background-panel.mjs'
@@ -31,6 +33,7 @@ import { defaultExportResolution, exportResolutions } from '../shared/export-res
 import { jobCredits } from '../shared/billing.mjs'
 import { backdropAt } from '../shared/video-backdrops.mjs'
 import { mixOptions, mixProject } from './custom-mix.mjs'
+import { applyPromptEdits, planLocalPrompt, promptPlanSchema } from '../shared/prompt-edits.mjs'
 
 const $ = id => document.getElementById(id)
 const one = selector => document.querySelector(selector)
@@ -38,7 +41,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const icon = name => icons[name] || ''
 document.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon) })
 const state = {
-  user: null, project: null, trackId: 'original', cueId: null, view: 'templates', filter: 'all', perCaption: false, zoom: 1,
+  user: null, project: null, trackId: 'original', cueId: null, view: 'library', filter: 'all', perCaption: false, zoom: 1,
   revision: 0, dirty: false, saving: null, saveTimer: null, playingMs: 0,
   job: null, exportSubmitting: false, uploading: false, toastTimer: null,
 }
@@ -164,6 +167,7 @@ function updateLock() {
   $('template-panel').inert = locked()
 }
 function change({audioOnly=false, immediate=false}={}) {
+  state.editVersion=(state.editVersion??0)+1
   if (!audioOnly) {
     animationInput = undefined
     captionSounds.invalidate()
@@ -271,6 +275,8 @@ function renderCues() {
   $('seek').max = total
   const tickCount = 6 * state.zoom
   $('timeline-track').style.width = state.zoom * 100 + '%'
+  $('timeline-track').style.setProperty('--source-duration',Math.min(100,(state.project.durationMs??0)*100/total)+'%')
+  $('timeline-source').textContent=state.project.hasMedia?state.project.title:''
   $('timeline-track').style.setProperty('--timeline-grid-step',100/tickCount+'%')
   $('zoom-level').value = state.zoom + '×'
   $('zoom-out').disabled = state.zoom <= 1
@@ -538,6 +544,7 @@ for (const event of ['waiting','playing','pause','seeked','canplay','emptied','e
   if (['playing','seeked','canplay'].includes(event)) advanceAnimation()
 })
 for (const event of ['loadeddata', 'seeked']) video.addEventListener(event, () => {
+  paintLibraryPoster()
   if (state.project && (trackUsesForeground(state.project.document.style,track().cues) ||
     backdropAt(state.project.document.timelineMedia,state.playingMs)?.backdropMode==='subject'))paintPlayback()
 })
@@ -661,6 +668,15 @@ function markTimelineLane(event){
   Array.from(one('.timeline-labels').children).forEach((label,index)=>label.classList.toggle('active-lane',index===active))
 }
 for(const event of ['pointerdown','focusin'])$('timeline-track').addEventListener(event,markTimelineLane)
+function showTimelineGroup(name, expanded){
+  one('[data-timeline-group="'+name+'"]').setAttribute('aria-expanded',String(expanded))
+  for(const item of document.querySelectorAll('[data-group-detail="'+name+'"]'))item.hidden=!expanded
+}
+one('.timeline-labels').onclick=event=>{
+  const button=event.target.closest('[data-timeline-group]')
+  if(button)showTimelineGroup(button.dataset.timelineGroup,button.getAttribute('aria-expanded')!=='true')
+}
+$('timeline-source').onclick=seekTimeline
 const cueLane=$('timeline-cues')
 let cueTrim
 cueLane.addEventListener('pointerdown',event=>{
@@ -1031,15 +1047,20 @@ $('template-scope').onclick = event => {
   refreshCueTemplate()
 }
 $('create-image-template').onclick = () => { if (!locked()) showImageTemplateDialog() }
-function applyPreset(id, quiet = false) {
+function setDefaultPreset(doc, trackId, id) {
   const preset = styleById.get(id)
   if (!preset) return
-  for (const cue of track().cues) delete cue.template
-  const previous = state.project.document.style
-  state.project.document.style = { ...structuredClone(preset.style), transition: previous.transition, motion: previous.motion, background: previous.background, scale: previous.scale }
-  if (previous.uploadedFont) state.project.document.style.uploadedFont = previous.uploadedFont
-  if (previous.uploadedFonts) state.project.document.style.uploadedFonts = previous.uploadedFonts
-  if (previous.background === 'solid') state.project.document.style.backdrop = previous.backdrop
+  for (const cue of doc.tracks.find(track=>track.id===trackId).cues) delete cue.template
+  const previous = doc.style
+  doc.style = { ...structuredClone(preset.style), transition: previous.transition, motion: previous.motion, background: previous.background, scale: previous.scale }
+  if (previous.uploadedFont) doc.style.uploadedFont = previous.uploadedFont
+  if (previous.uploadedFonts) doc.style.uploadedFonts = previous.uploadedFonts
+  if (previous.background === 'solid') doc.style.backdrop = previous.backdrop
+  return preset
+}
+function applyPreset(id, quiet = false) {
+  const preset=setDefaultPreset(state.project.document,state.trackId,id)
+  if(!preset)return
   if (quiet) return
   change({immediate:true})
   for (const card of $('template-grid').querySelectorAll('[data-preset]')) card.setAttribute('aria-pressed', card.dataset.preset === id)
@@ -1211,10 +1232,12 @@ function renderInspector() {
   const cue = selected()
   const style = captionStyleFor(state.project.document.style,state.view === 'text' ? cue : undefined)
   const view = state.view
+  if(view==='effects'||view==='backdrop'||view==='thumbnail')showTimelineGroup('graphics',true)
+  if(view==='sound-effects'||view==='background-music')showTimelineGroup('audio',true)
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
-    text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
+    library:'Library',text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
     transition:'Transitions', 'sound-effects':'Sound Effects', 'background-music':'Background music', 'video-clips':'Video clips','audio-mixer':'Audio mixer',
     backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',custom:'Custom mix',
   }[view]
@@ -1233,6 +1256,7 @@ function renderInspector() {
   if (templates) { renderTemplates(); return }
   cancelCardAnimation()
   if (view === 'transcript') return
+  if (view === 'library') { renderLibrary(panel); return }
   if (view === 'effects') { effects.renderPanel(); return }
   overlays.paint()
   if (view === 'overlays') { overlays.renderPanel(); return }
@@ -1249,6 +1273,28 @@ function renderInspector() {
 
   renderEditTools(panel, cue, style)
 }
+function paintLibraryPoster(){
+  const poster=$('library-poster')
+  if(!poster||video.readyState<2)return
+  const context=poster.getContext('2d')
+  const scale=Math.max(poster.width/video.videoWidth,poster.height/video.videoHeight)
+  const width=video.videoWidth*scale,height=video.videoHeight*scale
+  context.drawImage(video,(poster.width-width)/2,(poster.height-height)/2,width,height)
+}
+function renderLibrary(panel){
+  panel.innerHTML='<div class="project-library"><div class="library-actions">'+
+    '<button type="button" class="button secondary" data-library-action="new-reel">'+icon('plus')+' New reel</button>'+
+    '<button type="button" class="button secondary" data-library-action="video-clips-tab">'+icon('film')+' Video clips</button>'+
+    '<button type="button" class="button secondary" data-library-action="sound-effects-tab">'+icon('audio-lines')+' Audio</button></div>'+
+    (state.project.hasMedia?'<article><canvas id="library-poster" width="300" height="170" aria-hidden="true"></canvas><div><strong>'+
+      esc(state.project.title)+'</strong><small>Original video · '+shortTime(state.project.durationMs)+'</small></div></article>':
+      '<p class="blank">Upload a video to start a project.</p>')+'</div>'
+  paintLibraryPoster()
+}
+$('inspector-content').addEventListener('click',event=>{
+  const action=event.target.closest('[data-library-action]')?.dataset.libraryAction
+  if(action)$(action).click()
+})
 const customChoices=new Set(['templates','transitions','effects'])
 function renderCustomMix(panel){
   panel.innerHTML='<section class="custom-mix"><p>Choose what to randomize at the playhead.</p><div>'+
@@ -2174,7 +2220,6 @@ $('export').onclick = () => {
 }
 const initialProject = linkedProjectId()
 const entry = new URLSearchParams(location.search)
-if (initialProject) state.view = 'transcript'
 openWorkspace({ preserveUrl: Boolean(initialProject) })
 let configRequest
 function loadConfig() {
@@ -2185,6 +2230,58 @@ function loadConfig() {
     .finally(() => { configRequest = undefined })
 }
 void loadConfig()
+const promptContexts=new WeakMap()
+let promptUndo
+void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEditorPrompt($('prompt-panel'),{
+  async plan(prompt){
+    if(locked())throw new Error('Wait for the current task to finish.')
+    const context={project:state.project,trackId:state.trackId,time:state.playingMs,version:state.editVersion}
+    const local=planLocalPrompt(prompt)
+    const config=local.unsupported.length?(state.config??await loadConfig()):state.config
+    let plan=local
+    if(local.unsupported.length&&config?.promptPlanning&&state.user&&context.project.id){
+      try {
+        const response=await api('/api/projects/'+context.project.id+'/prompt-plan','POST',{prompt:local.unsupported.join('; ')})
+        const ai=promptPlanSchema.parse(response)
+        plan={edits:[...local.edits,...ai.edits].slice(0,10),unsupported:ai.unsupported}
+      } catch(error){if(!local.edits.length)throw error}
+    }
+    if(state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
+      throw new Error('The editor changed while planning. Submit the prompt again.')
+    const proposed={...plan,target:context.project.title+' · '+track().label+' · '+fullTime(context.time)}
+    promptContexts.set(proposed,context)
+    return proposed
+  },
+  apply(plan){
+    const context=promptContexts.get(plan)
+    if(locked()||!context||state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
+      throw new Error('The editor has changed. Prepare a new plan first.')
+    const before=state.project.document
+    const doc=structuredClone(before)
+    const result=applyPromptEdits(doc,state.trackId,context.time,state.project.durationMs,plan.edits,
+      id=>setDefaultPreset(doc,state.trackId,id))
+    if(result.applied){
+      state.project.document=doc
+      change({immediate:true})
+      promptUndo={project:state.project,document:before,version:state.editVersion}
+      if(plan.edits.some(edit=>edit.kind==='effect'||edit.kind==='background'))showTimelineGroup('graphics',true)
+      render()
+      advanceAnimation()
+    }
+    promptContexts.delete(plan)
+    if(result.generate)$('generate').click()
+    return result
+  },
+  undo(){
+    if(locked()||promptUndo?.project!==state.project||promptUndo?.version!==state.editVersion)
+      throw new Error('The editor has changed since these prompt edits.')
+    state.project.document=promptUndo.document
+    promptUndo=undefined
+    change({immediate:true})
+    render()
+    advanceAnimation()
+  },
+})).catch(()=>{$('prompt-panel').textContent='Prompt editing could not load. Refresh the editor to try again.'})
 const initialRequest = initialProject ? loadProject(initialProject) : undefined
 initialRequest?.catch(() => {})
 api('/api/auth/get-session', 'GET', undefined, {signal: AbortSignal.timeout(30_000)}).then(async session => {

@@ -1,0 +1,96 @@
+import {useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import {ArrowUp, CornerDownLeft, Sparkles, Undo2} from 'lucide-react'
+import {Button} from '@/components/ui/button'
+import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
+import {Field, FieldGroup, FieldLabel} from '@/components/ui/field'
+import {Separator} from '@/components/ui/separator'
+import {describePromptEdit} from '../shared/prompt-edits.mjs'
+
+type Edit = Parameters<typeof describePromptEdit>[0]
+type Plan = {edits:Edit[];unsupported:string[];target:string}
+type Result = {applied:number;skipped:string[];generate:boolean}
+type Bridge = {plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Result; undo:()=>void}
+const examples = [
+  'Use Cinematic Gold and animate captions word by word',
+  'Add Bottom Vignette for 4 seconds',
+  'Set background music to 25%',
+]
+function EditorPrompt({plan,apply,undo}:Bridge){
+  const [input,setInput]=useState('')
+  const [proposal,setProposal]=useState<Plan>()
+  const [working,setWorking]=useState(false)
+  const [summary,setSummary]=useState('')
+  const [error,setError]=useState('')
+  const [canUndo,setCanUndo]=useState(false)
+  async function submit(){
+    const prompt=input.trim()
+    if(!prompt||working)return
+    setWorking(true)
+    setProposal(undefined)
+    setError('')
+    setSummary('')
+    try {setProposal(await plan(prompt))}
+    catch(error){setError(error instanceof Error?error.message:'Could not prepare edits.')}
+    finally{setWorking(false)}
+  }
+  function applyPlan(){
+    if(!proposal)return
+    setError('')
+    try {
+      const result=apply(proposal)
+      setSummary([
+        result.applied ? `Applied ${result.applied} ${result.applied===1?'edit':'edits'}.` : '',
+        result.generate ? 'Caption generation opened.' : '',
+        result.skipped.length ? 'Skipped because the required media or timeline space was unavailable: '+result.skipped.join(', ') : '',
+      ].filter(Boolean).join(' '))
+      if(result.applied)setCanUndo(true)
+      setProposal(undefined)
+      setInput('')
+    } catch(error){setError(error instanceof Error?error.message:'Could not apply edits.')}
+  }
+  return <Card className="prompt-card">
+    <CardHeader className="prompt-heading">
+      <CardTitle><Sparkles size={17} aria-hidden="true"/> Edit with a prompt</CardTitle>
+      <CardDescription>Describe a change and review it before applying.</CardDescription>
+    </CardHeader>
+    <Separator/>
+    <CardContent className="prompt-content">
+      {!proposal&&!working&&!summary&&!error&&<div className="prompt-examples">
+        {examples.map(example=><Button key={example} type="button" variant="outline" onClick={()=>setInput(example)}><span>{example}</span><CornerDownLeft data-icon="inline-end" aria-hidden="true"/></Button>)}
+      </div>}
+      {working&&<p role="status" className="prompt-status">Preparing edit plan…</p>}
+      {error&&<p role="alert" className="prompt-error">{error}</p>}
+      {summary&&<p role="status" className="prompt-status">{summary}</p>}
+      {proposal&&<section className="prompt-plan" aria-label="Proposed edits">
+        <p className="prompt-target">{proposal.target}</p>
+        {proposal.edits.length>0&&<ul>{proposal.edits.map((edit,index)=><li key={index}>{describePromptEdit(edit)}</li>)}</ul>}
+        {proposal.unsupported.length>0&&<p className="prompt-status">Couldn’t plan: {proposal.unsupported.join('; ')}.</p>}
+        <div className="prompt-plan-actions">
+          {proposal.edits.length>0&&<Button size="sm" type="button" onClick={applyPlan}>Apply edits</Button>}
+          <Button size="sm" type="button" variant="ghost" onClick={()=>setProposal(undefined)}>Dismiss</Button>
+        </div>
+      </section>}
+      {canUndo&&<Button size="sm" type="button" variant="ghost" onClick={()=>{
+        setError('')
+        try {undo();setSummary('Prompt edits undone.');setCanUndo(false)}
+        catch(error){setError(error instanceof Error?error.message:'Could not undo edits.');setCanUndo(false)}
+      }}><Undo2 data-icon="inline-start" aria-hidden="true"/>Undo prompt edits</Button>}
+    </CardContent>
+    <form className="prompt-form" onSubmit={event=>{event.preventDefault();void submit()}}>
+      <FieldGroup><Field>
+        <FieldLabel htmlFor="editor-prompt" className="sr-only">Editing request</FieldLabel>
+        <div className="prompt-composer">
+          <textarea id="editor-prompt" maxLength={1200} rows={3} value={input} onChange={event=>setInput(event.target.value)}
+            placeholder="What would you like to change?" onKeyDown={event=>{
+              if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();void submit()}
+            }}/>
+          <Button size="icon-sm" type="submit" disabled={!input.trim()||working} aria-label="Plan edits"><ArrowUp aria-hidden="true"/></Button>
+        </div>
+      </Field></FieldGroup>
+    </form>
+  </Card>
+}
+export function mountEditorPrompt(element:HTMLElement,bridge:Bridge){
+  createRoot(element).render(<EditorPrompt {...bridge}/>)
+}
