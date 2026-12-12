@@ -1,6 +1,7 @@
-import { layoutIds, layouts, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { chromaKeys, effectFilter, layoutIds, layouts, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { clipSlot } from './timeline-clips.mjs'
-import { decoration, paintCollage } from './video-effects.mjs'
+import { bindReferenceGrade, decoration, paintCollage } from './video-effects.mjs'
+import { gradeIds } from '../shared/long-video-effects.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
 import { backdropAt, videoBackdropModes } from '../shared/video-backdrops.mjs'
@@ -14,7 +15,8 @@ const span = clip => clip.end-clip.start
 const seconds = ms => (ms/1000).toFixed(2)
 const activeAt = (clip,ms) => ms>=clip.start && ms<clip.end
 const clipLayouts = new Set(['video-boxed','face-bubble','mobile-phone','motivation-box','cinema-window','polaroid',
-  'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline'])
+  'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline',
+  'velvet-portal','film-postcard','aurora-window'])
 
 export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available,suspended}){
   const clips=()=>project()?.document.timelineMedia ?? []
@@ -113,6 +115,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
         '<option value="float">Show main video</option><option value="layout"'+(clip.backing==='layout'?' selected':'')+'>Use layout background</option>'+
         '<option value="color"'+(clip.backing==='color'?' selected':'')+'>Fill with color</option></select></label>'+
         (clip.backing==='color'?'<label>Color<input type="color" data-media-choice="backingColor" value="'+(clip.backingColor||'#181520')+'"></label>':'')+'</div>'+
+        (clip.effects.includes('bottom-vignette')?'<label>Vignette color<input type="color" data-media-choice="vignetteColor" value="'+(clip.vignetteColor||'#10091c')+'"></label>':'')+
         '<details class="media-effect-picker" open><summary>Clip effects <small>'+clip.effects.length+' selected</small></summary>'+
         [[layouts.filter(([id])=>clipLayouts.has(id)||clip.effects.includes(id)),'Layout · choose one'],
           [[...videoEffects.filter(([id])=>id!=='breathe'||clip.effects.includes(id)),layouts.find(([id])=>id==='film-grain')],'Video effects']].map(([items,title])=>'<h4>'+title+'</h4><div class="media-effects">'+items.map(([id,label])=>
@@ -213,6 +216,8 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if (chosen.effects.includes(effect)) chosen.effects=chosen.effects.filter(item=>item!==effect)
       else {
         if (layoutIds.has(effect)&&effect!=='film-grain') chosen.effects=chosen.effects.filter(item=>!layoutIds.has(item)||item==='film-grain')
+        if(chromaKeys.has(effect))chosen.effects=chosen.effects.filter(item=>!chromaKeys.has(item))
+        if(gradeIds.has(effect))chosen.effects=chosen.effects.filter(item=>!gradeIds.has(item))
         chosen.effects.push(effect)
       }
       if (video.paused) seek(chosen.start+Math.floor(span(chosen)/2))
@@ -316,7 +321,8 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       viewport.append(media)
       viewport.insertAdjacentHTML('beforeend','<span class="insert-size-handle" data-insert-size aria-hidden="true"></span>')
       layer.append(box)
-      Object.assign(entry,{box,viewport,treatment,decor})
+      const gradeId='insert-grade-'+clip.id
+      Object.assign(entry,{box,viewport,treatment,decor,gradeId,paintGrade:bindReferenceGrade(box,gradeId)})
     }
     media.addEventListener('loadeddata',()=>paint(time()),{once:true})
     playing.set(clip.id,entry)
@@ -368,11 +374,12 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     box.style.height=(clip.backdropMode?100:clip.height*clip.scale/100)+'%'
     box.style.borderRadius=clip.backdropMode?'0':(clip.radius??0)+'%'
     box.classList.toggle('selected-video',!clip.backdropMode&&selected.video===clip.id&&current()==='video'&&video.paused)
-    const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip)})),elapsed,box.clientWidth,box.clientHeight)
+    const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip),vignetteColor:clip.vignetteColor})), elapsed,box.clientWidth,box.clientHeight)
     box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
     Object.assign(viewport.style,look.viewport)
     viewport.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):'transparent'
-    Object.assign(media.style,look.media,{objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
+    entry.paintGrade(look)
+    Object.assign(media.style,look.media,{filter:effectFilter(look,'preview-chroma',entry.gradeId),objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
     // Effects are clipped to the visible video window when the insert floats.
     const float=!clip.backing || clip.backing==='float'
     Object.assign(treatment.style,float?{...look.viewport,boxShadow:'none'}:{left:'0',top:'0',width:'100%',height:'100%',borderRadius:'0',boxShadow:'none',transform:'none'})
@@ -380,6 +387,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     tint.style.background=look.overlay
     tint.style.opacity=look.opacity
     treatment.style.setProperty('--bottom-vignette',look.bottom)
+    treatment.style.setProperty('--vignette-color',look.bottomColor)
     grain.hidden=!look.grain
     if(look.grain)Object.assign(grain.style,look.grain)
     treatment.style.setProperty('--effect-bar',look.bars*100+'%')

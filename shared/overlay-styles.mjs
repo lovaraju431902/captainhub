@@ -63,6 +63,8 @@ function studioTextArtwork({kind,a,b},uid,x,y,w,h) {
 export const imageEffects = [
   ['blur','Soft Blur'], ['glow','Soft Glow'], ['shadow','Drop Shadow'], ['float','Smooth Float'],
   ['breathe','Gentle Pulse'], ['frost','Frosted'], ['mono','Monochrome'], ['warm','Warm Film'], ['cool','Cool Tone'],
+  ['light-edge','White Rim'], ['neon-edge','Neon Rim'], ['duotone','Violet Duotone'], ['ink','Hard Contrast'],
+  ['hologram','Hologram'], ['soft-focus','Focus Pull'], ['drift','Side Drift'], ['pop-depth','Depth Pulse'],
 ]
 
 export function textBackgroundArtwork(id, uid, x,y,w,h) {
@@ -101,6 +103,14 @@ export function imageTreatment(id, elapsed) {
     case 'mono': return {filter:'grayscale(1)'}
     case 'warm': return {filter:'sepia(0.36) saturate(1.25)'}
     case 'cool': return {filter:'sepia(0.3) hue-rotate(157deg) saturate(1.2)'}
+    case 'light-edge': return {filter:'drop-shadow(0 0 .45px #fff) drop-shadow(0 0 .65px #fff)'}
+    case 'neon-edge': return {filter:'drop-shadow(0 0 1.2px #31f5e1) drop-shadow(0 0 2.1px #b658ff)'}
+    case 'duotone': return {filter:'grayscale(1) sepia(.8) hue-rotate(235deg) saturate(2)'}
+    case 'ink': return {filter:'grayscale(.85) contrast(1.8)'}
+    case 'hologram': return {filter:`hue-rotate(${Math.sin(phase)*44}deg) saturate(1.5) drop-shadow(.9px 0 .6px #64e1ff)`}
+    case 'soft-focus': return {filter:`blur(${(.35+.35*Math.cos(phase)).toFixed(3)}px)`}
+    case 'drift': return {transform:`translate(${Math.sin(phase*.7)*2.1} 0)`}
+    case 'pop-depth': return {transform:`scale(${1+.06*(1-Math.cos(phase))})`,filter:'drop-shadow(0 1.4px .8px #120a4775)'}
     default: return {}
   }
 }

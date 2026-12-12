@@ -115,9 +115,8 @@ export function captionStyleFor(style,cue) {
   const template = templateById.get(cue?.template)
   let result = style
   if (template) {
-    const preserved = Object.fromEntries(['hidden','transition','motion','background','scale','effect','lineTypography','uploadedFont','uploadedFonts','uploadedFontId','useUploadedFont']
+    const preserved = Object.fromEntries(['hidden','transition','motion','uploadedFont','uploadedFonts']
       .filter(key=>style[key]!==undefined).map(key=>[key,style[key]]))
-    if (style.background==='solid') preserved.backdrop=style.backdrop
     result = {...template,...preserved}
   }
   if (!cue?.appearance) return result
@@ -139,7 +138,7 @@ export const cuePosition = cue => {
 }
 
 export const usesAnimatedStyle = (style, cues) => Boolean(style.referenceDesign || style.preset || style.transition || style.motion || style.effect || style.lines || style.useUploadedFont ||
-  style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
+  style.wordSpacing || style.lineSpacing || style.lineTypography?.some(Boolean) || !['Inter', 'Montserrat', 'Instrument Serif'].includes(style.font) ||
   cues?.some(({transitions,template,appearance}) => template || appearance || !transitions || transitions.in !== 'none' || transitions.out !== 'none' || transitions.word || transitions.wordEffect))
 
 export function captionSize(style, { width, height }) {
@@ -164,7 +163,8 @@ function rendererStyle(style, video) {
   const overrides = new Set(style.preset || reference ? style.overrides : styleFields)
   const result = { ...base, position: { ...base.position, ...nativePosition() },
     studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100,
-      boxWidth: (style.boxWidth ?? 100) / 100, boxHeight: (style.boxHeight ?? 100) / 100, boxBorder: style.boxBorder } }
+      boxWidth: (style.boxWidth ?? 100) / 100, boxHeight: (style.boxHeight ?? 100) / 100, boxBorder: style.boxBorder,
+      wordSpacing:(style.wordSpacing??100)/100,lineSpacing:(style.lineSpacing??100)/100 } }
   const referenceBox = base.reference && (base.reference.frame || base.reference.hookFrame || base.reference.list ||
     base.reference.cards || base.reference.rows.some(row=>row.plate || row.plateGradient))
   const tintBox = overrides.has('backdrop') || style.background === 'solid'
@@ -303,7 +303,7 @@ export function compositionFor(cues, style, video, { foreground = true } = {}) {
     let words = captionWords(cue, style)
     if (!words.length) return []
     const position = cuePosition(cue)
-    const timing = { startMs: cue.start, endMs: cue.end, transitions: cue.transitions,
+    const timing = { startMs: cue.start, endMs: cue.end, transitions: cue.transitions ?? preset.reference?.motion,
       offset: { x: position.x - (preset.position.x ?? 50), y: position.y - preset.position.y } }
     if (big) {
       const candidates = words.map((word, index) => ({ ...word, index,

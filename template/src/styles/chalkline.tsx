@@ -55,7 +55,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageInd
   const mult = page.words.map((w) => (w.emphasis ? e.scale ?? 1.6 : 1));
   const indentPx = (k: number) => (f.W * (a.indent[k % a.indent.length] ?? 0)) / 100;
   const measure = (fs: number) => {
-    const sp = spaceWidth(st.font, fs);
+    const sp = spaceWidth(st.font, fs)*(st.studio?.wordSpacing??1);
     const widths = texts.map((t, i) => textWidth(t, fonts[i], fs * mult[i]));
     const need = vlines.map((idx, k) => {
       return {idx, w: idx.reduce((s, i) => s + widths[i], 0) + sp * (idx.length - 1) + indentPx(k)};
@@ -66,7 +66,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, frame, since, left, pageInd
   let m = measure(fs);
   const avail = f.W - 2 * marginX;
   const widthScale = Math.min(...m.need.map(({w}, k) => (avail - indentPx(k)) / (w - indentPx(k))));
-  const heightOf = (idx: number[]) => Math.max(st.lineHeight ?? 1.5, Math.max(...idx.map((i) => mult[i])) * 1.25);
+  const heightOf = (idx: number[]) => Math.max(st.lineHeight ?? 1.5, Math.max(...idx.map((i) => mult[i])) * 1.25)*(st.studio?.lineSpacing??1);
   const heightScale = (f.H * (0.92 - st.position.y / 100)) / (fs * vlines.reduce((n, idx) => n + heightOf(idx), 0));
   fs *= Math.min(1, widthScale, heightScale);
   m = measure(fs);

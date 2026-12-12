@@ -6,6 +6,7 @@ import { imageEffects, textBackgroundArtwork, textBackgrounds, textPngStyles } f
 import { paperAsset,paperStyles } from './paper-overlays.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { catalog } from '../shared/styles.mjs'
+import { depthControls, groupCameraModes } from '../shared/overlay-motion.mjs'
 
 const clamp = (value,min,max) => Math.min(max,Math.max(min,value))
 const entriesFor = project => project.document.canvas?.overlays ?? []
@@ -39,6 +40,8 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
   const handleById = new Map()
   const entries = () => entriesFor(project())
   const selected = () => entries().find(item=>item.id===selection)
+  const groups = () => project().document.canvas?.overlayGroups ?? []
+  const groupFor=item=>groups().find(group=>group.id===item.groupId)
   const limit = () => project().hasMedia ? project().durationMs : Math.max(duration(),3000)
   const setEntries = items => { project().document.canvas = {...project().document.canvas,overlays:items} }
   const options = (choices,value) => choices.map(([id,name])=>'<option value="'+id+'"'+(value===id?' selected':'')+'>'+name+'</option>').join('')
@@ -68,7 +71,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     const viewport = frame.getBoundingClientRect()
     if (!viewport.width || !viewport.height) return
     const visible = new Set()
-    for (const group of frame.querySelectorAll('#canvas-artwork [data-timed-overlay], #styled-overlay-preview :is([data-timed-overlay],[data-styled-overlay])')) {
+    for (const group of frame.querySelectorAll('#canvas-artwork [data-timed-overlay], :is(#styled-overlay-preview,#behind-overlay-preview) :is([data-timed-overlay],[data-styled-overlay])')) {
       const item = group.dataset.styledOverlay ? items.find(entry=>entry.id===group.dataset.styledOverlay) : items[Number(group.dataset.timedOverlay)]
       const bounds = group.querySelector('[data-overlay-content],[data-caption-page],[data-caption-big]')?.getBoundingClientRect()
       if (!item || !bounds?.width || !bounds.height) continue
@@ -119,13 +122,27 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         (id ? textBackgroundArtwork(id,'overlay-swatch-'+id,2,3,61,18)+'<text x="32.5" y="16" text-anchor="middle" fill="white">Aa</text>' : '<path d="M25 17L40 7" stroke="currentColor"/>')+
         '</svg><span>'+name+'</span></button>').join('')+'</div></details>'
   }
+  function depthPanel(item){
+    const group=groupFor(item)
+    const transform=group?.transform??item.depth??{}
+    return '<details class="overlay-depth"'+(group||item.depth?' open':'')+'><summary>3D &amp; grouping</summary>'+
+      '<label>Parent group<select data-overlay-field="groupId">'+options([['','Independent layer'],
+        ...groups().map((entry,index)=>[entry.id,'Group '+(index+1)]),['new','Create a group']],item.groupId??'')+'</select></label>'+
+      '<p>'+ (group?'Transforms move all layers in this group.':'Adjust the depth or angle of this layer.')+'</p>'+
+      (group?'<div class="timed-pair"><label>Camera move<select data-overlay-field="groupCamera">'+options([['','Off'],...groupCameraModes],group.camera??'')+
+        '</select></label><label>Speed<select data-overlay-field="groupCameraMs">'+options([['250','Rapid'],['450','Quick'],['900','Smooth']],String(group.cameraMs??450))+
+        '</select></label></div>':'')+
+      '<div class="timed-pair">'+depthControls.map(([key,name,min,max,fallback])=>
+        '<label>'+name+'<input type="range" min="'+min+'" max="'+max+'" value="'+(transform[key]??fallback)+
+        '" data-overlay-depth="'+key+'"></label>').join('')+'</div></details>'
+  }
   function animationCards(item){
-    return '<details class="png-motion" style="--png-motion-image:url('+item.image.data+')"><summary>Preview PNG animations</summary>'+
+    return '<details class="png-motion"'+(item.kind==='image'?' style="--png-motion-image:url('+item.image.data+')"':'')+'><summary>Preview entrance and exit</summary>'+
       '<div class="png-motion-tabs" aria-label="Animation phase"><button type="button" data-png-phase="in" aria-pressed="true">Enter</button>'+
       '<button type="button" data-png-phase="out" aria-pressed="false">Exit</button></div>'+
       [['in',entrances],['out',exits]].map(([phase,choices])=>'<div class="png-motion-grid" data-png-grid="'+phase+'"'+(phase==='out'?' hidden':'')+'>'+
         choices.map(([id,label])=>'<button type="button" data-png-animation="'+id+'" data-png-direction="'+phase+'" aria-pressed="'+
-          (item[phase]===id)+'"><span class="png-motion-art"><span class="png-motion-image"></span></span><span>'+label+'</span></button>').join('')+'</div>').join('')+
+          (item[phase]===id)+'"><span class="png-motion-art"><span class="png-motion-image">'+(item.kind==='text'?'<span'+fontStyle(fontKey(item))+'>'+escape(item.text.slice(0,28))+'</span>':'')+'</span></span><span>'+label+'</span></button>').join('')+'</div>').join('')+
       '</details>'
   }
   let pngPreview
@@ -186,12 +203,15 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         '<section class="timed-group timed-card"><h3>Appearance</h3>'+
         (item.kind==='text' ? '<label>Text<textarea rows="2" maxlength="300" data-overlay-field="text">'+escape(item.text)+'</textarea></label>'+
           '<label>Template style<select data-overlay-field="template">'+options(templateOptions,item.template??'')+'</select></label>'+
-          (item.template ? '' :
           '<div class="timed-type-row"><details class="timed-font font-picker"><summary aria-label="Overlay font"><span'+fontStyle(fontKey(item))+'>'+
           escape(fontName(fontKey(item)))+'</span>'+icon('chevron-right')+'</summary><div class="font-menu">'+
           ['',...projectFonts(fontSettings()).map(font=>'uploaded:'+font.id),...typefaces].map(name=>'<button type="button" data-overlay-font="'+escape(name)+'" aria-pressed="'+(name===fontKey(item))+'"'+fontStyle(name)+'>'+escape(fontName(name))+
             (teluguFontFiles.has(resolveFace(name)?.file)?' <span class="font-script-sample" lang="te">తెలుగు</span>':'')+'</button>').join('')+
-          '</div></details><label class="timed-color" title="Text color"><input type="color" aria-label="Overlay text color" data-overlay-field="color" value="'+(item.color??'#ffffff')+'"></label></div>'+backgrounds(item)) :
+          '</div></details><label class="timed-color" title="Text color"><input type="color" aria-label="Overlay text color" data-overlay-field="'+(item.template?'templateColor':'color')+'" value="'+(item.templateColor??item.color??'#ffffff')+'"></label></div>'+
+          (item.template?'<div class="timed-pair"><label>Accent color<input type="color" data-overlay-field="templateAccent" value="'+(item.templateAccent??'#f6ca62')+'"></label>'+
+          '<button type="button" class="button secondary" data-reset-overlay-style>Restore template styling</button></div>':backgrounds(item))+
+          '<button type="button" class="button secondary" data-behind-overlay aria-pressed="'+Boolean(item.behindPerson)+'">'+icon('layers')+' Behind person</button>'+
+          '<label>Count up<select data-overlay-field="countMs">'+options([['','Off'],['1000','1 second'],['2000','2 seconds']],String(item.countMs??''))+'</select></label>' :
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
           '<button type="button" class="button secondary" data-download-overlay>'+icon('download')+' Download PNG</button>')+
         range('size','Scale',item.size,3,100)+'<div class="timed-pair">'+range('widthScale','Width',item.widthScale??100,25,300)+range('heightScale','Height',item.heightScale??100,25,300)+'</div></section>'+
@@ -199,11 +219,13 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         '<label>End (s)<input type="number" min=".001" step=".01" data-overlay-field="end" value="'+seconds(item.end)+'"></label></div></section>'+
         '<section class="timed-group timed-card"><h3>Transitions</h3><div class="timed-pair"><label>Entrance<select data-overlay-field="in">'+options(entrances,item.in)+'</select></label>'+
         '<label>Exit<select data-overlay-field="out">'+options(exits,item.out)+'</select></label></div>'+
-        (item.kind==='image'?animationCards(item):'')+'</section>'+
+        animationCards(item)+'</section>'+depthPanel(item)+
         '<button type="button" class="button timed-remove" data-delete-overlay>'+icon('trash-2')+' Remove layer</button></div>' : '')+'</div>'
     paint()
   }
   function commit() {
+    const canvas=project().document.canvas
+    if(canvas?.overlayGroups)canvas.overlayGroups=groups().filter(group=>entries().some(item=>item.groupId===group.id))
     setEntries([...entries()])
     change()
     renderLane()
@@ -303,15 +325,35 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       commit()
       for (const option of panel.querySelectorAll('[data-overlay-background]')) option.setAttribute('aria-pressed',option===button)
     }
+    else if(button.hasAttribute('data-behind-overlay') && selected()?.kind==='text'){
+      const item=selected()
+      item.behindPerson=!item.behindPerson
+      commit()
+      button.setAttribute('aria-pressed',item.behindPerson)
+    }
+    else if (button.hasAttribute('data-reset-overlay-style') && selected()) {
+      for(const field of ['font','fontId','templateColor','templateAccent'])delete selected()[field]
+      commit()
+      renderPanel()
+    }
     else if (button.hasAttribute('data-delete-overlay') && selected()) remove(selection)
   })
   panel.addEventListener('input',event=>{
     const field=event.target.dataset.overlayField
+    const property=event.target.dataset.overlayDepth
+    if(property && selected() && !locked()){
+      const item=selected()
+      const group=groupFor(item)
+      const values=group ? group.transform : (item.depth??={})
+      values[property]=event.target.valueAsNumber
+      commit()
+      return
+    }
     const item=field && selected()
     if (!item || locked()) return
-    if (['size','widthScale','heightScale','color'].includes(field)) {
-      item[field]=field==='color'?event.target.value:Number(event.target.value)
-      if (field!=='color') event.target.closest('label').querySelector('output').textContent=item[field]+'%'
+    if (['size','widthScale','heightScale','color','templateColor','templateAccent'].includes(field)) {
+      item[field]=event.target.type==='color'?event.target.value:Number(event.target.value)
+      if (event.target.type!=='color') event.target.closest('label').querySelector('output').textContent=item[field]+'%'
       commit()
     }
   })
@@ -344,12 +386,27 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     } else if (field==='text') {
       if (!control.value.trim()) {control.value=item.text;return}
       item.text=control.value.trim()
+    } else if(field==='countMs'){
+      if(control.value && !/\d/.test(item.text)){control.value='';return notice('Add a whole number, like 100, to this text layer.')}
+      item.countMs=Number(control.value)||undefined
+    } else if(field==='groupCamera'||field==='groupCameraMs'){
+      const group=groupFor(item)
+      if(!group)return
+      if(field==='groupCamera')group.camera=control.value||undefined
+      else group.cameraMs=Number(control.value)
+    } else if(field==='groupId'){
+      if(control.value==='new'){
+        if(groups().length>=24)return notice('The project can have up to 24 overlay groups.')
+        const group={id:crypto.randomUUID(),transform:{...item.depth}}
+        project().document.canvas.overlayGroups=[...groups(),group]
+        item.groupId=group.id
+      } else item.groupId=control.value||undefined
     } else if (['in','out','imageEffect','template'].includes(field)) item[field]=control.value || undefined
     else return
     commit()
     if (field==='in') seek(item.start)
     else if (field==='out') seek(Math.max(item.start,item.end-400))
-    if (field==='text'||field==='template') renderPanel()
+    if (field==='text'||field==='template'||field==='groupId') renderPanel()
   })
   lane.addEventListener('pointerdown',event=>{
     const clip=event.target.closest('[data-overlay-clip]')

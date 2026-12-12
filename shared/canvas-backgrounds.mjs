@@ -1,6 +1,7 @@
 import { cueMotion } from './caption-transitions.mjs'
 import { fontChoice, projectFont, typefaces, uploadedFontChoice } from './fonts.mjs'
 import { imageTreatment, textBackgroundArtwork } from './overlay-styles.mjs'
+import { overlayPlacement, overlayTextAt } from './overlay-motion.mjs'
 // Colors and pattern parameters are shared between the editor and the export renderer.
 const animated = [
   ['Aurora','glow','#101d3e','#8758e8','#3bc7c2'],['Retro Grid','retro','#180d36','#fe46a6','#ffad71'],
@@ -175,7 +176,8 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
     if (ms<item.start || ms>=item.end || ![item.x,item.y,item.size].every(Number.isFinite)) continue
     const pose = cueMotion(item,ms,item.start,item.end,1000)
     const uid = serial+'-overlay-'+index
-    const x = item.x*aspect
+    const place = overlayPlacement(item,canvas.overlayGroups,ms,aspect)
+    const x = place.x*aspect
     const size = item.size
     const color = /^#[0-9a-f]{6}$/i.test(item.color || '') ? item.color : '#ffffff'
     let content = ''
@@ -190,7 +192,7 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
       const face = overlayFontFor(item,fontStyle)
       const family = [face?.family,'Noto Sans Telugu','sans-serif'].filter(Boolean).map(name=>name==='sans-serif'?name:`'${name}'`).join(',')
       const weight = face?.weight ?? 700
-      const lines = item.text.split('\n')
+      const lines = overlayTextAt(item,ms).split('\n')
       const step = 1.22*size
       const top = -(lines.length-1)*step/2
       if (item.textBackground) {
@@ -201,7 +203,7 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
       content += `<text text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="${weight}" font-size="${size}" fill="${color}">${lines.map((line,i)=>`<tspan x="0" y="${top+i*step}">${escape(line)}</tspan>`).join('')}</text>`
     }
     const clip = pose.reveal<1 ? `<defs><clipPath id="${uid}"><rect x="${-50*aspect}" y="-100" width="${100*aspect*pose.reveal}" height="200"/></clipPath></defs>` : ''
-    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${item.y+pose.y*size*.35}) rotate(${pose.rotation}) scale(${pose.sx} ${pose.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
+    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${place.y+pose.y*size*.35}) rotate(${pose.rotation+place.rotation}) skewX(${place.shear}) scale(${pose.sx*place.sx} ${pose.sy*place.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
   }
   return parts.join('')
 }

@@ -1,6 +1,7 @@
 import { backgroundAt, backgroundArtwork, canvasArtwork, canvasBackgrounds } from '../shared/canvas-backgrounds.mjs'
 import { localImage } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
 import { isStyledOverlay } from '../shared/styled-overlays.mjs'
 
 export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,time,change,repaint,locked,notice,escape,open,isOpen}) {
@@ -22,7 +23,7 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
     if (cache?.every((value,index)=>value===key[index])) return
     cache=key
     frame.classList.toggle('has-canvas-background',Boolean(active.id||active.image))
-    artwork.innerHTML=canvasArtwork(canvas.overlays?.some(isStyledOverlay) ? {...canvas,overlays:undefined} : canvas,'preview-canvas',ms,aspect,style)
+    artwork.innerHTML=canvasArtwork((canvas.overlays?.some(isStyledOverlay)||hasBehindOverlays(canvas)) ? {...canvas,overlays:undefined} : canvas,'preview-canvas',ms,aspect,style)
     artwork.toggleAttribute('hidden',!artwork.childElementCount)
   }
   function renderLane() {

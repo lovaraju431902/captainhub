@@ -47,7 +47,7 @@ function layoutLines(page: PageProps['page'], st: PageProps['st'], f: PageProps[
   const measure = (size: number) =>
     groups.map((g) => {
       const ws = g.map((i) => textWidth(texts[i], fonts[i], size * mult[i], st.letterSpacing ?? 0));
-      const sp = spaceWidth(st.font, size, st.letterSpacing ?? 0);
+      const sp = spaceWidth(st.font, size, st.letterSpacing ?? 0)*(st.studio?.wordSpacing??1);
       return {ws, sp, w: ws.reduce((a, b) => a + b, 0) + sp * (g.length - 1)};
     });
   let m = measure(fs);
@@ -56,7 +56,7 @@ function layoutLines(page: PageProps['page'], st: PageProps['st'], f: PageProps[
     fs *= (avail / widest(m)) * 0.99;
     m = measure(fs);
   }
-  const lh = fs * (st.lineHeight ?? 1.3);
+  const lh = fs * (st.lineHeight ?? 1.3)*(st.studio?.lineSpacing??1);
   const cap = capHeight(st.font) * fs;
   const cy = (f.H * st.position.y) / 100;
   const top = cy - (lh * groups.length) / 2;

@@ -27,7 +27,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, left}) => {
   const lineOf = (k: number) => Math.min(page.words[k].line ?? 0, 2);
   const ids = [...new Set(items.map((_, k) => lineOf(k)))].sort();
   const blockW = (f.W * a.blockWidth) / 100;
-  const gapEm = a.wordGap;
+  const gapEm = a.wordGap*(st.studio?.wordSpacing??1);
   const lines = ids.map((id) => {
     const its = items.filter((_, k) => lineOf(k) === id);
     const natural = (fs: number) => its.reduce((s, it) => s + textWidth(it.text, it.font, fs * it.mul, 0), 0) + (its.length - 1) * spaceWidth(sans, fs) * gapEm;
@@ -41,7 +41,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, left}) => {
     const cap = Math.max(...its.map((it) => capHeight(it.font) * fsF * it.mul));
     return {its, fs: fsF, w: natural(fsF), cap};
   });
-  const gap = f.H * a.lineGap;
+  const gap = f.H * a.lineGap*(st.studio?.lineSpacing??1);
   const total = lines.reduce((s, l) => s + l.cap, 0) + gap * (lines.length - 1);
   let y = (f.H * st.position.y) / 100 - total / 2;
   const cx = f.W / 2;
@@ -51,7 +51,7 @@ const Page: React.FC<PageProps> = ({st, f, page, ws, left}) => {
       {lines.map((l, li) => {
         const baseline = y + l.cap;
         y += l.cap + gap;
-        const justified = l.w >= blockW * 0.97;
+        const justified = (st.studio?.wordSpacing??1)===1 && l.w >= blockW * 0.97;
         const sp = l.its.length > 1 ? (justified ? (blockW - l.its.reduce((s, it) => s + textWidth(it.text, it.font, l.fs * it.mul, 0), 0)) / (l.its.length - 1) : spaceWidth(sans, l.fs) * gapEm) : 0;
         const lw = l.its.reduce((s, it) => s + textWidth(it.text, it.font, l.fs * it.mul, 0), 0) + sp * (l.its.length - 1);
         let x = cx - lw / 2;

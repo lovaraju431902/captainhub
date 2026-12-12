@@ -12,6 +12,8 @@ import { writeCaptionAudio } from './caption-audio.mjs'
 import { alignCaptionWords } from './caption-alignment.mjs'
 import { regionalLanguages } from '../shared/regional.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
+import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
+import { voiceFilters } from '../shared/voice-effects.mjs'
 import { canvasInset, hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 import { backdropBox } from '../shared/video-backdrops.mjs'
 import { mergeFrameRanges } from '../shared/render-ranges.mjs'
@@ -635,7 +637,7 @@ export async function burn(input, output, folder, project, style, cues, foregrou
       console.log('Caption render (' + layer + ', ' + overlayFps + ' FPS, ' + browserThreads + ' browser workers): ' + Math.round((performance.now() - started) / 1000) + 's')
       return file
     }
-    if (trackUsesForeground(style,cues)) {
+    if (hasBehindOverlays(canvas) || trackUsesForeground(style,cues)) {
       if (!foreground) throw new AppError(409, 'Wait for foreground detection before exporting.')
       const behindLayer = await renderLayer('behind', 0, .5)
       const frontLayer = await renderLayer('front', .5, .5)
@@ -766,7 +768,7 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
       const effects=path.join(folder,`insert-effects-${index}.json`)
       const durationMs=clip.end-clip.start
       await Promise.all([writeFile(metadata,JSON.stringify({video:{width:w,height:h,durationMs,fps}})),
-        writeFile(styles,'{}'),writeFile(effects,JSON.stringify(clip.effects.map(type=>({type,start:0,end:durationMs}))))])
+        writeFile(styles,'{}'),writeFile(effects,JSON.stringify(clip.effects.map(type=>({type,start:0,end:durationMs,vignetteColor:clip.vignetteColor}))))])
       source=path.join(folder,`insert-render-${index}.webm`)
       const flags=['--captions',metadata,'--style',styles,'--source-video',trimmed,'--source-fps',String(fps),'--video-effects',effects,
         '--alpha-webm','--insert-fit',clip.fit,'--out',source,'--concurrency',effectThreads,'--bundle-parent',folder,'--progress']
@@ -822,14 +824,14 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
 }
 
 export async function addCaptionAudio(video, source, output, folder, events, durationMs, signal,
-  {clips=[],original=1,master=1,localSound} = {}) {
+  {clips=[],original=1,master=1,localSound,voiceEffects} = {}) {
   const stereo = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
   const inputs=[], filters=[]
   const add=(file,filter)=>{
     inputs.push('-i',file)
     filters.push(`[${inputs.length/2}:a:0]${stereo}${filter}[a${filters.length}]`)
   }
-  if (master && original && (await probe(source)).hasAudio) add(source,`,volume=${original}`)
+  if (master && original && (await probe(source)).hasAudio) add(source,','+[...voiceFilters(voiceEffects),`volume=${original}`].join(','))
   if (master && events.length) {
     const sound=path.join(folder,'caption-sounds.wav')
     await writeCaptionAudio(sound,events,durationMs,signal,localSound)

@@ -36,7 +36,17 @@ import cloud_upload from 'lucide/dist/esm/icons/cloud-upload.js'
 import arrow_right from 'lucide/dist/esm/icons/arrow-right.js'
 import log_out from 'lucide/dist/esm/icons/log-out.js'
 import copy from 'lucide/dist/esm/icons/copy.js'
+import waveform from 'lucide/dist/esm/icons/audio-waveform.js'
+import waves from 'lucide/dist/esm/icons/waves.js'
+import mic from 'lucide/dist/esm/icons/mic.js'
+import activity from 'lucide/dist/esm/icons/activity.js'
+import layers from 'lucide/dist/esm/icons/layers.js'
 export const icons = {
+  waveform,
+  waves,
+  mic,
+  activity,
+  layers,
   'captions': captions,
   'layout-grid': layout_grid,
   'download': download,

@@ -1,3 +1,5 @@
+import {referenceGradeItems} from './reference-grades.mjs'
+
 const grades = [
   ['emerald-lake','Emerald Lake',{contrast:1.17,saturate:1.43,hue:-9,brightness:.98,tint:'linear-gradient(160deg,#045cbc,#009144 80%)',opacity:.12}],
   ['alpine-blue','Alpine Blue',{contrast:1.19,saturate:1.29,hue:8,tint:'linear-gradient(#0873db,transparent 73%)',opacity:.22}],
@@ -24,6 +26,8 @@ const film = [
   ['film-gate','Film Gate',{gate:1,grain:.15,bars:.065,tint:'radial-gradient(ellipse,transparent 58%,#100d0a)',opacity:.31}],
   ['projector-dust','Projector Dust',{grain:.39,flicker:.035,tint:'radial-gradient(ellipse at 48% 46%,#eec69665,transparent 65%)',opacity:.35}],
   ['letterbox-cinema','Cinema Letterbox',{bars:.115,contrast:1.10,saturate:.91,tint:'#152633',opacity:.08}],
+  ['velvet-projection','Velvet Projection',{contrast:1.18,saturate:.75,grain:.24,drift:.36,tint:'radial-gradient(ellipse at 27% 19%,#a7487766,transparent 62%,#171025 100%)',opacity:.47}],
+  ['porcelain-halation','Porcelain Halation',{brightness:1.07,contrast:.91,saturate:.82,blur:.75,tint:'radial-gradient(ellipse at 77% 15%,#fff0c969,transparent 65%)',opacity:.51}],
 ]
 
 const nature = [
@@ -35,16 +39,17 @@ const nature = [
   ['river-shimmer','River Shimmer',{contrast:1.08,saturate:1.16,drift:.71,tint:'repeating-linear-gradient(169deg,transparent 0 15%,#90e7ff44 17%,transparent 22%)',opacity:.36}],
   ['rainy-valley','Rainy Valley',{saturate:.84,brightness:.91,drift:.45,tint:'repeating-linear-gradient(104deg,transparent 0 14px,#9dcbd92e 16px,transparent 18px 30px)',opacity:.56}],
   ['moonlit-wood','Moonlit Wood',{contrast:1.20,saturate:.76,brightness:.82,drift:.27,tint:'linear-gradient(148deg,#8eb9f478,transparent 55%,#0b1734)',opacity:.32}],
+  ['glacial-drift','Glacial Drift',{saturate:.84,contrast:1.11,drift:.54,tint:'linear-gradient(164deg,#91caff6b,transparent 45%,#16295199)',opacity:.41}],
 ]
 
-export const longEffectGroups = [
+export const longEffectGroups = [{id:'references',label:'Reference filters',items:referenceGradeItems},...[
   ['grades','Color grading',grades],
   ['film','Film & overlays',film],
   ['nature','Cinematic nature',nature],
-].map(([id,label,presets])=>({id,label,items:presets.map(([type,name])=>[type,name])}))
+].map(([id,label,presets])=>({id,label,items:presets.map(([type,name])=>[type,name])}))]
 
 const presets = new Map([...grades,...film,...nature].map(([id,,look])=>[id,look]))
-export const gradeIds = new Set(grades.map(([id])=>id))
-export const longEffectIds = new Set(presets.keys())
+export const gradeIds = new Set([...referenceGradeItems,...grades].map(([id])=>id))
+export const longEffectIds = new Set([...presets.keys(),...referenceGradeItems.map(([id])=>id)])
 export const longEffectLook = type => presets.get(type)
 export const usesFilmGrain = type => type==='film-grain' || Boolean(presets.get(type)?.grain)

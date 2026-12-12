@@ -135,7 +135,7 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
 
   const measure = (size: number) => {
     const widths = texts.map((t, i) => textWidth(t, fonts[i], size * muls[i], lss[i]) + (specs[i].pad ?? 0) * size);
-    const space = spaceWidth(st.font, size, ls0) * (o.gap ?? 1);
+    const space = spaceWidth(st.font, size, ls0) * (o.gap ?? 1) * (st.studio?.wordSpacing ?? 1);
     return {widths, space};
   };
   const widest = (wl: number[], m: {widths: number[]; space: number}) => {
@@ -168,6 +168,7 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
   const cx = (f.W * (o.x ?? st.position.x ?? 50)) / 100;
   const cy = (f.H * (o.y ?? page.y ?? st.position.y)) / 100;
   const measureRows = st.reference?.regional || st.reference?.measureRows;
+  const leading=st.studio?.lineSpacing ?? 1;
   const rows = lineIds.map(id => {
     const idx = texts.map((_, i) => i).filter(i => wordLine[i] === id);
     const ink = measureRows ? idx.map(i => inkBounds(texts[i],fonts[i],fs*muls[i])) : [];
@@ -175,7 +176,7 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
     const descent = Math.max(0,...ink.map(k => k.descent));
     const separation = st.reference?.measureRows && id !== lineIds[0]
       ? fs * (st.reference.rows[page.words[idx[0]].line ?? 0]?.separation ?? 0) : 0;
-    return {idx,ascent,descent,separation,height:measureRows ? Math.max(lh,ascent+descent+fs*.26) : lh};
+    return {idx,ascent,descent,separation,height:(measureRows ? Math.max(lh,ascent+descent+fs*.26) : lh)*leading};
   });
   const blockH = rows.reduce((height,row) => height + row.height + row.separation,0);
   const blockW = widest(wordLine, m);
@@ -195,7 +196,7 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
     }
     return {y, baseline, left: o.align === 'left' ? cx - blockW / 2 : cx - lw / 2, w: lw, idx};
   });
-  return {fs, words, lines, cx, cy, left: cx - blockW / 2, top: cy - blockH / 2, blockW, blockH, lineH: lh, capH};
+  return {fs, words, lines, cx, cy, left: cx - blockW / 2, top: cy - blockH / 2, blockW, blockH, lineH: lh*leading, capH};
 }
 
 /** The block's bounding box grown by a padding (for containers). */

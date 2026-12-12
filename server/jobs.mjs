@@ -10,6 +10,8 @@ import { documentSchema, romanizedAudio, wordsFromText } from '../shared/caption
 import { usesAnimatedStyle, trackUsesForeground } from '../shared/styles.mjs'
 import { captionSoundEvents, defaultCaptionSound, randomCaptionClips, soundEffectEvents } from '../shared/caption-sounds.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
+import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
+import { hasVoiceEffects } from '../shared/voice-effects.mjs'
 import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 import { retentionMs, storagePrefixFor } from './project-storage.mjs'
 import { usesVideoMatte } from '../shared/video-backdrops.mjs'
@@ -117,10 +119,10 @@ async function execute(job, finish, publish, signal) {
       const media=clips.map(clip=>({...clip,file:files.get(clip.assetId)}))
       const inserts=media.filter(clip=>clip.kind==='video')
       const main = document.thumbnail ? path.join(folder,'main.mp4') : output
-      const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain))
+      const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain)) || hasVoiceEffects(document.voiceEffects)
       const rendered = hasMix ? path.join(folder, 'rendered.mp4') : main
       const fast = job.input.renderMode === 'fast'
-      const foregroundNeeded = usesVideoMatte(inserts) || !fast && trackUsesForeground(document.style,active.cues)
+      const foregroundNeeded = usesVideoMatte(inserts) || !fast && (hasBehindOverlays(document.canvas) || trackUsesForeground(document.style,active.cues))
       const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (active.cues.length && usesAnimatedStyle(document.style, active.cues)))
       const effects = document.videoEffects?.filter(clip => clip.start < project.durationMs) || []
       const effectsStart = foregroundNeeded ? 17 : 6
@@ -148,7 +150,7 @@ async function execute(job, finish, publish, signal) {
       if (hasMix) {
         publish('audio', 97)
         await addCaptionAudio(rendered, input, main, folder, sounds, project.durationMs, signal,
-          {clips:media,original,master,localSound:document.localSound})
+          {clips:media,original,master,localSound:document.localSound,voiceEffects:document.voiceEffects})
       }
       if (document.thumbnail) {
         publish('thumbnail',97)

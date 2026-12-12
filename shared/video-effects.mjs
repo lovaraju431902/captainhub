@@ -1,4 +1,11 @@
 import { gradeIds, longEffectGroups, longEffectLook } from './long-video-effects.mjs'
+import {cueMotion} from './caption-transitions.mjs'
+import {referenceGrade} from './reference-grades.mjs'
+
+export const effectEnter = [['none','Cut in'],['up','Slide up'],['down','Slide down'],['from-left','Slide right'],
+  ['from-right','Slide left'],['zoom','Zoom reveal'],['soft-focus','Focus in'],['silk-rise','Silk rise'],['push','Gentle push']]
+export const effectExit = [['none','Cut out'],['fade','Fade out'],['up','Slide up'],['down','Slide down'],['to-left','Slide left'],
+  ['to-right','Slide right'],['shrink','Shrink out'],['soft-focus','Defocus'],['silk-rise','Silk lift'],['push','Gentle pull']]
 
 export const layouts = [
   ['video-boxed','Video boxed'], ['framed-card','Framed card'], ['face-bubble','Face bubble'], ['mobile-phone','Mobile phone'],
@@ -6,6 +13,7 @@ export const layouts = [
   ['polaroid','Polaroid'], ['offset-editorial','Offset Editorial'], ['upper-split','Upper Split'],
   ['lower-split','Lower Split'], ['floating-card','Floating Card'], ['neon-frame','Neon Frame'], ['soft-spotlight','Soft Spotlight'],
   ['rounded-quote','Rounded Quote'], ['portrait-collage','Portrait Collage'], ['torn-headline','Torn Headline'],
+  ['velvet-portal','Velvet Portal'], ['film-postcard','Film Postcard'], ['aurora-window','Aurora Window'],
 ]
 export const shortVideoEffects = [
   ['invert-flash','Invert Flash'], ['flash','Flash'], ['zoom','Zoom'], ['shake','Shake'], ['nudge','Nudge'],
@@ -13,6 +21,8 @@ export const shortVideoEffects = [
   ['vibrant','Vibrant'], ['tilt','Tilt'], ['film-look','Film Look'], ['whip-pan','Whip Pan'], ['ken-burns','Ken Burns'],
   ['breathe','Breathe'], ['glitch','Glitch'], ['fire-flash','Fire Flash'], ['torch','Torch'], ['fade','Fade'],
   ['bottom-vignette','Bottom Vignette'],
+  ['chroma-green','Green Chroma Key'], ['chroma-blue','Blue Chroma Key'],
+  ['camera-parallax','Camera Parallax'], ['camera-push','Camera Zoom In'], ['camera-pull','Smooth Zoom Out'],
 ]
 const flashDefinitions = [
   ['white-bloom','White Bloom','radial-gradient(ellipse,#fff 0%,#eefdff 36%,transparent 78%)',.88,1,.50,9],
@@ -41,6 +51,13 @@ const flashes = new Map(flashDefinitions.map(([id,,...settings]) => ['flash-'+id
 export const videoEffects = [...shortVideoEffects,...flashEffects,...longEffectGroups.flatMap(group=>group.items)]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
+export const chromaKeys = new Set(['chroma-green','chroma-blue'])
+export const effectFilter = (look,id,gradeId) => [look.chroma && `url(#${id}-${look.chroma})`,
+  look.referenceGrade && gradeId && `url(#${gradeId})`,look.media.filter!=='none' && look.media.filter].filter(Boolean).join(' ') || 'none'
+export function chromaFilters(id) {
+  return [['green','-3 6 -3'],['blue','-3 -3 6']].map(([name,channels])=>
+    `<filter id="${id}-${name}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%"><feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${channels} 0 -.42" result="key"/><feComposite in="SourceGraphic" in2="key" operator="out"/></filter>`).join('')
+}
 export const collageTiles = [[0,0,124,104,.34,.38,1],[0,108,124,104,.64,.56,1.25],[128,0,160,212,.5,.35,1.14]]
 const percent = value => (100 * value).toFixed(3) + '%'
 const clamp = value => Math.min(1, Math.max(0, value))
@@ -60,6 +77,9 @@ const newLayouts = {
   'rounded-quote': {box:[.055,.28,.89,.51],background:'#08080b',radius:.115,crop:'50% 43%',decor:'quote'},
   'portrait-collage': {box:[.06,.04,.88,.46],background:'#07070b',radius:.105,crop:'50% 38%',decor:'collage'},
   'torn-headline': {box:[0,0,1,1],background:'#101016',decor:'torn'},
+  'velvet-portal': {box:[.12,.105,.76,.66],background:'radial-gradient(ellipse at 48% 25%,#792e64,#1d0e2e 76%)',radius:.24,border:'#eab0d380',trim:.008,crop:'50% 38%'},
+  'film-postcard': {box:[.12,.14,.76,.66],background:'linear-gradient(148deg,#dfd6af,#7c5950)',radius:.014,tilt:3,border:'#fff4d2',trim:.032},
+  'aurora-window': {box:[.07,.20,.86,.58],background:'linear-gradient(154deg,#0d332f,#141726 52%,#3a1264)',border:'#91f4cf88',glow:'#a685f499',radius:.088},
 }
 
 export function videoLook(clips, ms, width, height, mask = false) {
@@ -67,8 +87,11 @@ export function videoLook(clips, ms, width, height, mask = false) {
   const layout = active.reduce((latest, clip) => layoutIds.has(clip.type) && clip.type!=='film-grain' && (!latest || clip.start >= latest.start) ? clip : latest, undefined)
   const grade = active.findLast(clip=>gradeIds.has(clip.type))
   const amount = clip => (ms - clip.start) / (clip.end - clip.start)
+  const motionFor = clip => clip.enter || clip.exit
+    ? cueMotion({in:clip.enter??'soft-focus',out:clip.exit??'fade'},ms,clip.start,clip.end,1000)
+    : null
   let x = 0, y = 0, scale = 1, angle = 0, brightness = 1, saturate = 1, hue = 0, contrast = 1, blur = 0, invert = 0, sepia = 0
-  let overlay = '', opacity = 0, bars = 0, bottom = 0
+  let overlay = '', opacity = 0, bars = 0, bottom = 0, bottomColor = '#10091c', chroma
   let grain = null
   const tint = (color, alpha) => { if (alpha >= opacity) { overlay = color; opacity = alpha } }
   for (const clip of active) {
@@ -92,9 +115,15 @@ export function videoLook(clips, ms, width, height, mask = false) {
     if (look) {
       if (gradeIds.has(clip.type) && grade!==clip) continue
       const elapsed = (ms-clip.start)/1000
-      const strength = grade===clip ? 1 : ease(Math.min(t,1-t)*(clip.end-clip.start)/300)
+      const motion=motionFor(clip)
+      const strength = motion?.opacity ?? (grade===clip ? 1 : ease(Math.min(t,1-t)*(clip.end-clip.start)/300))
       const blend = value => 1+(value-1)*strength
       const drift = .72+.28*Math.sin(elapsed*1.7 + .9)
+      if(motion){
+        x+=motion.x*.08;y+=motion.y*.07
+        scale*=1+(1-motion.sx)*.2
+        if(!mask)blur+=motion.blur*12
+      }
       if (look.gate) {
         x += Math.sin(elapsed*15)*.006*look.gate*strength
         y += Math.sin(elapsed*11)*.004*look.gate*strength
@@ -147,14 +176,30 @@ export function videoLook(clips, ms, width, height, mask = false) {
       case 'fire-flash': tint('radial-gradient(ellipse at 50% 90%, #ffb243, #e53713)', attack * .7); break
       case 'torch': tint('radial-gradient(circle at 52% 42%, transparent 14%, #090a13 74%)', p * .87); break
       case 'fade': tint('#000', a * .88); break
-      case 'bottom-vignette': bottom = Math.max(bottom, ease(Math.min(t,1-t)*(clip.end-clip.start)/350)*.84); break
+      case 'bottom-vignette': {
+        const strength = ease(Math.min(t,1-t)*(clip.end-clip.start)/350)*.84
+        if (strength>=bottom) {bottom=strength;bottomColor=clip.vignetteColor ?? '#10091c'}
+        break
+      }
+      case 'chroma-green': case 'chroma-blue': if (!mask) chroma=clip.type.slice(7); break
+      case 'camera-parallax': {
+        const k=ease(Math.min(t,1-t)*5)
+        x+=Math.sin(t*Math.PI*2)*.045*k; y-=.022*k; scale*=1+.14*k
+        if(!mask)blur+=2.8*k
+        break
+      }
+      case 'camera-push': scale*=1+.28*ease(Math.min(t*1.45,(1-t)*5)); break
+      case 'camera-pull': scale*=1+.34*(1-ease(t)); break
     }
   }
   let box = {x:0,y:0,w:1,h:1}, radius = '0', background = '#000', border = '', shadow = '', objectPosition = '50% 50%'
+  const key = active.findLast(clip=>chromaKeys.has(clip.type))
+  if(key?.backgroundColor)background=key.backgroundColor
   let viewportTransform = 'none', decor = null
   if (layout) {
     const t = amount(layout)
-    const p = ease(Math.min(t, 1 - t) / Math.min(.45, 450 / (layout.end - layout.start)))
+    const motion=motionFor(layout)
+    const p = motion?.opacity ?? ease(Math.min(t, 1 - t) / Math.min(.45, 450 / (layout.end - layout.start)))
     let target
     const design = newLayouts[layout.type]
     if (design) {
@@ -180,11 +225,19 @@ export function videoLook(clips, ms, width, height, mask = false) {
       case 'framed-card': target={x:.11,y:.14,w:.78,h:.72}; background='#584955'; border='#fce8d4'; break
       case 'face-bubble': {
         const diameter = Math.min(width,height) * .69
-        target={x:(1-diameter/width)/2,y:(1-diameter/height)/2,w:diameter/width,h:diameter/height}; background='#e7dcf7'; break
+        const w=diameter/width,h=diameter/height
+        target={x:clamp((layout.x??50)/100-w/2),y:clamp((layout.y??50)/100-h/2),w,h}
+        target.x=Math.min(1-w,target.x); target.y=Math.min(1-h,target.y)
+        background='#e7dcf7'; break
       }
       case 'mobile-phone': target=width>height?{x:.345,y:.08,w:.31,h:.84}:{x:.145,y:.06,w:.71,h:.88}; background='#262033'; border='#11101a'; break
     }
     box={x:target.x*p,y:target.y*p,w:1+(target.w-1)*p,h:1+(target.h-1)*p}
+    if(motion){
+      box.x+=motion.x*.12;box.y+=motion.y*.10
+      if(!mask)blur+=motion.blur*13
+      if(motion.sx!==1)viewportTransform=`scale(${motion.sx}) ${viewportTransform==='none'?'':viewportTransform}`
+    }
     if (!design) {
       if (layout.type === 'face-bubble') objectPosition = '50% ' + percent(.5 - p * .20)
       radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
@@ -200,7 +253,10 @@ export function videoLook(clips, ms, width, height, mask = false) {
     contrast!==1 && `contrast(${contrast})`, blur!==0 && `blur(${blur * Math.min(width,height)/540}px)`,invert!==0 && `invert(${invert})`,
     sepia!==0 && `sepia(${Math.min(1,sepia)})`,
   ].filter(Boolean).join(' ') || 'none'
-  return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, bottom: mask ? 0 : bottom, grain:mask ? null : grain, decor,
+  const recipe=!mask && referenceGrade(grade?.type) ? grade : null
+  const gradeAmount = recipe ? motionFor(recipe)?.opacity ?? 1 : 0
+  return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, bottom: mask ? 0 : bottom, bottomColor, chroma, grain:mask ? null : grain, decor,
+    referenceGrade:gradeAmount>0 ? recipe?.type : undefined,gradeAmount,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }
 }

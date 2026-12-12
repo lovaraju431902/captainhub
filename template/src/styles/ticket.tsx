@@ -20,7 +20,7 @@ const Page: React.FC<PageProps> = ({st, f, page, pageIndex, t, frame}) => {
   const avail = f.W * (1 - (2 * st.position.marginX) / 100);
   const base = baseFontSize(st.size, st, f) * (seg.hot ? e.scale ?? 1.7 : 1);
   const texts = seg.idx.map((i) => applyCase(page.words[i].text, st.case));
-  const run = fitRun(texts, st.font, base, {ls: st.letterSpacing, maxW: avail - 2 * c.padX * base - 0.04 * f.W});
+  const run = fitRun(texts, st.font, base, {ls: st.letterSpacing, gap:st.studio?.wordSpacing, maxW: avail - 2 * c.padX * base - 0.04 * f.W});
   const fs = run.fs;
   const cap = capHeight(st.font) * fs;
   const lw = run.w + 2 * c.padX * fs;

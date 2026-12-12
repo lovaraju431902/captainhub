@@ -87,7 +87,7 @@ export function loadCaptionFonts(style:Style,captions:CaptionsFile,fontUrl = sta
   const overlays = captions.canvas?.overlays ?? [];
   const text = [...data.flatMap(item=>[...item.pages.flatMap(page=>page.words.map(word=>word.text)),...(item.big??[]).map(word=>word.text)]),...overlays.map(item=>item.text??'')].join(' ');
   return loadFonts([style,...sections.map(section=>section.style),
-    ...styledOverlaySections(overlays,captions.video).map(({composition})=>composition.style),
+    ...styledOverlaySections(overlays,captions.video,{uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts}).map(({composition})=>composition.style),
     ...overlays.filter(item=>!item.template).map(item=>overlayFontFor(item,{uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts}))],text,fontUrl);
 }
 

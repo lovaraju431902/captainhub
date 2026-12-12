@@ -7,6 +7,7 @@ import {canvasArtwork} from '../../shared/canvas-backgrounds.mjs';
 import {captionBox} from './engine/caption-box';
 import {captionBoxOpacity} from './engine/cue-motion';
 import {isStyledOverlay, styledOverlaySections} from '../../shared/styled-overlays.mjs';
+import {hasBehindOverlays, overlayPlacement} from '../../shared/overlay-motion.mjs';
 
 // These layouts combine a phrase into a single title or lyric graphic. Word timing needs individual glyph runs.
 const phraseOnly = new Set(['title','billboard','downbeat']);
@@ -17,25 +18,30 @@ export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: La
 export const CaptionLayer: React.FC<CaptionLayerProps> = props => {
   const {captions,layer,frame,motionFrame=frame,width,height,fps}=props;
   const canvasId = useId().replace(/[^a-z\d-]/gi,'');
-  const canvas = (layer === 'all' || layer === 'front') ? captions.canvas : undefined;
-  const styled = useMemo(()=>styledOverlaySections(canvas?.overlays,captions.video),[canvas,captions.video]);
+  const canvas = layer==='mask' ? undefined : captions.canvas;
+  const splitArtwork = hasBehindOverlays(canvas);
   const ms = motionFrame*1000/fps;
   const fontStyle = {uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts};
+  const styled = useMemo(()=>styledOverlaySections(canvas?.overlays,captions.video,{uploadedFont:captions.uploadedOverlayFont,
+    uploadedFonts:captions.uploadedOverlayFonts}),[canvas,captions.video,captions.uploadedOverlayFont,captions.uploadedOverlayFonts]);
   const draw = (markup: string, key?: number) => markup && <Plate key={key} f={frameInfo(width,height,fps)} responsive={captions.studio}>
     <g transform={`scale(${width/100} ${height/100})`} dangerouslySetInnerHTML={{__html:markup}}/>
   </Plate>;
-  const artwork = canvasArtwork(styled.length ? {...canvas,overlays:undefined} : canvas,'canvas-'+canvasId,ms,width/height,fontStyle);
+  const artwork = canvasArtwork(layer==='behind' ? undefined : styled.length || splitArtwork ? {...canvas,overlays:undefined} : canvas,'canvas-'+canvasId,ms,width/height,fontStyle);
   const entry = captions.sequence?.find(item => frame>=msFrame(item.startMs,fps) && frame<Math.max(msFrame(item.startMs,fps)+1,msFrame(item.endMs,fps)));
   const section = entry && captions.sections?.[entry.section];
   return <>
     {draw(artwork)}
-    {styled.length > 0 && canvas?.overlays?.map((item,index)=>{
+    {(styled.length > 0 || splitArtwork) && canvas?.overlays?.map((item,index)=>{
+      if (layer!=='all' && Boolean(layer==='behind')!==Boolean(item.kind==='text' && item.behindPerson)) return null;
       if (ms < item.start || ms >= item.end) return null;
-      if (!isStyledOverlay(item)) return draw(canvasArtwork({overlays:[item]},'canvas-'+canvasId+'-'+index,ms,width/height,fontStyle,index),index);
-      const section = styled.find(entry=>entry.index===index)?.composition;
+      if (!isStyledOverlay(item)) return draw(canvasArtwork({overlays:[item],overlayGroups:canvas.overlayGroups},'canvas-'+canvasId+'-'+index,ms,width/height,fontStyle,index),index);
+      const section = item.countMs ? styledOverlaySections([item],captions.video,fontStyle,ms)[0]?.composition :
+        styled.find(entry=>entry.index===index)?.composition;
       if (!section) return null;
+      const place=overlayPlacement(item,canvas.overlayGroups,ms,width/height);
       return <div key={item.id ?? index} data-styled-overlay={item.id} style={{position:'absolute',inset:0,pointerEvents:'none',
-        transformOrigin:'center',transform:`translate(${item.x-50}%,${item.y-50}%) scale(${(item.widthScale??100)/100},${(item.heightScale??100)/100})`}}>
+        transformOrigin:'center',transform:`translate(${place.x-50}%,${place.y-50}%) rotate(${place.rotation}deg) skewX(${place.shear}deg) scale(${place.sx*(item.widthScale??100)/100},${place.sy*(item.heightScale??100)/100})`}}>
         <CaptionPage {...props} {...section} layer="all"/>
       </div>;
     })}

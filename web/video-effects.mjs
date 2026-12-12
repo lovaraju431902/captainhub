@@ -1,10 +1,27 @@
-import { collageTiles, flashEffects, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import { chromaFilters, chromaKeys, effectEnter, effectExit, effectFilter, collageTiles, flashEffects, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { gradeIds, longEffectGroups, longEffectIds } from '../shared/long-video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import { referenceGrade, referenceGradeFilter } from '../shared/reference-grades.mjs'
 
 const labels = new Map([...layouts, ...videoEffects])
 const bound = (n,min,max) => Math.max(min,Math.min(max,n))
+export function bindReferenceGrade(host,id){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('width','0')
+  svg.setAttribute('height','0')
+  svg.setAttribute('aria-hidden','true')
+  svg.style.position='absolute'
+  host.append(svg)
+  let current
+  return look=>{
+    const amount=Math.round(look.gradeAmount*100)/100
+    const next=look.referenceGrade+':'+amount
+    if(next===current)return
+    current=next
+    svg.innerHTML=referenceGradeFilter(id,look.referenceGrade,amount)
+  }
+}
 export const decoration = (kind,serial,index) => {
   if (kind==='quote') return '<span class="layout-quote-mark"></span>'
   if (kind==='torn') return '<svg class="layout-torn-strip" viewBox="0 0 120 28" preserveAspectRatio="none">'+
@@ -36,7 +53,21 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const tint = treatment.querySelector('.effect-tint')
   const grain = treatment.querySelector('.effect-grain')
   const decor = document.getElementById('layout-decor')
-  let previousDecor, collageFrame
+  const filters=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  filters.setAttribute('width','0')
+  filters.setAttribute('height','0')
+  filters.style.position='absolute'
+  filters.innerHTML=chromaFilters('preview-chroma')
+  frame.append(filters)
+  const paintGrade=bindReferenceGrade(frame,'preview-reference-grade')
+  const bubbleHandle=document.createElement('button')
+  bubbleHandle.type='button'
+  bubbleHandle.className='bubble-handle'
+  bubbleHandle.textContent='✥'
+  bubbleHandle.setAttribute('aria-label','Drag the face bubble')
+  bubbleHandle.hidden=true
+  frame.append(bubbleHandle)
+  let bubbleDrag, previousDecor, collageFrame
   video.addEventListener('seeked',()=>{
     collageFrame=undefined
     if (previousDecor==='collage' && !decor.hidden) paintCollage(decor.firstElementChild,video)
@@ -86,9 +117,12 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     const cards = (items, offset = 0) => items.map(([id,label], index) => {
       const look = videoLook([{type:id,start:0,end:1000}],500,68,96)
       const box = look.viewport
+      const grade=referenceGrade(id)
+      const gradeId='thumbnail-'+id
       return '<button type="button" class="video-effect-card" data-add-effect="' + id + '"><span class="effect-art" style="background:' + look.background + '">' +
         '<span class="effect-card-frame" style="left:' + box.left + ';top:' + box.top + ';width:' + box.width + ';height:' + box.height + ';border-radius:' + box.borderRadius + ';box-shadow:' + box.boxShadow + ';transform:' + box.transform + '">' +
-        '<img src="/editor-portraits/' + ((index + offset) % 6) + '.webp" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + look.media.filter + ';object-position:' + look.media.objectPosition + '"></span>' +
+        (grade ? '<svg width="0" height="0" aria-hidden="true" style="position:absolute">'+referenceGradeFilter(gradeId,id)+'</svg>' : '')+
+        '<img src="/editor-portraits/' + ((index + offset) % 6) + '.webp" alt="" loading="lazy" style="transform:' + look.media.transform + ';filter:' + effectFilter(look,'preview-chroma',gradeId) + ';object-position:' + look.media.objectPosition + '"></span>' +
         (look.overlay ? '<span class="effect-art-tint" style="background:' + look.overlay + ';opacity:' + look.opacity + '"></span>' : '') +
         (look.bottom ? '<span class="effect-bottom" style="opacity:' + look.bottom + '"></span>' : '') +
         (look.grain ? '<span class="effect-grain" style="opacity:' + look.grain.opacity + ';background-size:' + look.grain.backgroundSize + '"></span>' : '') +
@@ -96,6 +130,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
+    const recipe=referenceGrade(item?.type)
     const tabs = categories.map(([key,name])=>'<button class="button secondary" type="button" data-effect-category="'+key+'" aria-pressed="'+(category===key)+'">'+name+'</button>').join('')
     const groups = category==='long'
       ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
@@ -109,7 +144,15 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       '"></label>'+(layoutIds.has(item.type) && item.type!=='film-grain' ? '<label>Layout background<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#171320')+'"></label>'+
         '<label>Corner radius<input type="range" min="0" max="45" step="1" data-layout-paint="radius" value="'+(item.radius??7)+'"></label>'+
         '<button class="button secondary" type="button" data-reset-layout-paint>Reset colors and corners</button>':'')+
+      (layoutIds.has(item.type)||longEffectIds.has(item.type)?[['enter','Entrance',effectEnter],['exit','Exit',effectExit]].map(([key,label,choices])=>
+        '<label>'+label+'<select data-effect-motion="'+key+'">'+[['','Preset default'],...choices].map(([id,name])=>
+        '<option value="'+id+'"'+((item[key]??'')===id?' selected':'')+'>'+name+'</option>').join('')+'</select></label>').join(''):'')+
+      (item.type==='bottom-vignette'?'<label>Vignette color<input type="color" data-layout-paint="vignetteColor" value="'+(item.vignetteColor||'#10091c')+'"></label>':'')+
+      (chromaKeys.has(item.type)?'<label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
+      (item.type==='face-bubble'?'<p>Drag the handle on the bubble to move it.</p>':'')+
       '<button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
+      (recipe ? '<details class="reference-recipe"><summary>Reference recipe</summary><p>'+recipe.filters.join(' → ')+'</p><dl>'+
+        recipe.adjustments.map(([name,value])=>'<div><dt>'+name+'</dt><dd>'+(value>0?'+':'')+value+'</dd></div>').join('')+'</dl></details>' : '')+
       '<p>Drag the effect clip to move it or drag an edge to trim it.</p>'+groups+'</div>'
   }
   function commit() { change(); renderLane(); renderPanel(); repaint() }
@@ -118,6 +161,13 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     const item=selected()
     if(!key || !item || locked())return
     item[key]=key==='radius'?event.target.valueAsNumber:event.target.value
+    change()
+    repaint()
+  })
+  panel.addEventListener('change',event=>{
+    const field=event.target.dataset.effectMotion
+    if(!field || !selected() || locked())return
+    selected()[field]=event.target.value||undefined
     change()
     repaint()
   })
@@ -236,14 +286,24 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     frame.style.background = look.background
     Object.assign(source.style,look.viewport)
     Object.assign(foreground.style,look.viewport,{boxShadow:''})
-    Object.assign(video.style,look.media)
-    Object.assign(subject.style,look.media)
+    paintGrade(look)
+    const visualFilter=effectFilter(look,'preview-chroma','preview-reference-grade')
+    Object.assign(video.style,look.media,{filter:visualFilter})
+    Object.assign(subject.style,look.media,{filter:visualFilter})
     treatment.hidden = !(look.opacity || look.bars || look.bottom || look.grain?.opacity)
     grain.hidden = !look.grain?.opacity
     if (!grain.hidden) Object.assign(grain.style,look.grain)
     tint.style.background = look.overlay
     tint.style.opacity = look.opacity
     treatment.style.setProperty('--bottom-vignette', look.bottom)
+    treatment.style.setProperty('--vignette-color',look.bottomColor)
+    const active=entries().filter(item=>layoutIds.has(item.type)&&item.type!=='film-grain'&&ms>=item.start&&ms<item.end)
+      .reduce((latest,item)=>!latest||item.start>=latest.start?item:latest,undefined)
+    bubbleHandle.hidden=video.paused===false || !panel.querySelector('.video-effects-panel') || active?.type!=='face-bubble' || active!==selected()
+    if(!bubbleHandle.hidden){
+      bubbleHandle.style.left='calc('+look.viewport.left+' + '+look.viewport.width+' / 2)'
+      bubbleHandle.style.top='calc('+look.viewport.top+' + '+look.viewport.height+' / 2)'
+    }
     treatment.style.setProperty('--effect-bar',look.bars * 100 + '%')
     const kind=look.decor?.kind
     decor.hidden=!kind
@@ -258,5 +318,32 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       collageFrame=Math.floor(ms/66)
     }
   }
+  bubbleHandle.addEventListener('pointerdown',event=>{
+    const item=selected(), rect=frame.getBoundingClientRect()
+    if(event.button!==0 || item?.type!=='face-bubble' || !rect.width || !rect.height || locked())return
+    bubbleDrag={item,pointer:event.pointerId,x:event.clientX,y:event.clientY,baseX:item.x??50,baseY:item.y??50,rect}
+    event.preventDefault()
+  })
+  window.addEventListener('pointermove',event=>{
+    if(!bubbleDrag || event.pointerId!==bubbleDrag.pointer || !entries().includes(bubbleDrag.item))return
+    const {item,x,y,baseX,baseY,rect}=bubbleDrag
+    item.x=bound(baseX+100*(event.clientX-x)/rect.width,0,100)
+    item.y=bound(baseY+100*(event.clientY-y)/rect.height,0,100)
+    repaint()
+  })
+  for(const name of ['pointerup','pointercancel'])window.addEventListener(name,event=>{
+    if(!bubbleDrag || event.pointerId!==bubbleDrag.pointer)return
+    if(entries().includes(bubbleDrag.item))change()
+    bubbleDrag=undefined
+  })
+  bubbleHandle.addEventListener('keydown',event=>{
+    const delta={ArrowLeft:[-3,0],ArrowRight:[3,0],ArrowUp:[0,-3],ArrowDown:[0,3]}[event.key],item=selected()
+    if(!delta || item?.type!=='face-bubble' || locked())return
+    event.preventDefault()
+    item.x=bound((item.x??50)+delta[0],0,100)
+    item.y=bound((item.y??50)+delta[1],0,100)
+    change()
+    repaint()
+  })
   return {renderLane,renderPanel,paint}
 }

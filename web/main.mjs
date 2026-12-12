@@ -29,10 +29,14 @@ import { captionRenderFps } from '../shared/caption-settle.mjs'
 import { setupCaptionSounds } from './caption-sounds.mjs'
 import { audioChannels, audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
+import {voiceEffects} from '../shared/voice-effects.mjs'
+import {voicePreview} from './voice-preview.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { jobCredits } from '../shared/billing.mjs'
 import { backdropAt } from '../shared/video-backdrops.mjs'
+import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
 import { isStyledOverlay } from '../shared/styled-overlays.mjs'
+import { setupTimelineClipboard } from './timeline-clipboard.mjs'
 import { mixOptions, mixProject } from './custom-mix.mjs'
 import { applyPromptEdits, planLocalPrompt, promptPlanSchema } from '../shared/prompt-edits.mjs'
 
@@ -57,7 +61,7 @@ let behindPreview
 let animatedPreview
 let animatedPromise
 let animationInput
-let overlayAnimation, overlayAnimationInput, overlayAnimationPromise
+let overlayAnimation, behindOverlayAnimation, overlayAnimationInput, overlayAnimationPromise
 let committedAnimation
 let animationFrame
 let transitionPreview
@@ -207,7 +211,7 @@ window.addEventListener('beforeunload', event => {
 const linkedProjectId = () => projectIdFromLocation(location)
 
 function setProject(project, trackId, { preserveMedia = false, preserveUrl = false } = {}) {
-  if (state.project?.id!==project.id) state.perCaption=false
+  if (state.project?.id!==project.id) state.perCaption=true
   animationInput = undefined
   captionSounds.invalidate()
   state.project = project
@@ -415,15 +419,18 @@ function paintPlayback() {
 function paintStyledOverlays(ms) {
   const {document,width,height} = state.project
   const items = document.canvas?.overlays
-  if (!items?.some(isStyledOverlay)) {
+  const hasBehind=hasBehindOverlays(document.canvas)
+  if (!hasBehind && !items?.some(isStyledOverlay)) {
     overlayAnimationInput = undefined
     overlayAnimation?.update(null,ms)
+    behindOverlayAnimation?.update(null,ms)
     return
   }
   if (!overlayAnimation) {
     overlayAnimationPromise ??= import('./animated-preview.tsx').then(({mountAnimatedPreview})=>{
       overlayAnimation = mountAnimatedPreview($('styled-overlay-preview'),
         error=>notice('The text overlay could not be previewed. '+error.message),undefined,()=>overlays.paint())
+      behindOverlayAnimation=mountAnimatedPreview($('behind-overlay-preview'),error=>notice(error.message),undefined,()=>overlays.paint())
       paintPlayback()
     }).catch(error=>{
       overlayAnimationPromise = undefined
@@ -433,12 +440,13 @@ function paintStyledOverlays(ms) {
   }
   if (overlayAnimationInput?.items !== items) {
     const input = compositionFor([],defaultStyle,{width,height,fps:captionRenderFps,durationMs:duration()})
-    input.captions.canvas = {overlays:[...items]}
+    input.captions.canvas = {overlays:[...items],overlayGroups:document.canvas?.overlayGroups}
     input.captions.uploadedOverlayFont = document.style.uploadedFont
     input.captions.uploadedOverlayFonts = document.style.uploadedFonts
-    overlayAnimationInput = {items,input}
+    overlayAnimationInput = {items,input:{...input,layer:'front'},behind:{...input,layer:'behind'}}
   }
   overlayAnimation.update(overlayAnimationInput.input,ms)
+  behindOverlayAnimation.update(hasBehind?overlayAnimationInput.behind:null,ms)
 }
 function captionLayers(cues, total) {
   const { document: { style }, width, height } = state.project
@@ -460,8 +468,11 @@ function paintCaption(total = duration()) {
   const style = captionStyleFor(trackStyle,active)
   const depth = Boolean(active && !style.hidden && usesForeground(style))
   const subject = backdropAt(state.project.document.timelineMedia,ms)?.backdropMode==='subject'
-  const maskUrl = foregroundSource(depth||subject) || (foregroundState?.id === state.project.id && foregroundState?.url)
-  const showBehind = foreground.update(maskUrl, ms, depth||subject)
+  const overlayDepth=state.project.document.canvas?.overlays?.some(item=>item.kind==='text' && item.behindPerson && ms>=item.start && ms<item.end)
+  const wantsMatte=depth||subject||overlayDepth
+  const maskUrl = foregroundSource(wantsMatte) || (foregroundState?.id === state.project.id && foregroundState?.url)
+  const showBehind = foreground.update(maskUrl, ms, wantsMatte)
+  $('behind-overlay-preview').hidden=!showBehind || !overlayDepth
   frame.classList.toggle('backdrop-matte-ready',showBehind)
   overlay.dataset.cue = active?.id || ''
   animatedLayer.dataset.cue = active?.id || ''
@@ -619,6 +630,7 @@ function pausePlay() {
     seek(0)
   }
   if (video.paused) {
+    if(!state.originalPreview)voiceAudio(state.project.document.voiceEffects,true)
     const sound = state.project.document.captionSound
     if (!state.originalPreview && ((sound?.id && sound.id !== 'none' && sound.volume) || state.project.document.soundEffects?.length)) captionSounds.unlock()
     video.play().catch(() => notice('This video could not be played.'))
@@ -637,7 +649,7 @@ for (const event of ['waiting','playing','pause','seeked','canplay','emptied','e
 })
 for (const event of ['loadeddata', 'seeked']) video.addEventListener(event, () => {
   paintLibraryPoster()
-  if (state.project && (trackUsesForeground(state.project.document.style,track().cues) ||
+  if (state.project && (hasBehindOverlays(state.project.document.canvas) || trackUsesForeground(state.project.document.style,track().cues) ||
     backdropAt(state.project.document.timelineMedia,state.playingMs)?.backdropMode==='subject'))paintPlayback()
 })
 video.addEventListener('timeupdate', () => {
@@ -678,7 +690,9 @@ $('play').onclick = pausePlay
 $('rewind').onclick = () => seek(0)
 $('forward').onclick = () => seek(duration())
 const mixPanel = $('inspector-content')
+const voiceAudio=voicePreview(video,notice)
 function paintMainAudio() {
+  voiceAudio(state.originalPreview?undefined:state.project.document.voiceEffects)
   const mix = state.project.document.audioMix
   const muted = Boolean(state.originalPreview ? state.originalMuted : mix?.master?.muted)
   const gain = state.originalPreview ? (muted ? 0 : 1) : audioGain(mix?.original)*audioGain(mix?.master)
@@ -700,7 +714,16 @@ function setMix(channel, patch) {
 function renderAudioMixer() {
   const mix=state.project.document.audioMix
   mixPanel.innerHTML='<div class="audio-mixer"><p>Set the levels for preview and export. Select a timeline clip to adjust it individually.</p>'+
-    audioChannels.map(([id,label])=>audioControl('mix-'+id,label,mix?.[id],icon)).join('')+'</div>'
+    audioChannels.map(([id,label])=>audioControl('mix-'+id,label,mix?.[id],icon)).join('')+'</div>'+
+    '<section class="voice-effects"><h3>Audio effects</h3><p>Apply to the original video audio.</p>'+
+    voiceEffects.map(([key,label,glyph])=>{
+      const settings=state.project.document.voiceEffects
+      return '<div class="voice-effect"><label><input type="checkbox" data-voice-effect="'+key+'"'+(settings?.[key]?' checked':'')+'>'+
+        '<span class="voice-icon">'+icon(glyph)+'</span><strong>'+label+'</strong></label>'+
+        (key==='denoise'?'<label class="voice-reduction"'+(settings?.denoise?'':' hidden')+'>Reduction <output id="voice-reduction-value">'+
+          (settings?.reduction??12)+' dB</output><input type="range" data-voice-effect="reduction" min="3" max="30" value="'+(settings?.reduction??12)+'"></label>':'')+
+        (key==='dereverb'&&settings?.dereverb?'<small>Reduces room tails between words.</small>':'')+'</div>'
+    }).join('')+'</section>'
 }
 $('mute').onclick=()=>{
   if (!state.originalPreview) return toggleMix('master')
@@ -739,6 +762,17 @@ mixPanel.addEventListener('click',event=>{
 })
 mixPanel.addEventListener('input',event=>{
   const input=event.target
+  const effect=input.dataset.voiceEffect
+  if(effect && !locked()){
+    const doc=state.project.document
+    doc.voiceEffects={...doc.voiceEffects,[effect]:input.type==='checkbox'?input.checked:input.valueAsNumber}
+    if(effect==='denoise')mixPanel.querySelector('.voice-reduction').hidden=!input.checked
+    if(effect==='reduction')$('voice-reduction-value').value=input.value+' dB'
+    if(effect==='dereverb'){renderAudioMixer();mixPanel.querySelector('[data-voice-effect=dereverb]')?.focus({preventScroll:true})}
+    voiceAudio(state.originalPreview?undefined:doc.voiceEffects,true)
+    change({audioOnly:true})
+    return
+  }
   if (!input.dataset.audioVolume?.startsWith('mix-') || locked()) return
   setMix(input.dataset.audioVolume.slice(4),{volume:input.valueAsNumber})
   paintAudioControl(input)
@@ -751,6 +785,8 @@ function seekTimeline(event) {
 }
 $('timeline-scale').onclick = seekTimeline
 $('waveform').onclick = seekTimeline
+setupTimelineClipboard({lane:$('timeline-track'),copy:$('copy-timeline'),paste:$('paste-timeline'),project:()=>state.project,
+  track,time:()=>state.playingMs,locked,notice,seek:seekTimeline,commit:()=>{change();renderCues();renderInspector();paintPlayback()}})
 function markTimelineLane(event){
   const row=event.target.closest('.timeline-lane,.timeline-scale')
   if(!row)return
@@ -1108,6 +1144,7 @@ $('template-grid').onclick = event => {
   if (!card || locked()) return
   if (state.perCaption && selected()) {
     selected().template=card.dataset.preset
+    delete selected().appearance
     refreshCueTemplate()
   } else applyPreset(card.dataset.preset)
 }
@@ -1293,6 +1330,9 @@ function renderEditTools(panel, cue, style) {
       esc(cue.template ? styleById.get(cue.template).label : 'Choose for this caption')+'</button></div>' : '',
     '<div class="field"><label for="line-layout">Lines</label><select id="line-layout" data-style="lines">' + lines.map(([value,label]) => '<option value="' + value + '"' +
       ((style.lines || 0) === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>',
+    '<div class="pair caption-spacing">'+[['wordSpacing','Word spacing',25,250],['lineSpacing','Line spacing',60,220]].map(([key,label,min,max])=>
+      '<label class="field"><span>'+label+' <output>'+(style[key]??100)+'%</output></span><input type="range" aria-label="'+label+
+      '" min="'+min+'" max="'+max+'" data-style="'+key+'" value="'+(style[key]??100)+'"></label>').join('')+'</div>',
     '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box'],['boxBorder','Border']].map(([key,label]) =>
       '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + (style[key] ?? '#b3d35c') + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
       palette.map(([name,color]) => '<button type="button" title="' + name + '" aria-label="' + name + ' text color" style="--swatch:' + color + '" data-swatch="' + color + '" aria-pressed="' + (style.color.toLowerCase() === color) + '"></button>').join('') + '</div></div>',
@@ -1412,7 +1452,7 @@ one('.workspace-tabs').onclick = event => {
   const button = event.target.closest('[data-view]')
   if (!button) return
   if (state.view !== button.dataset.view && ['templates','my-templates'].includes(button.dataset.view)) $('style-search').value=''
-  if (button.dataset.view === 'templates') state.perCaption = false
+  if (button.dataset.view === 'templates') state.perCaption = Boolean(selected())
   state.view = button.dataset.view
   if (state.view === 'text') {
     const active = track().cues.find(cue => state.playingMs >= cue.start && state.playingMs < cue.end)
@@ -1433,6 +1473,7 @@ $('inspector-content').addEventListener('input', event => {
   const style = captionStyleFor(state.project.document.style,cue)
   if (key === 'hidden') $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   if (key === 'scale') $('scale-value').textContent = input.value + '%'
+  if (key==='wordSpacing'||key==='lineSpacing')input.parentElement.querySelector('output').value=value+'%'
   if (key === 'color') document.querySelectorAll('[data-swatch]').forEach(button => button.setAttribute('aria-pressed', button.dataset.swatch === input.value))
   change()
   paintPlayback()

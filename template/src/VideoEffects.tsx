@@ -1,10 +1,11 @@
 import React from 'react';
 import {AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
-import {collageTiles, videoLook} from '../../shared/video-effects.mjs';
+import {chromaFilters, collageTiles, effectFilter, videoLook} from '../../shared/video-effects.mjs';
 import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
 import {originalFrame} from '../../shared/render-ranges.mjs';
+import {referenceGradeFilter} from '../../shared/reference-grades.mjs';
 
-export type VideoEffectClip = { id: string; type: string; start: number; end: number; backgroundColor?:string; radius?:number };
+export type VideoEffectClip = { id: string; type: string; start: number; end: number; backgroundColor?:string; radius?:number; vignetteColor?:string; x?:number; y?:number; enter?:string; exit?:string };
 export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; sourceFps: number; ranges: [number, number][]; insert?: {fit: 'cover'|'contain'|'stretch';background?:string}}> =
 ({clips, mask, sourceFps, ranges, insert}) => {
   const frame = originalFrame(useCurrentFrame(), ranges);
@@ -15,7 +16,7 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const image = staticFile(file);
   const decor = look.decor;
   const treatment = <>
-    {!mask && look.bottom > 0 && <AbsoluteFill style={{background:'linear-gradient(transparent 36%,#10091c 92%)',opacity:look.bottom}}/>}
+    {!mask && look.bottom > 0 && <AbsoluteFill style={{background:`linear-gradient(transparent 36%,${look.bottomColor} 92%)`,opacity:look.bottom}}/>}
     {!mask && look.opacity > 0 && <AbsoluteFill style={{background:look.overlay,opacity:look.opacity}}/>}
     {!mask && look.grain && look.grain.opacity > 0 && <AbsoluteFill style={{
       ...look.grain, backgroundImage:`url("${staticFile('film-grain.png')}")`, mixBlendMode:'soft-light',
@@ -24,10 +25,12 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
       <div key={edge} style={{position:'absolute',left:0,right:0,[edge]:0,height:look.bars*100+'%',background:'#080609'}}/>)}
   </>;
   const floating = insert && !insert.background;
-  return <AbsoluteFill style={{background:insert && insert.background!=='layout' ? insert.background : look.background}}>
+  return <AbsoluteFill style={{background:insert && insert.background!=='layout' ? insert.background ?? 'transparent' : look.background}}>
+    {(look.chroma || look.referenceGrade) && <svg width="0" height="0" style={{position:'absolute'}} dangerouslySetInnerHTML={{__html:
+      (look.chroma ? chromaFilters('render-chroma') : '')+referenceGradeFilter('render-reference-grade',look.referenceGrade,look.gradeAmount)}}/>}
     <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
       <Img key={picture} src={image} style={{
-        width:'100%',height:'100%',objectFit:look.layout || !insert ? 'cover' : insert.fit==='stretch' ? 'fill' : insert.fit,...look.media,
+        width:'100%',height:'100%',objectFit:look.layout || !insert ? 'cover' : insert.fit==='stretch' ? 'fill' : insert.fit,...look.media,filter:effectFilter(look,'render-chroma','render-reference-grade'),
       }}/>
       {floating && treatment}
     </div>

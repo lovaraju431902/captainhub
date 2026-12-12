@@ -69,9 +69,49 @@ const designs = [
     row(black, 2.03, { gradient: ['#ff5c00', '#ffd125', '#fff9c5', '#ffac08', '#ff4508'], gradientAcross: true, depth: '#ab290a', glow: '#ffaa3275', sheen: true, case: 'upper', shear: -9 }),
     row(serif, 1.49, { color: '#ffefce', case: 'upper', x: .30, y: -.11 }),
   ]],
+  ['prism-cut','Prism Cut','PRISM\ncut',0,[
+    row(black,2.18,{gradient:['#a59bff','#e6ffff','#71ddff','#ed8cff'],gradientAcross:true,sheen:true,fringe:['#af68ff','#80fbff'],shear:-11,case:'upper'}),
+    row(italic,1.24,{color:'#ebf5ff',x:.36,y:-.17}),
+  ],'unfold','wipe'],
+  ['amber-noir','Amber Noir','the\nAFTER HOURS',1,[
+    row(serif,1.42,{color:'#ffe8af',glow:'#ffbd694d',x:-.42,y:.07}),
+    row(heavy,1.92,{gradient:gold,sheen:true,plateGradient:['#240e09','#51280e','#26090a'],plateSheen:true,radius:.05,case:'upper'}),
+  ],'soft-focus','fade'],
+  ['electric-orbit','Electric Orbit','electric\nORBIT',1,[
+    row(italic,1.24,{color:'#bef5ff',x:-.4}),
+    row(black,2.04,{gradient:cyan,glow:'#00d6f8aa',ornament:'orbit',stroke:'#1d8eff',strokeWidth:.037,sheen:true,case:'upper'}),
+  ],'zoom','soft-focus'],
+  ['ruby-satin','Ruby Satin','Ruby\nSATIN',0,[
+    row(script,2.04,{gradient:['#fff0eb','#ff9dba','#b9005b','#f77fa1'],sheen:true,glow:'#f5377e81',x:-.32}),
+    row(sans,1.08,{color:'#fff0f7',strike:'#ff89a3',x:.3,case:'upper',y:-.16}),
+  ],'silk-rise','silk-rise'],
+  ['polar-signal','Polar Signal','POLAR\nSIGNAL',1,[
+    row(black,1.35,{color:'#b9f2ff',x:-.4,case:'upper'}),
+    row(heavy,2.07,{gradient:['#e9fbff','#73bdff','#114cca','#b9e7ff'],sheen:true,depth:'#09244e',glow:'#408bff9c',stroke:'#c9f5ff',strokeWidth:.055,case:'upper'}),
+  ],'drift','to-right'],
+  ['jade-engraving','Jade Engraving','jade\nengraving',1,[
+    row(serif,1.45,{color:'#c8ffe2',angle:-5}),
+    row(serif,2.02,{gradient:['#efffe6','#8dd9b9','#297d69','#d7ffe9'],distressed:true,sheen:true,depth:'#03473e',glow:'#1bcf9d55'}),
+  ],'wipe','fade'],
+  ['sunset-ticket','Sunset Ticket','SUNSET\nticket',0,[
+    row(black,1.88,{gradient:['#fff6c5','#ffc954','#fc6f48'],plateGradient:['#5c2359','#902366','#3c1846'],plateSheen:true,angle:-4,radius:.18,case:'upper'}),
+    row(script,1.57,{color:'#fff1d8',glow:'#ff884b70',x:.28,y:-.07}),
+  ],'from-left','to-right'],
+  ['violet-comet','Violet Comet','VIOLET\ncomet',0,[
+    row(heavy,2.15,{gradient:purple,gradientAcross:true,sheen:true,glow:'#a740ec92',depth:'#360671',shear:-14,ornament:'sparkle',case:'upper'}),
+    row(italic,1.30,{color:'#f4dbff',x:.30,y:-.10}),
+  ],'push','push'],
+  ['ivory-spotlight','Ivory Spotlight','Ivory\nSPOTLIGHT',1,[
+    row(script,1.85,{color:'#fff6e0',x:-.34,y:.13,glow:'#ffde8a69'}),
+    row(black,1.54,{gradient:['#fcf5d9','#f5faff','#7c8fac','#f5ede0'],sheen:true,plate:'#11172edb',plateSheen:true,radius:.30,case:'upper'}),
+  ],'soft-focus','soft-focus'],
+  ['acid-horizon','Acid Horizon','ACID\nhorizon',0,[
+    row(black,2.18,{gradient:['#eeff97','#80f702','#c9fa17','#ffffd4'],gradientAcross:true,sheen:true,depth:'#225318',glow:'#8ef22b80',case:'upper'}),
+    row(serif,1.50,{color:'#ecffcc',plate:'#172414b0',radius:.15,x:.38}),
+  ],'unfold','shrink'],
 ]
 
-export const shinePresets = Object.fromEntries(designs.map(([slug, label, sample, focus, rows]) => {
+export const shinePresets = Object.fromEntries(designs.map(([slug, label, sample, focus, rows, enter, exit]) => {
   const name = 'shine-' + slug
   return [name, {
     name, label, sample, description: label + ' caption treatment.',
@@ -79,6 +119,6 @@ export const shinePresets = Object.fromEntries(designs.map(([slug, label, sample
     lineHeight: 1, letterSpacing: -.031, position: { x: 50, y: 71, marginX: 8 },
     page: { maxLines: 4 }, anim: { type: 'studio-reference' },
     emphasis: { color: rows[focus].gradient?.[1] || rows[focus].color || '#ffffff' },
-    reference: { focus, rows, hook: true, measureRows: true },
+    reference: { focus, rows, hook: true, measureRows: true, motion:enter?{in:enter,out:exit,word:false}:undefined },
   }]
 }))
