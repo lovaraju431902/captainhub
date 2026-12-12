@@ -1,4 +1,6 @@
-import React from 'react';
+import React, {useContext} from 'react';
+import {captionBox} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {Word, applyCase, baseFontSize, capHeight, emphasisOf, fontWithGlyphs, spaceWidth, textWidth} from '../engine';
 import type {PageProps, StyleDef, WordBox} from '../engine';
 
@@ -71,6 +73,7 @@ function layoutLines(page: PageProps['page'], st: PageProps['st'], f: PageProps[
 }
 
 const Page: React.FC<PageProps> = ({st, f, page, pageIndex, ws}) => {
+  const clock = useContext(WordClockContext);
   const c = st.container!;
   const e = emphasisOf(st);
   const {lines, fs, lh, cy} = layoutLines(page, st, f);
@@ -97,7 +100,8 @@ const Page: React.FC<PageProps> = ({st, f, page, pageIndex, ws}) => {
         const y = cy - (lh * lines.length) / 2 + lh * (k + 0.5);
         return (
           <g key={k}>
-            <rect x={bx} y={y - h / 2} width={bw[k]} height={h} rx={r} fill={hot ? e.fill ?? c.fill : c.fill} />
+            <rect data-caption-box="" {...captionBox(st,bx,y-h/2,bw[k],h)} rx={r} fill={hot ? e.fill ?? c.fill : c.fill}
+              opacity={captionBoxOpacity(clock,ln.idx[0])} stroke={st.studio?.boxBorder} strokeWidth={fs*.036} />
             {ln.boxes.map((b, j) => (
               <Word key={j} box={{...b, left: b.left + bx + padX, cx: b.cx + bx + padX}} fill={ws[ln.idx[j]].since >= 0 ? st.color : st.dimColor!} />
             ))}

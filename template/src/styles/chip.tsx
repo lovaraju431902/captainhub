@@ -1,4 +1,6 @@
-import React from 'react';
+import React, {useContext, useId} from 'react';
+import {captionBox, resizeCaptionBox} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {Container, Word, Xf, baseFontSize, blockBox, clamp01, colorMix, dropShadow, easeOutBack, emphasisOf, fadeIn, fadeOut, f30} from '../engine';
 import type {PageProps, StyleDef} from '../engine';
 
@@ -6,14 +8,17 @@ import type {PageProps, StyleDef} from '../engine';
 // An emphasised word gets an inverted chip of its own: a dark rounded rectangle behind it, light text, popping in as it is spoken.
 
 const Page: React.FC<PageProps> = ({st, f, page, L, ws, since, left, mode}) => {
+  const clock = useContext(WordClockContext);
+  const uid = useId().replace(/[^a-z\d-]/gi,'');
   const a = st.anim;
   const c = st.container!;
   const e = emphasisOf(st);
-  const box = blockBox(L, c.padX * L.fs, c.padY * L.fs);
+  const box = resizeCaptionBox(st,blockBox(L, c.padX * L.fs, c.padY * L.fs));
   const op = Math.min(fadeIn(since, f30(a.pageIn, f.fps)).opacity, fadeOut(left, f30(a.pageOut, f.fps)));
   return (
     <>
-      <Container kind="chip" mode={mode} box={box} f={f} radius={c.radius * box.h} fill={c.fill} shadow={dropShadow(f, 0, 4, 14, 'rgba(0,0,0,0.15)')} opacity={op} uid="chip" />
+      <Container kind="chip" mode={mode} box={box} f={f} radius={c.radius * box.h} fill={c.fill} shadow={dropShadow(f, 0, 4, 14, 'rgba(0,0,0,0.15)')}
+        opacity={op * captionBoxOpacity(clock,0)} border={st.studio?.boxBorder} uid={`chip-${uid}`} />
       {mode === 'visible' ? (
         <Xf opacity={op}>
           {L.words.map((b, i) => {
@@ -28,7 +33,8 @@ const Page: React.FC<PageProps> = ({st, f, page, L, ws, since, left, mode}) => {
             return (
               <g key={i}>
                 <Xf ox={b.cx} oy={cy} scale={sc} opacity={p} filter={dropShadow(f, 0, 2, 6, 'rgba(0,0,0,0.25)')}>
-                  <rect x={b.left - px} y={cy - h / 2} width={b.w + 2 * px} height={h} rx={rx} fill={e.fill ?? '#141414'} />
+                  <rect data-caption-box="" {...captionBox(st,b.left-px,cy-h/2,b.w+2*px,h)} rx={rx} fill={e.fill ?? '#141414'}
+                    opacity={captionBoxOpacity(clock,i)} stroke={st.studio?.boxBorder} strokeWidth={L.fs*.035}/>
                 </Xf>
                 <Word box={b} fill={colorMix(p, st.dimColor!, e.color ?? '#F6F6F4')} />
               </g>

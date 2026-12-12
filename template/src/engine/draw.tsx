@@ -151,7 +151,8 @@ export const Container: React.FC<{
   opacity?: number;
   scale?: number;
   uid?: string;
-}> = ({kind, mode, box, f, radius, fill = 'rgba(255,255,255,0.2)', highlight, shadow, opacity = 1, scale = 1, uid = 'ct'}) => {
+  border?: string;
+}> = ({kind, mode, box, f, radius, fill = 'rgba(255,255,255,0.2)', highlight, shadow, opacity = 1, scale = 1, uid = 'ct', border}) => {
   const r = radius ?? radiusFor(kind, box.h, f);
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
@@ -170,7 +171,7 @@ export const Container: React.FC<{
           <stop offset="0.45" stopColor={highlight ?? '#fff'} stopOpacity="0" />
         </linearGradient>
       </defs>
-      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={r} fill={fill} />
+      <rect data-caption-box="" x={box.x} y={box.y} width={box.w} height={box.h} rx={r} fill={fill} stroke={border} strokeWidth={px(f,2)} />
       {highlight ? <rect x={box.x + 0.5} y={box.y + 0.5} width={box.w - 1} height={box.h - 1} rx={r} fill="none" stroke={`url(#${uid}-hl)`} strokeWidth={Math.max(1, px(f, 1.2))} /> : null}
     </Xf>
   );

@@ -1,4 +1,6 @@
-import React from 'react';
+import React, {useContext, useId} from 'react';
+import {captionBox} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {Word, baseFontSize, emphasisOf, Xf, blurCss, clamp01, colorMix, dropShadow, easeOut, easeOutBack, f30, joinFilters, mix, px} from '../engine';
 import type {PageProps, StyleDef} from '../engine';
 
@@ -7,6 +9,8 @@ import type {PageProps, StyleDef} from '../engine';
 // Block colour: `container.fill`. Alignment of the stack: `container.align` (right | center | left).
 
 const Page: React.FC<PageProps> = ({st, f, page, L, ws, left, pageIndex}) => {
+  const clock = useContext(WordClockContext);
+  const uid = useId().replace(/[^a-z\d-]/gi,'');
   const a = st.anim;
   const c = st.container!;
   const padX = c.padX * L.fs;
@@ -33,8 +37,9 @@ const Page: React.FC<PageProps> = ({st, f, page, L, ws, left, pageIndex}) => {
         const fill = ec.fill && ln.idx.some((i) => page.words[i].emphasis) ? ec.fill : c.fill;
         const top = colorMix(0.2, fill, '#ffffff');
         const bottom = colorMix(0.18, fill, '#000000');
-        const id = `bl-${pageIndex}-${k}`;
+        const id = `bl-${uid}-${pageIndex}-${k}`;
         const by = ln.y - h / 2;
+        const box = captionBox(st,bx,by,bw,h);
         return (
           <Xf
             key={k}
@@ -54,8 +59,10 @@ const Page: React.FC<PageProps> = ({st, f, page, L, ws, left, pageIndex}) => {
                 <stop offset="1" stopColor="rgba(0,0,0,0.18)" />
               </linearGradient>
             </defs>
-            <rect x={bx} y={by} width={bw} height={h} rx={r} fill={`url(#${id})`} />
-            <rect x={bx + 0.5} y={by + 0.5} width={bw - 1} height={h - 1} rx={r} fill="none" stroke={`url(#${id}-e)`} strokeWidth={Math.max(1, px(f, 1.3))} />
+            <g opacity={captionBoxOpacity(clock,ln.idx[0])}>
+              <rect data-caption-box="" {...box} rx={r} fill={`url(#${id})`} />
+              <rect {...box} rx={r} fill="none" stroke={st.studio?.boxBorder ?? `url(#${id}-e)`} strokeWidth={Math.max(1, px(f, 1.3))} />
+            </g>
             <g filter={dropShadow(f, 0, 1.4, 2, 'rgba(110,40,0,0.35)')}>
               {ln.idx.map((i) => (
                 <Word key={i} box={{...L.words[i], left: L.words[i].left + shift, cx: L.words[i].cx + shift}} fill={st.color} />

@@ -25,6 +25,7 @@ import { referenceDesignSchema } from '../shared/reference-design.mjs'
 import { cachedRead } from './read-cache.mjs'
 import { usesVideoMatte } from '../shared/video-backdrops.mjs'
 import { promptPlanSchema } from '../shared/prompt-edits.mjs'
+import { serveBuiltinAsset } from './builtin-assets.mjs'
 
 const app = express()
 app.disable('x-powered-by')
@@ -103,10 +104,11 @@ const requireJob = async (req, project) => {
 }
 app.use((req, res, next) => {
   req.headers['x-caption-client-ip'] = req.ip
-  res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" })
+  const assetSource = 'https://*.r2.cloudflarestorage.com'
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: ${assetSource}; media-src 'self' blob: ${assetSource}; font-src 'self' ${assetSource}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'` })
   if (['/billing','/billing.html','/dashboard','/dashboard/'].includes(req.path)) {
-    res.set('Content-Security-Policy',res.get('Content-Security-Policy')+"; script-src 'self' https://checkout.razorpay.com; frame-src https://*.razorpay.com; connect-src 'self' https://*.razorpay.com")
-  }
+    res.set('Content-Security-Policy',res.get('Content-Security-Policy')+`; script-src 'self' https://checkout.razorpay.com; frame-src https://*.razorpay.com; connect-src 'self' https://*.razorpay.com ${assetSource}`)
+  } else res.set('Content-Security-Policy',res.get('Content-Security-Policy')+`; connect-src 'self' ${assetSource}`)
   next()
 })
 app.get('/api/auth/error', (req, res, next) => {
@@ -499,6 +501,7 @@ app.get('/api/projects/:id/jobs/:job/download', async (req, res) => {
   await serve(req, res, job.result.key)
 })
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.' }))
+app.use(serveBuiltinAsset)
 app.use(express.static(path.join(root, 'dist')))
 app.get(['/studio', projectPagePattern], (req, res) => res.sendFile(path.join(root, 'dist', 'studio.html')))
 app.get('/projects', (req, res) => res.sendFile(path.join(root, 'dist', 'projects.html')))

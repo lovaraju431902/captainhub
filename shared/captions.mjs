@@ -34,6 +34,9 @@ export const styleSchema = z.object({
   transition: z.enum(['fade', 'rise', 'zoom']).optional(),
   motion: z.enum(['pulse', 'float']).optional(),
   background: z.enum(['none', 'solid']).optional(),
+  boxWidth: z.number().int().min(50).max(250).optional(),
+  boxHeight: z.number().int().min(50).max(250).optional(),
+  boxBorder: color.optional(),
   effect: z.enum(['outline', 'glow']).optional(),
   hidden: z.boolean().optional(),
   referenceDesign:referenceDesignSchema.optional(),
@@ -66,7 +69,8 @@ export const timelineMediaSchema = z.discriminatedUnion('kind',[
   timelineAsset.extend({kind:z.literal('music'),volume:percent,muted:z.boolean().optional()}),
 ]).refine(clip=>clip.end>clip.start && (clip.kind!=='video' || clip.backdropMode || clip.end-clip.start<=3000),'Invalid timeline clip')
 const captionAppearance = styleSchema.pick({color:true,highlight:true,backdrop:true,box:true,font:true,bold:true,outline:true,
-  scale:true,caseMode:true,lines:true,hidden:true,useUploadedFont:true,uploadedFontId:true,lineTypography:true}).partial().extend({
+  scale:true,caseMode:true,lines:true,hidden:true,useUploadedFont:true,uploadedFontId:true,lineTypography:true,
+  boxWidth:true,boxHeight:true,boxBorder:true}).partial().extend({
   lines:styleSchema.shape.lines.nullable(),
   font:styleSchema.shape.font.nullable().optional(),
   uploadedFontId:styleSchema.shape.uploadedFontId.nullable(),
@@ -112,6 +116,7 @@ export const documentSchema = z.object({
       fontId:z.string().uuid().optional(),
       widthScale:z.number().int().min(25).max(300).optional(),heightScale:z.number().int().min(25).max(300).optional(),
       textBackground:z.enum(textBackgrounds.map(item=>item.id)).optional(),
+      template:z.enum(presetIds).optional(),
       imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),
       in:z.enum(entrances.map(([id])=>id)),out:z.enum(exits.map(([id])=>id)),
     }).refine(item=>item.end>item.start && (item.kind==='image' ? Boolean(item.image) : Boolean(item.text)),'Invalid overlay')).max(24)

@@ -17,8 +17,8 @@ export type CaptionsFile = {
   sequence?: {startMs:number;endMs:number;section:number}[];
   sections?: {style:Style; captions:CaptionsFile}[];
   canvas?: {background?: string; color?: string; backgroundImage?: {data:string}; backgrounds?: {start:number;end:number;background?:string;image?:{data:string};color?:string}[]; overlay?: {data:string; x:number; y:number; size:number};
-    overlays?: {kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;fontId?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
-      widthScale?:number;heightScale?:number;textBackground?:string;imageEffect?:string}[]};
+    overlays?: {id?:string; kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;fontId?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
+      widthScale?:number;heightScale?:number;textBackground?:string;imageEffect?:string;template?:string}[]};
   uploadedOverlayFont?: {id:string;data:string};
   uploadedOverlayFonts?: {id:string;data:string}[];
   shots?: CShot[];
@@ -55,7 +55,7 @@ export type Style = {
   lineHeight?: number;
   letterSpacing?: number;
   color: string;
-  studio?: {outline?: boolean; backdrop?: string; transition?: 'fade' | 'rise' | 'zoom'; motion?: 'pulse' | 'float'; effect?: 'outline' | 'glow'; lines?: number; scale?: number; lineTypography?: (LineTypography | null)[]};
+  studio?: {outline?: boolean; backdrop?: string; frameTint?: string; boxWidth?: number; boxHeight?: number; boxBorder?: string; transition?: 'fade' | 'rise' | 'zoom'; motion?: 'pulse' | 'float'; effect?: 'outline' | 'glow'; lines?: number; scale?: number; lineTypography?: (LineTypography | null)[]};
   reference?: {
     focus: number; rows: ReferenceRow[]; frame?: boolean; regional?: boolean; build?: boolean; karaoke?: boolean;
     hook?: boolean; hookFrame?: 'marketing' | 'formula'; cards?: boolean; list?: boolean; roof?: boolean; measureRows?: boolean;

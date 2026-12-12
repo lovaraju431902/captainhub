@@ -2,6 +2,7 @@ import {staticFile} from 'remotion';
 import type {CaptionsFile, FontSpec, Style} from './types';
 import {overlayFontFor} from '../../../shared/canvas-backgrounds.mjs';
 import {teluguFontFiles} from '../../../shared/fonts.mjs';
+import {styledOverlaySections} from '../../../shared/styled-overlays.mjs';
 
 const loaded = new Map<string, Promise<void>>();
 
@@ -85,7 +86,9 @@ export function loadCaptionFonts(style:Style,captions:CaptionsFile,fontUrl = sta
   const data = [captions,...sections.map(section=>section.captions)];
   const overlays = captions.canvas?.overlays ?? [];
   const text = [...data.flatMap(item=>[...item.pages.flatMap(page=>page.words.map(word=>word.text)),...(item.big??[]).map(word=>word.text)]),...overlays.map(item=>item.text??'')].join(' ');
-  return loadFonts([style,...sections.map(section=>section.style),...overlays.map(item=>overlayFontFor(item,{uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts}))],text,fontUrl);
+  return loadFonts([style,...sections.map(section=>section.style),
+    ...styledOverlaySections(overlays,captions.video).map(({composition})=>composition.style),
+    ...overlays.filter(item=>!item.template).map(item=>overlayFontFor(item,{uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts}))],text,fontUrl);
 }
 
 export async function loadFonts(style: unknown, text = '', fontUrl = staticFile) {

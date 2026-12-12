@@ -1,4 +1,6 @@
-import React from 'react';
+import React, {useContext} from 'react';
+import {captionBox} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {Word, activeSegment, applyCase, baseFontSize, capHeight, emphasisOf, fitRun, placeBox, segmentsOf} from '../engine';
 import type {PageProps, StyleDef} from '../engine';
 
@@ -9,6 +11,7 @@ import type {PageProps, StyleDef} from '../engine';
 const TILT = [-3, 2.5, -1.5, 4, -2, 3, -0.5, 1.5, -2.5, 3.5];
 
 const Page: React.FC<PageProps> = ({st, f, page, pageIndex, t, frame}) => {
+  const clock = useContext(WordClockContext);
   const c = st.container!;
   const e = emphasisOf(st);
   const segs = segmentsOf(page);
@@ -27,9 +30,10 @@ const Page: React.FC<PageProps> = ({st, f, page, pageIndex, t, frame}) => {
   const ang = TILT[(pageIndex * 3 + k) % TILT.length];
   return (
     <g transform={`translate(${cx} ${cy}) rotate(${ang})`}>
-      <rect x={-lw / 2} y={-lh / 2} width={lw} height={lh} fill={c.fill} />
+      <rect data-caption-box="" {...captionBox(st,-lw/2,-lh/2,lw,lh)} fill={c.fill}
+        opacity={captionBoxOpacity(clock,seg.idx[0])} stroke={st.studio?.boxBorder} strokeWidth={fs*.036} />
       {run.boxes.map((b, j) => (
-        <Word key={j} box={placeBox(b, -run.w / 2, cap / 2)} fill={seg.hot ? e.color ?? st.color : st.color} />
+        <Word key={j} box={{...placeBox(b, -run.w / 2, cap / 2),i:seg.idx[j]}} fill={seg.hot ? e.color ?? st.color : st.color} />
       ))}
     </g>
   );

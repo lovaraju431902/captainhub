@@ -3,11 +3,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#11141b">
+    <meta name="theme-color" content="#f9f8fc">
     <meta name="description" content="Generate, edit and translate subtitles in Caption Studio.">
     <title>Caption Studio — Subtitle editor</title>
   </head>
-  <body class="editor-shell">
+  <body>
     <header class="topbar">
       <a class="brand" href="/" aria-label="CaptainHub home"><span class="brand-icon" data-icon="captions"></span><span>captain<span class="brand-accent">hub.</span></span></a>
       <span class="divider"></span>
@@ -15,6 +15,7 @@
       <div class="title-line"><h1 id="project-name"></h1><button class="icon rename" id="rename" aria-label="Rename project"><span data-icon="pencil"></span></button></div>
       <div class="header-actions">
         <a class="button secondary" href="/dashboard">Dashboard</a>
+        <button id="toggle-prompt-panel" class="button secondary" type="button" aria-controls="prompt-panel" aria-expanded="false"><span data-icon="sparkles"></span> Edit with a prompt</button>
         <span id="save-state" class="save-state"></span>
         <button class="button quiet" id="your-exports" aria-label="Your exports" title="Your exports"><span data-icon="film"></span><span>Your exports</span></button>
         <button class="button primary" id="export"><span data-icon="download"></span> Export</button>
@@ -88,10 +89,12 @@
               <div id="layout-decor" class="layout-decor" aria-hidden="true" hidden></div>
               <div id="timeline-media-preview" class="timeline-media-preview"></div>
               <svg id="canvas-artwork" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
+              <div id="styled-overlay-preview" class="styled-overlay-preview" aria-hidden="true"></div>
               <div id="animated-layer" class="animated-layer" tabindex="0" aria-label="Animated caption placement. Drag the text or use arrow keys." hidden></div>
               <div id="empty-frame" class="empty-frame"><span data-icon="upload"></span><button class="button secondary" id="upload">Upload video</button><small>MP4, MOV or WebM · Up to 150 MB</small></div>
               <div class="overlay" id="overlay" tabindex="0" aria-label="Caption placement. Drag or use arrow keys."></div>
               <div id="overlay-placement" class="overlay-placement" aria-label="Overlay placement" hidden></div>
+              <button id="caption-box-handle" class="caption-box-handle" type="button" title="Resize caption box" aria-label="Resize caption box. Use arrow keys for width and height." hidden></button>
             </div>
           </div>
           <div id="foreground-status" class="foreground-status" hidden><span id="foreground-message" role="status"></span> <button id="foreground-retry" type="button" class="link-button" hidden>Run detection</button></div>
@@ -106,8 +109,6 @@
           </div>
         </section>
 
-        <aside id="prompt-panel" class="prompt-panel" aria-label="Prompt editor"></aside>
-
         <section class="panel timeline" aria-label="Caption timeline">
           <div class="timeline-heading">
             <div class="panel-identity"><span class="panel-icon" data-icon="audio-lines"></span><h2>Timeline</h2></div>
@@ -117,42 +118,29 @@
             </div>
           </div>
           <div class="timeline-body">
-            <div class="timeline-labels">
-              <span data-lane="time">Time</span>
-              <button data-lane="captions" data-timeline-group="captions" type="button" aria-expanded="false" aria-controls="timeline-words">Captions</button>
-              <span data-lane="words" data-group-detail="captions" hidden>Words</span>
-              <button data-lane="overlays" data-timeline-group="graphics" type="button" aria-expanded="false" aria-controls="timeline-effects timeline-backgrounds timeline-thumbnail">Graphics</button>
-              <span data-lane="effects" data-group-detail="graphics" hidden>Effects</span>
-              <span data-lane="backgrounds" data-group-detail="graphics" hidden>Backgrounds</span>
-              <span data-lane="thumbnail" data-group-detail="graphics" hidden>Thumbnail</span>
-              <button data-lane="video" data-timeline-group="video" type="button" aria-expanded="false" aria-controls="timeline-source">Video</button>
-              <span data-lane="source" data-group-detail="video" hidden>Original</span>
-              <button data-lane="waveform" data-timeline-group="audio" type="button" aria-expanded="false" aria-controls="timeline-sound-effects timeline-music">Audio</button>
-              <span data-lane="sound" data-group-detail="audio" hidden>Sound FX</span>
-              <span data-lane="music" data-group-detail="audio" hidden>Music</span>
-            </div>
+            <div class="timeline-labels" aria-hidden="true"><span>Time</span><span>Words</span><span>Captions</span><span>Audio</span><span>Effects</span><span>Overlays</span><span>Sound FX</span><span>Thumbnail</span><span>Backgrounds</span><span>Clips</span><span>Music</span></div>
             <div id="timeline-scroll" class="timeline-scroll">
               <div id="timeline-track" class="timeline-track">
                 <div class="timeline-scale" id="timeline-scale"></div>
                 <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Video position">
+                <div class="timeline-lane" id="timeline-words"></div>
                 <div class="timeline-lane" id="timeline-cues"></div>
-                <div class="timeline-lane" id="timeline-words" data-group-detail="captions" hidden></div>
-                <span class="timeline-marker" id="timeline-marker"></span>
-                <div class="timeline-lane" id="timeline-overlays" aria-label="Overlay clips"></div>
-                <div class="timeline-lane" id="timeline-effects" data-group-detail="graphics" aria-label="Video effect clips" hidden></div>
-                <div class="timeline-lane" id="timeline-backgrounds" data-group-detail="graphics" aria-label="Background clips" hidden></div>
-                <div class="timeline-lane" id="timeline-thumbnail" data-group-detail="graphics" aria-label="End thumbnail clip" hidden></div>
-                <div class="timeline-lane" id="timeline-video-clips" aria-label="Inserted video clips"></div>
-                <div class="timeline-lane" id="timeline-source" data-group-detail="video" aria-label="Original video" hidden></div>
                 <div class="timeline-lane wave-lane"><svg id="waveform" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true"><path id="waveform-path"></path></svg></div>
-                <div class="timeline-lane" id="timeline-sound-effects" data-group-detail="audio" aria-label="Sound effect clips" hidden></div>
-                <div class="timeline-lane" id="timeline-music" data-group-detail="audio" aria-label="Background music clips" hidden></div>
+                <span class="timeline-marker" id="timeline-marker"></span>
+                <div class="timeline-lane" id="timeline-effects" aria-label="Video effect clips"></div>
+                <div class="timeline-lane" id="timeline-overlays" aria-label="Overlay clips"></div>
+                <div class="timeline-lane" id="timeline-sound-effects" aria-label="Sound effect clips"></div>
+                <div class="timeline-lane" id="timeline-thumbnail" aria-label="End thumbnail clip"></div>
+                <div class="timeline-lane" id="timeline-backgrounds" aria-label="Background clips"></div>
+                <div class="timeline-lane" id="timeline-video-clips" aria-label="Inserted video clips"></div>
+                <div class="timeline-lane" id="timeline-music" aria-label="Background music clips"></div>
               </div>
             </div>
           </div>
         </section>
       </section>
     </main>
+    <aside id="prompt-panel" class="prompt-dock" aria-label="Prompt editor" hidden></aside>
     <input type="file" id="file" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden>
     <input type="file" id="srt-file" accept=".srt,.txt,text/plain" hidden>
     <dialog id="dialog" aria-labelledby="dialog-title"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>

@@ -8,6 +8,18 @@ type WordClock = {prefs: CueTransitions; frame: number; fps: number; timing: Pag
 export const WordClockContext = createContext<WordClock | null>(null);
 const shaped = (prefs: CueTransitions) => prefs.in === 'arc' || prefs.in === 'wave';
 
+export function captionBoxOpacity(clock: WordClock | null, index: number) {
+  if (!clock || (!clock.prefs.word && !clock.prefs.wordEffect)) return 1;
+  const word = clock.cue.words[index];
+  const start = clock.timing.wordS[index];
+  if (!word || start === undefined) return 1;
+  const elapsed = clock.prefs.wordEffect ? clock.frame * 1000 / clock.fps - word.startMs :
+    (clock.frame - start) * 1000 / clock.fps;
+  if (elapsed < 0) return 0;
+  if (clock.reducedMotion) return 1;
+  return 1 - (1 - Math.min(1,(elapsed + 1000 / clock.fps) / 135)) ** 3;
+}
+
 export function layerMotion(pose: Pose, size: number, rtl = false, steps = 0): React.CSSProperties | undefined {
   if (pose === identity) return undefined;
   const reveal = steps && !pose.smoothReveal ? Math.ceil(steps * pose.reveal) / steps : pose.reveal;

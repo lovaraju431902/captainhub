@@ -1,6 +1,6 @@
-@font-face {font-family:Outfit;src:url('../fonts/Outfit-wght.ttf') format('truetype');font-weight:100 900;font-display:swap}
-@font-face {font-family:Instrument;src:url('../fonts/InstrumentSerif-Italic.ttf') format('truetype');font-style:italic;font-display:swap}
-@font-face {font-family:'Gallery Telugu';src:url('../fonts/NotoSansTelugu-wght.ttf') format('truetype');font-weight:100 900;font-display:swap}
+@font-face {font-family:Outfit;src:url('/builtin-fonts/Outfit-wght.ttf') format('truetype');font-weight:100 900;font-display:swap}
+@font-face {font-family:Instrument;src:url('/builtin-fonts/InstrumentSerif-Italic.ttf') format('truetype');font-style:italic;font-display:swap}
+@font-face {font-family:'Gallery Telugu';src:url('/builtin-fonts/NotoSansTelugu-wght.ttf') format('truetype');font-weight:100 900;font-display:swap}
 
 html {scroll-behavior:smooth}
 body {margin:0;background:#faf9f5;color:#211b26;font-family:Outfit,system-ui,sans-serif;font-size:16px}

@@ -20,6 +20,7 @@ function createDemo(id){
   video.loop=true
   video.playsInline=true
   video.preload='none'
+  video.crossOrigin='anonymous'
   video.src='/style-demos/reel-'+id+'.mp4'
   const matte=document.createElement('canvas')
   matte.width=width

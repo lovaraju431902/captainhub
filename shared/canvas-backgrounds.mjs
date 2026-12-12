@@ -151,7 +151,7 @@ function textWidth(line,family,weight,size) {
   return Array.from(line).length*size*.62
 }
 
-export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefined) {
+export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefined, overlayIndex = 0) {
   if (!canvas) return ''
   const parts = []
   const background=backgroundAt(canvas,ms)
@@ -170,7 +170,8 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
     parts.push(`<image href="${image.data}" x="${(image.x-image.size/2)*aspect}" y="${image.y-image.size/2}" width="${image.size*aspect}" height="${image.size}" transform="scale(${1/aspect} 1)" preserveAspectRatio="xMidYMid meet"/>`)
   }
   const escape = value=>value.replace(/[&<>]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[char]))
-  for (const [index,item] of (canvas.overlays ?? []).entries()) {
+  for (const [offset,item] of (canvas.overlays ?? []).entries()) {
+    const index = overlayIndex + offset
     if (ms<item.start || ms>=item.end || ![item.x,item.y,item.size].every(Number.isFinite)) continue
     const pose = cueMotion(item,ms,item.start,item.end,1000)
     const uid = serial+'-overlay-'+index

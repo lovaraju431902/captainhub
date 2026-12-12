@@ -1,16 +1,16 @@
-@font-face{font-family:Inter;src:url('../fonts/Inter-Regular.ttf')}@font-face{font-family:Inter;src:url('../fonts/Inter-SemiBold.ttf');font-weight:600}@font-face{font-family:Inter;src:url('../fonts/Inter-Bold.ttf');font-weight:700}
-@font-face{font-family:Montserrat;src:url('../fonts/Montserrat-Medium.ttf')}@font-face{font-family:Montserrat;src:url('../fonts/Montserrat-Bold.ttf');font-weight:700}
-@font-face{font-family:'Instrument Serif';src:url('../fonts/InstrumentSerif-Regular.ttf')}
-@font-face{font-family:'Studio Telugu';src:url('../fonts/NotoSansTelugu-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Tamil';src:url('../fonts/NotoSansTamil-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Devanagari';src:url('../fonts/NotoSansDevanagari-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Kannada';src:url('../fonts/NotoSansKannada-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Malayalam';src:url('../fonts/NotoSansMalayalam-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Bengali';src:url('../fonts/NotoSansBengali-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Gujarati';src:url('../fonts/NotoSansGujarati-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Punjabi';src:url('../fonts/NotoSansGurmukhi-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Odia';src:url('../fonts/NotoSansOriya-wght.ttf');font-weight:100 900}
-@font-face{font-family:'Studio Urdu';src:url('../fonts/NotoNastaliqUrdu-wght.ttf');font-weight:100 900}
+@font-face{font-family:Inter;src:url('/builtin-fonts/Inter-Regular.ttf')}@font-face{font-family:Inter;src:url('/builtin-fonts/Inter-SemiBold.ttf');font-weight:600}@font-face{font-family:Inter;src:url('/builtin-fonts/Inter-Bold.ttf');font-weight:700}
+@font-face{font-family:Montserrat;src:url('/builtin-fonts/Montserrat-Medium.ttf')}@font-face{font-family:Montserrat;src:url('/builtin-fonts/Montserrat-Bold.ttf');font-weight:700}
+@font-face{font-family:'Instrument Serif';src:url('/builtin-fonts/InstrumentSerif-Regular.ttf')}
+@font-face{font-family:'Studio Telugu';src:url('/builtin-fonts/NotoSansTelugu-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Tamil';src:url('/builtin-fonts/NotoSansTamil-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Devanagari';src:url('/builtin-fonts/NotoSansDevanagari-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Kannada';src:url('/builtin-fonts/NotoSansKannada-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Malayalam';src:url('/builtin-fonts/NotoSansMalayalam-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Bengali';src:url('/builtin-fonts/NotoSansBengali-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Gujarati';src:url('/builtin-fonts/NotoSansGujarati-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Punjabi';src:url('/builtin-fonts/NotoSansGurmukhi-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Odia';src:url('/builtin-fonts/NotoSansOriya-wght.ttf');font-weight:100 900}
+@font-face{font-family:'Studio Urdu';src:url('/builtin-fonts/NotoNastaliqUrdu-wght.ttf');font-weight:100 900}
 :root{
   color-scheme:light;
   font-family:Inter,system-ui,sans-serif;

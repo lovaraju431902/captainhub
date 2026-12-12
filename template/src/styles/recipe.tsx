@@ -1,4 +1,6 @@
-import React from 'react';
+import React, {useContext, useId} from 'react';
+import {boxFill, captionBox, resizeCaptionBox} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {
   Container,
   FeatherMask,
@@ -146,6 +148,8 @@ function exitFx(x: R['exit'], left: number, f: Frame, fs: number): Fx {
 }
 
 const Page: React.FC<PageProps> = ({st, f, page, pageIndex, L, t, frame, since, left, ws, mode}) => {
+  const clock = useContext(WordClockContext);
+  const uid = useId().replace(/[^a-z\d-]/gi,'');
   const r = recipeOf(st);
   const pl = plateOf(r);
   const fs = L.fs;
@@ -161,23 +165,25 @@ const Page: React.FC<PageProps> = ({st, f, page, pageIndex, L, t, frame, since, 
     return frame - ws[first].startF;
   };
   if (pl && pl.kind === 'page') {
-    const box = blockBox(L, pl.padX * fs, pl.padY * fs);
+    const box = resizeCaptionBox(st,blockBox(L, pl.padX * fs, pl.padY * fs));
     const e = r.unit === 'page' ? enterFx(r.enter, since, f, fs) : {...IDENT, opacity: pageIn};
     plates.push(
       <Xf key="pp" ox={L.cx} oy={L.cy} scale={e.scale * ex.scale} dx={e.dx} dy={e.dy + ex.dy} opacity={Math.min(1, e.opacity) * pageOp}>
-        <Container kind="chip" mode={mode} box={box} f={f} radius={Math.min(pl.radius * fs, box.h / 2)} fill={pl.color} uid={`rp${pageIndex}`} />
+        <Container kind="chip" mode={mode} box={box} f={f} radius={Math.min(pl.radius * fs, box.h / 2)} fill={pl.color}
+          opacity={captionBoxOpacity(clock,0)} border={st.studio?.boxBorder} uid={`rp${uid}-${pageIndex}`} />
       </Xf>,
     );
   }
   if (pl && pl.kind === 'line') {
     L.lines.forEach((ln, li) => {
       const h = L.lineH + 2 * pl.padY * fs;
-      const box = {x: ln.left - pl.padX * fs, y: ln.y - h / 2, w: ln.w + 2 * pl.padX * fs, h};
+      const box = resizeCaptionBox(st,{x: ln.left - pl.padX * fs, y: ln.y - h / 2, w: ln.w + 2 * pl.padX * fs, h});
       const c = r.unit === 'page' || r.upcoming.opacity > 0.01 ? since : lineClock(li);
       const op = clamp01((c + 1) / (f30(3, f.fps) + 1));
       plates.push(
         <Xf key={`lp${li}`} ox={L.cx} oy={L.cy} scale={ex.scale} dy={ex.dy} opacity={op * pageOp}>
-          <Container kind="chip" mode={mode} box={box} f={f} radius={Math.min(pl.radius * fs, box.h / 2)} fill={pl.color} uid={`rl${pageIndex}-${li}`} />
+          <Container kind="chip" mode={mode} box={box} f={f} radius={Math.min(pl.radius * fs, box.h / 2)} fill={pl.color}
+            opacity={captionBoxOpacity(clock,ln.idx[0])} border={st.studio?.boxBorder} uid={`rl${uid}-${pageIndex}-${li}`} />
         </Xf>,
       );
     });
@@ -274,8 +280,10 @@ const Page: React.FC<PageProps> = ({st, f, page, pageIndex, L, t, frame, since, 
       const h = L.capH + 2 * p.padY * b.fs;
       const x = b.left - p.padX * b.fs;
       wordPlates.push(
-        <Xf key={key} ox={b.cx} oy={cy} scale={fx.scale * stateScale} dx={fx.dx + lineShift(b)} dy={fx.dy} opacity={clamp01(k) * clamp01(fx.opacity) * pageOp}>
-          <rect x={x} y={cy - h / 2} width={b.w + 2 * p.padX * b.fs} height={h} rx={Math.min(p.radius * b.fs, h / 2)} fill={p.color} />
+        <Xf key={key} ox={b.cx} oy={cy} scale={fx.scale * stateScale} dx={fx.dx + lineShift(b)} dy={fx.dy}
+          opacity={clamp01(k) * clamp01(fx.opacity) * pageOp * captionBoxOpacity(clock,i)}>
+          <rect data-caption-box="" {...captionBox(st,x,cy-h/2,b.w+2*p.padX*b.fs,h)} rx={Math.min(p.radius*b.fs,h/2)}
+            fill={boxFill(st,p.color)} stroke={st.studio?.boxBorder} strokeWidth={b.fs*.034} />
         </Xf>,
       );
     };

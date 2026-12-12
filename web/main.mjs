@@ -32,6 +32,7 @@ import { audioControl, paintAudioControl } from './audio-controls.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { jobCredits } from '../shared/billing.mjs'
 import { backdropAt } from '../shared/video-backdrops.mjs'
+import { isStyledOverlay } from '../shared/styled-overlays.mjs'
 import { mixOptions, mixProject } from './custom-mix.mjs'
 import { applyPromptEdits, planLocalPrompt, promptPlanSchema } from '../shared/prompt-edits.mjs'
 
@@ -41,7 +42,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const icon = name => icons[name] || ''
 document.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon) })
 const state = {
-  user: null, project: null, trackId: 'original', cueId: null, view: 'library', filter: 'all', perCaption: false, zoom: 1,
+  user: null, project: null, trackId: 'original', cueId: null, view: 'templates', filter: 'all', perCaption: false, zoom: 1,
   revision: 0, dirty: false, saving: null, saveTimer: null, playingMs: 0,
   job: null, exportSubmitting: false, uploading: false, toastTimer: null,
 }
@@ -56,6 +57,7 @@ let behindPreview
 let animatedPreview
 let animatedPromise
 let animationInput
+let overlayAnimation, overlayAnimationInput, overlayAnimationPromise
 let committedAnimation
 let animationFrame
 let transitionPreview
@@ -84,7 +86,7 @@ const backgrounds = setupBackgroundPanel({panel:$('inspector-content'),frame,lan
   repaint:()=>{paintPlayback();advanceAnimation()},locked,notice,escape:esc})
 const overlays = setupTimedOverlays({panel:$('inspector-content'),lane:$('timeline-overlays'),frame,video,project:()=>state.project,
   time:()=>state.playingMs,duration,change,seek,locked,notice,icon,escape:esc,
-  repaint:()=>{paintPlayback();advanceAnimation()},refreshArtwork:()=>{backgrounds.invalidate();paintPlayback()},isOpen:()=>state.view==='overlays',
+  repaint:()=>{paintPlayback();advanceAnimation()},refreshArtwork:()=>{overlayAnimationInput=undefined;backgrounds.invalidate();paintPlayback()},isOpen:()=>state.view==='overlays',
   openPanel:()=>{state.view='overlays';renderInspector()}})
 const railToggle = $('toggle-tools')
 function updateRail(collapsed) {
@@ -170,6 +172,7 @@ function change({audioOnly=false, immediate=false}={}) {
   state.editVersion=(state.editVersion??0)+1
   if (!audioOnly) {
     animationInput = undefined
+    overlayAnimationInput = undefined
     captionSounds.invalidate()
     updateGenerationButton()
   }
@@ -275,8 +278,6 @@ function renderCues() {
   $('seek').max = total
   const tickCount = 6 * state.zoom
   $('timeline-track').style.width = state.zoom * 100 + '%'
-  $('timeline-track').style.setProperty('--source-duration',Math.min(100,(state.project.durationMs??0)*100/total)+'%')
-  $('timeline-source').textContent=state.project.hasMedia?state.project.title:''
   $('timeline-track').style.setProperty('--timeline-grid-step',100/tickCount+'%')
   $('zoom-level').value = state.zoom + '×'
   $('zoom-out').disabled = state.zoom <= 1
@@ -395,6 +396,7 @@ function paintPlayback() {
     effects.paint(ms)
     backgrounds.paint(ms)
     timelineMedia.paint(ms)
+    paintStyledOverlays(ms)
     overlays.paint()
     captionSounds.tick(ms)
   }
@@ -409,6 +411,34 @@ function paintPlayback() {
     if (position < rail.scrollLeft || position > rail.scrollLeft + rail.clientWidth - 14) rail.scrollLeft = position - 20
   }
   if (!state.originalPreview) paintCaption(total)
+}
+function paintStyledOverlays(ms) {
+  const {document,width,height} = state.project
+  const items = document.canvas?.overlays
+  if (!items?.some(isStyledOverlay)) {
+    overlayAnimationInput = undefined
+    overlayAnimation?.update(null,ms)
+    return
+  }
+  if (!overlayAnimation) {
+    overlayAnimationPromise ??= import('./animated-preview.tsx').then(({mountAnimatedPreview})=>{
+      overlayAnimation = mountAnimatedPreview($('styled-overlay-preview'),
+        error=>notice('The text overlay could not be previewed. '+error.message),undefined,()=>overlays.paint())
+      paintPlayback()
+    }).catch(error=>{
+      overlayAnimationPromise = undefined
+      notice('The text overlay preview could not load. '+error.message)
+    })
+    return
+  }
+  if (overlayAnimationInput?.items !== items) {
+    const input = compositionFor([],defaultStyle,{width,height,fps:captionRenderFps,durationMs:duration()})
+    input.captions.canvas = {overlays:[...items]}
+    input.captions.uploadedOverlayFont = document.style.uploadedFont
+    input.captions.uploadedOverlayFonts = document.style.uploadedFonts
+    overlayAnimationInput = {items,input}
+  }
+  overlayAnimation.update(overlayAnimationInput.input,ms)
 }
 function captionLayers(cues, total) {
   const { document: { style }, width, height } = state.project
@@ -452,7 +482,7 @@ function paintCaption(total = duration()) {
         }, animation => {
           committedAnimation = animation
           paintCaption()
-        })
+        },syncCaptionBoxHandle)
         behindPreview = mountAnimatedPreview(behindLayer, error => notice('The behind-object preview could not load. ' + error.message))
         paintCaption()
       }).catch(() => {
@@ -467,6 +497,7 @@ function paintCaption(total = duration()) {
   const showAnimation = Boolean(active && animated && !style.hidden && committedAnimation &&
     (committedAnimation === input || (committedAnimation.style.name === input?.style.name && committedAnimation.layer === input?.layer)))
   animatedLayer.hidden = !showAnimation
+  syncCaptionBoxHandle()
   behindLayer.hidden = !showAnimation || !showBehind || !depth
   behindPreview?.update(behind ?? null, captionMs)
   overlay.hidden = !active || depth || Boolean(style.hidden) || showAnimation
@@ -485,6 +516,67 @@ function paintCaption(total = duration()) {
   overlay.innerHTML = words.map((word, index) => (index === 0 ? '' : word.line === words[index - 1].line ? ' ' : '<br>') +
     '<span dir="auto" style="color:' + (word.color || (word.emphasis ? style.highlight : style.color)) + '">' + esc(style.caseMode ? word.text : captionCase(word.text, style)) + '</span>').join('')
 }
+function syncCaptionBoxHandle() {
+  const handle = $('caption-box-handle')
+  if (boxDrag) return
+  const cue = selected()
+  const allowed = cue && state.view==='text' && !state.originalPreview && video.paused &&
+    !locked() && !animatedLayer.hidden && animatedLayer.dataset.cue===cue.id
+  const box = allowed && animatedLayer.querySelector('[data-caption-box]')
+  const bounds = box?.getBoundingClientRect?.()
+  handle.hidden = !bounds?.width || !bounds.height
+  if (handle.hidden) return
+  const viewport = frame.getBoundingClientRect()
+  handle.style.left = clamp(bounds.right-viewport.left-frame.clientLeft,6,frame.clientWidth-6)+'px'
+  handle.style.top = clamp(bounds.bottom-viewport.top-frame.clientTop,6,frame.clientHeight-6)+'px'
+}
+let boxDrag
+const boxHandle = $('caption-box-handle')
+new ResizeObserver(syncCaptionBoxHandle).observe(frame)
+boxHandle.addEventListener('pointerdown',event=>{
+  const cue = selected()
+  const bounds = animatedLayer.querySelector('[data-caption-box]')?.getBoundingClientRect()
+  if (event.button!==0 || !cue || locked() || !bounds?.width || !bounds.height) return
+  const style = captionStyleFor(state.project.document.style,cue)
+  boxDrag = {cue,project:state.project,pointer:event.pointerId,x:event.clientX,y:event.clientY,width:bounds.width,height:bounds.height,
+    boxWidth:style.boxWidth??100,boxHeight:style.boxHeight??100,left:boxHandle.offsetLeft,top:boxHandle.offsetTop}
+  event.preventDefault()
+})
+window.addEventListener('pointermove',event=>{
+  if (event.pointerId!==boxDrag?.pointer || boxDrag.project!==state.project) return
+  const {cue,x,y,width,height,boxWidth,boxHeight,left,top} = boxDrag
+  const nextWidth = clamp(Math.round(boxWidth*(1+2*(event.clientX-x)/width)),50,250)
+  const nextHeight = clamp(Math.round(boxHeight*(1+2*(event.clientY-y)/height)),50,250)
+  setCaptionAppearance(cue,{boxWidth:nextWidth,boxHeight:nextHeight})
+  boxDrag.changed = true
+  animationInput = undefined
+  boxHandle.style.left = clamp(left+width*(nextWidth/boxWidth-1)/2,6,frame.clientWidth-6)+'px'
+  boxHandle.style.top = clamp(top+height*(nextHeight/boxHeight-1)/2,6,frame.clientHeight-6)+'px'
+  paintPlayback()
+})
+function finishBoxResize(event) {
+  if (event.pointerId!==boxDrag?.pointer) return
+  const {project,changed} = boxDrag
+  boxDrag = undefined
+  if (project!==state.project) return
+  if (changed) change()
+  renderInspector()
+  paintPlayback()
+}
+window.addEventListener('pointerup',finishBoxResize)
+window.addEventListener('pointercancel',finishBoxResize)
+boxHandle.addEventListener('keydown',event=>{
+  const axis = {ArrowLeft:['boxWidth',-5],ArrowRight:['boxWidth',5],ArrowUp:['boxHeight',-5],ArrowDown:['boxHeight',5]}[event.key]
+  const cue = selected()
+  if (!axis || !cue || locked()) return
+  event.preventDefault()
+  const [key,step] = axis
+  const value = captionStyleFor(state.project.document.style,cue)[key] ?? 100
+  setCaptionAppearance(cue,{[key]:clamp(value+step,50,250)})
+  change()
+  renderInspector()
+  paintPlayback()
+})
 new ResizeObserver(([entry]) => {
   frame.style.setProperty('--frame-unit', entry.contentRect.height / 100 + 'px')
 }).observe(frame)
@@ -668,15 +760,6 @@ function markTimelineLane(event){
   Array.from(one('.timeline-labels').children).forEach((label,index)=>label.classList.toggle('active-lane',index===active))
 }
 for(const event of ['pointerdown','focusin'])$('timeline-track').addEventListener(event,markTimelineLane)
-function showTimelineGroup(name, expanded){
-  one('[data-timeline-group="'+name+'"]').setAttribute('aria-expanded',String(expanded))
-  for(const item of document.querySelectorAll('[data-group-detail="'+name+'"]'))item.hidden=!expanded
-}
-one('.timeline-labels').onclick=event=>{
-  const button=event.target.closest('[data-timeline-group]')
-  if(button)showTimelineGroup(button.dataset.timelineGroup,button.getAttribute('aria-expanded')!=='true')
-}
-$('timeline-source').onclick=seekTimeline
 const cueLane=$('timeline-cues')
 let cueTrim
 cueLane.addEventListener('pointerdown',event=>{
@@ -1210,10 +1293,13 @@ function renderEditTools(panel, cue, style) {
       esc(cue.template ? styleById.get(cue.template).label : 'Choose for this caption')+'</button></div>' : '',
     '<div class="field"><label for="line-layout">Lines</label><select id="line-layout" data-style="lines">' + lines.map(([value,label]) => '<option value="' + value + '"' +
       ((style.lines || 0) === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>',
-    '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box']].map(([key,label]) =>
-      '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + style[key] + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
+    '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box'],['boxBorder','Border']].map(([key,label]) =>
+      '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + (style[key] ?? '#b3d35c') + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
       palette.map(([name,color]) => '<button type="button" title="' + name + '" aria-label="' + name + ' text color" style="--swatch:' + color + '" data-swatch="' + color + '" aria-pressed="' + (style.color.toLowerCase() === color) + '"></button>').join('') + '</div></div>',
     '<div class="toggles">' + [['bold','Bold'],['outline','Outline'],['box','Box'],['hidden','Hide this caption']].map(([key,label]) => '<label><input type="checkbox" data-style="' + key + '"' + ((key === 'box' ? box : style[key]) ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div>',
+    '<details class="word-edit"><summary>Caption box size</summary><div class="pair">' +
+      [['boxWidth','Box width'],['boxHeight','Box height']].map(([key,label])=>'<label class="field"><span>'+label+
+        '</span><input type="range" min="50" max="250" aria-label="'+label+'" data-style="'+key+'" value="'+(style[key]??100)+'"></label>').join('')+'</div></details>',
     cue ? '<details class="word-edit"><summary>Word highlights, timing &amp; tools</summary><div class="field"><span>Highlight words</span><div class="words">' +
       cue.words.map((word,index) => word.text === '\n' ? '' : '<button type="button" class="word ' + (word.marked ? 'marked' : '') + '" data-word="' + index + '" aria-pressed="' + word.marked + '">' + esc(word.text) + '</button>').join('') +
       '</div></div><div class="field"><label for="word-color-choice">Individual word color</label><div class="pair word-color-row"><select id="word-color-choice">' +
@@ -1229,11 +1315,10 @@ function renderEditTools(panel, cue, style) {
 let fontMenuObserver
 function renderInspector() {
   fontMenuObserver?.disconnect()
+  syncCaptionBoxHandle()
   const cue = selected()
   const style = captionStyleFor(state.project.document.style,state.view === 'text' ? cue : undefined)
   const view = state.view
-  if(view==='effects'||view==='backdrop'||view==='thumbnail')showTimelineGroup('graphics',true)
-  if(view==='sound-effects'||view==='background-music')showTimelineGroup('audio',true)
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
@@ -2232,6 +2317,18 @@ function loadConfig() {
 void loadConfig()
 const promptContexts=new WeakMap()
 let promptUndo
+$('toggle-prompt-panel').onclick=()=>{
+  const panel=$('prompt-panel')
+  panel.hidden=!panel.hidden
+  $('toggle-prompt-panel').setAttribute('aria-expanded',String(!panel.hidden))
+  if(!panel.hidden)$('editor-prompt')?.focus()
+}
+$('prompt-panel').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){
+    $('toggle-prompt-panel').click()
+    $('toggle-prompt-panel').focus()
+  }
+})
 void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEditorPrompt($('prompt-panel'),{
   async plan(prompt){
     if(locked())throw new Error('Wait for the current task to finish.')
@@ -2264,7 +2361,6 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
       state.project.document=doc
       change({immediate:true})
       promptUndo={project:state.project,document:before,version:state.editVersion}
-      if(plan.edits.some(edit=>edit.kind==='effect'||edit.kind==='background'))showTimelineGroup('graphics',true)
       render()
       advanceAnimation()
     }

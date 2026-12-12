@@ -1,19 +1,27 @@
-import React from 'react';
+import React, {useContext} from 'react';
 import {MotionWord, Word, useWordPaint} from '../engine';
 import type {PageProps, WordBox} from '../engine';
+import {captionBox, boxFill} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
+import {recolorTemplatePaint} from '../../../shared/template-colors.mjs';
 
 export const Stops: React.FC<{colors: string[]}> = ({colors}) =>
   <>{colors.map((color,i) => <stop key={i} stopColor={color} offset={i/(colors.length-1)}/>)}</>;
 
-export const ThreeCards: React.FC<{layout: PageProps['L']; frame: PageProps['f']; id: string}> = ({layout:L,frame:f,id}) => {
+export const ThreeCards: React.FC<{layout: PageProps['L']; frame: PageProps['f']; id: string; st:PageProps['st']}> = ({layout:L,frame:f,id,st}) => {
+  const clock = useContext(WordClockContext);
   const margin = f.W*.095;
   const gap = Math.min(L.fs*.36,f.W*.035);
   const width = (f.W - 2*margin - (L.lines.length-1)*gap)/L.lines.length;
   const height = Math.min(width*1.38,f.H*.37);
   const top = L.cy-height/2;
+  const colors = ['#0a080dcc','#120910ee','#4c111bf0'];
+  const palette = st.studio?.frameTint
+    ? recolorTemplatePaint({plateGradient:colors},st.studio.frameTint,'plateGradient').plateGradient ?? colors
+    : colors;
   return <>
     <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-      <Stops colors={['#0a080dcc','#120910ee','#4c111bf0']}/>
+      <Stops colors={palette}/>
     </linearGradient></defs>
     {L.lines.map((line,i) => {
       const left = L.cx - (f.W - 2*margin)/2 + i*(width+gap);
@@ -28,12 +36,16 @@ export const ThreeCards: React.FC<{layout: PageProps['L']; frame: PageProps['f']
         return {words,center:(left+right)/2,width:right-left};
       });
       const scale = Math.min(1,(width*.84)/Math.max(...textRows.map(row=>row.width)),height*.13/L.fs);
-      const corner = Math.min(width*.12,height*.10);
+      const box = captionBox(st,0,0,width,height);
+      const corner = Math.min(box.width*.12,box.height*.10);
+      const border = st.studio?.boxBorder ?? '#fff';
       return <g key={i} transform={`translate(${left} ${top})`}>
-        <rect width={width} height={height} fill={`url(#${id})`} stroke="#fff" strokeWidth={Math.max(1,L.fs*.031)}/>
-        <path d={`M0 0 H${corner} L0 ${corner}Z M${width} ${height} h${-corner} l${corner} ${-corner}Z`} fill="#fff"/>
-        <text x={width/2} y={height*.59} textAnchor="middle" fontFamily='"Inter Bold"' fontWeight={700} fontSize={size*1.42}
+        <g opacity={captionBoxOpacity(clock,line.idx[0])}>
+          <rect data-caption-box="" {...box} fill={`url(#${id})`} stroke={border} strokeWidth={Math.max(1,L.fs*.031)}/>
+          <path transform={`translate(${box.x} ${box.y})`} d={`M0 0 H${corner} L0 ${corner}Z M${box.width} ${box.height} h${-corner} l${corner} ${-corner}Z`} fill={border}/>
+          <text x={width/2} y={height*.59} textAnchor="middle" fontFamily='"Inter Bold"' fontWeight={700} fontSize={size*1.42}
           fill="none" stroke="#fff" strokeWidth={Math.max(.8,L.fs*.03)}>{i+1}</text>
+        </g>
         {textRows.map(({words,center},j) => <g key={j}
           transform={`translate(${width/2} ${height*(textRows.length === 1 ? .81 : .77+j*.10)}) scale(${scale}) translate(${-center} ${-line.baseline})`}>
           {words.map(word => <Word key={word.i} box={word} fill="#fff"/>)}
@@ -43,19 +55,16 @@ export const ThreeCards: React.FC<{layout: PageProps['L']; frame: PageProps['f']
   </>;
 };
 
-export const HookFrame: React.FC<{mode:'marketing'|'formula'; layout:PageProps['L']; id:string}> = ({mode,layout:L,id}) => {
+export const HookFrame: React.FC<{mode:'marketing'|'formula'; layout:PageProps['L']; id:string; st:PageProps['st']}> = ({mode,layout:L,id,st}) => {
   const padding = L.fs*.53;
-  const left = L.left-padding;
-  const top = L.top-padding*.48;
-  const width = L.blockW+padding*2;
-  const height = L.blockH+padding;
+  const {x:left,y:top,width,height} = captionBox(st,L.left-padding,L.top-padding*.48,L.blockW+padding*2,L.blockH+padding);
   const marker = L.fs*.22;
   return <>
     {mode === 'marketing' && <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
       <Stops colors={['#a6ba3f','#3a442a','#101316','#95af3b']}/>
     </linearGradient></defs>}
-    <rect x={left} y={top} width={width} height={height} rx={L.fs*(mode === 'marketing'?.5:.38)}
-      fill="#09080caf" stroke={mode === 'marketing' ? `url(#${id})` : '#414046'} strokeWidth={L.fs*.032}/>
+    <rect data-caption-box="" x={left} y={top} width={width} height={height} rx={L.fs*(mode === 'marketing'?.5:.38)}
+      fill={boxFill(st,'#09080caf')} stroke={st.studio?.boxBorder ?? (mode === 'marketing' ? `url(#${id})` : '#414046')} strokeWidth={L.fs*.032}/>
     {mode === 'formula' && [[L.cx,top],[L.cx,top+height],[left,top+height/2],[left+width,top+height/2]].map(([x,y],i) =>
       <rect key={i} x={x-marker/2} y={y-marker/2} width={marker} height={marker} fill="#ff8a1d"/>)}
   </>;

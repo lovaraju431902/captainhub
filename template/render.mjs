@@ -60,12 +60,27 @@ if (!hasRenderer) {
 }
 
 const {bundle} = await import('@remotion/bundler');
-const bundleRenderer = outDir => bundle({
-  entryPoint: path.join(here, 'src', 'index.ts'),
-  publicDir: fontsDir,
-  outDir,
-  enableCaching: false,
-});
+const bundleRenderer = async outDir => {
+  const destination = await bundle({
+    entryPoint: path.join(here, 'src', 'index.ts'),
+    publicDir: fontsDir,
+    outDir,
+    enableCaching: false,
+  });
+  if (process.platform === 'win32') {
+    // Remotion's static server skips links. Windows cloud folders may bundle fonts as links.
+    const publicDir = path.join(destination,'public');
+    for (const file of fs.readdirSync(publicDir,{withFileTypes:true,recursive:true})) {
+      if (!file.isSymbolicLink()) continue;
+      const target = path.join(file.parentPath,file.name);
+      if (!fs.statSync(target).isFile()) continue;
+      const source = path.join(fontsDir,path.relative(publicDir,target));
+      fs.unlinkSync(target);
+      fs.copyFileSync(source,target);
+    }
+  }
+  return destination;
+};
 if (buildBundle) {
   await bundleRenderer(rp(buildBundle));
   console.log('Caption renderer bundle built.');

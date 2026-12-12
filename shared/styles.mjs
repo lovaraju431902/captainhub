@@ -15,7 +15,7 @@ import glass from '../styles/glass.json' with { type: 'json' }
 import glide from '../styles/glide.json' with { type: 'json' }
 import haiku from '../styles/haiku.json' with { type: 'json' }
 import highlighter from '../styles/highlighter.json' with { type: 'json' }
-import { recolorTemplatePaint } from './template-colors.mjs'
+import { recolorTemplatePaint, tintSolidPaint } from './template-colors.mjs'
 import hype from '../styles/hype.json' with { type: 'json' }
 import impact from '../styles/impact.json' with { type: 'json' }
 import karaoke from '../styles/karaoke.json' with { type: 'json' }
@@ -163,7 +163,12 @@ function rendererStyle(style, video) {
     anim:{type:'studio-reference'},letterSpacing:-.022,lineHeight:1.04,reference} : definitions[style.preset] || plain
   const overrides = new Set(style.preset || reference ? style.overrides : styleFields)
   const result = { ...base, position: { ...base.position, ...nativePosition() },
-    studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100 } }
+    studio: { transition: style.transition, motion: style.motion, effect: style.effect, scale: (style.scale ?? 100) / 100,
+      boxWidth: (style.boxWidth ?? 100) / 100, boxHeight: (style.boxHeight ?? 100) / 100, boxBorder: style.boxBorder } }
+  const referenceBox = base.reference && (base.reference.frame || base.reference.hookFrame || base.reference.list ||
+    base.reference.cards || base.reference.rows.some(row=>row.plate || row.plateGradient))
+  const tintBox = overrides.has('backdrop') || style.background === 'solid'
+  if (tintBox) result.studio.frameTint = style.backdrop
   result.size = captionSize({ ...style, scale: 100 }, video)
   if (overrides.has('uppercase')) result.case = style.uppercase ? 'upper' : 'sentence'
   if (style.caseMode) {
@@ -201,15 +206,16 @@ function rendererStyle(style, video) {
   }
   if (overrides.has('box') || overrides.has('backdrop')) {
     const hideBox=overrides.has('box')&&!style.box
-    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: hideBox ? null : { ...result.recipe.plate, color: style.backdrop } }
-    else if (result.container && !hideBox) result.container = { ...result.container, fill: style.backdrop }
-    else if (style.box && (!lyricStyles.has(base.name) || overrides.has('box'))) result.studio.backdrop = style.backdrop
+    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: hideBox ? null : { ...result.recipe.plate,
+      ...(tintBox ? {color:tintSolidPaint(result.recipe.plate.color,style.backdrop)} : {}) } }
+    else if (result.container && !hideBox && tintBox) result.container = { ...result.container, fill: tintSolidPaint(result.container.fill,style.backdrop) }
+    else if (!referenceBox && !result.container && style.box && (!lyricStyles.has(base.name) || overrides.has('box'))) result.studio.backdrop = style.backdrop
     // Styles whose original containers are part of the animation (glass, ticket, chip) keep that geometry.
   }
   if (style.background === 'solid') {
-    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: { ...result.recipe.plate, color: style.backdrop } }
-    else if (result.container) result.container = { ...result.container, fill: style.backdrop }
-    else result.studio.backdrop = style.backdrop
+    if (result.recipe?.plate) result.recipe = { ...result.recipe, plate: { ...result.recipe.plate, color:tintSolidPaint(result.recipe.plate.color,style.backdrop) } }
+    else if (result.container) result.container = { ...result.container, fill: tintSolidPaint(result.container.fill,style.backdrop) }
+    else if (!referenceBox) result.studio.backdrop = style.backdrop
   }
   if (style.background === 'none' && result.recipe?.plate) result.recipe = { ...result.recipe, plate: null }
   if (style.background === 'none') delete result.studio.backdrop
@@ -226,7 +232,7 @@ function rendererStyle(style, video) {
       ...(style.caseMode ? { case: undefined } : overrides.has('uppercase') ? { case: style.uppercase ? 'upper' : undefined } : {}),
       ...(overrides.has('color') && (index !== base.reference.focus || !overrides.has('highlight')) ? recolorTemplatePaint(row, style.color) : {}),
       ...(overrides.has('highlight') && index === base.reference.focus ? recolorTemplatePaint(row, style.highlight) : {}),
-      ...(overrides.has('backdrop') && (row.plate || row.plateGradient) ? recolorTemplatePaint(row, style.backdrop, 'plateGradient') : {}),
+      ...(tintBox && (row.plate || row.plateGradient) ? recolorTemplatePaint(row, style.backdrop, 'plateGradient') : {}),
     })) }
   }
   return result

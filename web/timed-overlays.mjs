@@ -5,6 +5,7 @@ import { localImage } from './local-media.mjs'
 import { imageEffects, textBackgroundArtwork, textBackgrounds, textPngStyles } from '../shared/overlay-styles.mjs'
 import { paperAsset,paperStyles } from './paper-overlays.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import { catalog } from '../shared/styles.mjs'
 
 const clamp = (value,min,max) => Math.min(max,Math.max(min,value))
 const entriesFor = project => project.document.canvas?.overlays ?? []
@@ -34,7 +35,7 @@ async function createTextPng(id) {
 export function setupTimedOverlays({panel,lane,frame,video,project,time,duration,change,seek,repaint,refreshArtwork,openPanel,isOpen,locked,notice,escape,icon}) {
   let selection, drag, placementDrag, activeFonts
   const handles = frame.querySelector('#overlay-placement')
-  const artwork = frame.querySelector('#canvas-artwork')
+  const templateOptions = [['','Manual styling'],...catalog.filter(preset=>preset.style.preset).map(preset=>[preset.id,escape(preset.label)])]
   const handleById = new Map()
   const entries = () => entriesFor(project())
   const selected = () => entries().find(item=>item.id===selection)
@@ -67,9 +68,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     const viewport = frame.getBoundingClientRect()
     if (!viewport.width || !viewport.height) return
     const visible = new Set()
-    for (const group of artwork.querySelectorAll('[data-timed-overlay]')) {
-      const item = items[Number(group.dataset.timedOverlay)]
-      const bounds = group.querySelector('[data-overlay-content]')?.getBoundingClientRect()
+    for (const group of frame.querySelectorAll('#canvas-artwork [data-timed-overlay], #styled-overlay-preview :is([data-timed-overlay],[data-styled-overlay])')) {
+      const item = group.dataset.styledOverlay ? items.find(entry=>entry.id===group.dataset.styledOverlay) : items[Number(group.dataset.timedOverlay)]
+      const bounds = group.querySelector('[data-overlay-content],[data-caption-page],[data-caption-big]')?.getBoundingClientRect()
       if (!item || !bounds?.width || !bounds.height) continue
       visible.add(item.id)
       let handle = handleById.get(item.id)
@@ -83,7 +84,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         handles.append(handle)
       }
       handle.classList.toggle('is-selected',item.id===selection)
-      handle.style.zIndex=item.id===selection ? 100 : group.dataset.timedOverlay
+      handle.style.zIndex=item.id===selection ? 100 : items.indexOf(item)
       handle.setAttribute('aria-label','Move '+label(item)+'. Drag or use arrow keys.')
       Object.assign(handle.style,{left:(bounds.left-viewport.left-frame.clientLeft)+'px',top:(bounds.top-viewport.top-frame.clientTop)+'px',width:bounds.width+'px',height:bounds.height+'px'})
     }
@@ -184,11 +185,13 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         '<button type="button" class="link-button" data-center-overlay>Center</button></div>'+
         '<section class="timed-group timed-card"><h3>Appearance</h3>'+
         (item.kind==='text' ? '<label>Text<textarea rows="2" maxlength="300" data-overlay-field="text">'+escape(item.text)+'</textarea></label>'+
+          '<label>Template style<select data-overlay-field="template">'+options(templateOptions,item.template??'')+'</select></label>'+
+          (item.template ? '' :
           '<div class="timed-type-row"><details class="timed-font font-picker"><summary aria-label="Overlay font"><span'+fontStyle(fontKey(item))+'>'+
           escape(fontName(fontKey(item)))+'</span>'+icon('chevron-right')+'</summary><div class="font-menu">'+
           ['',...projectFonts(fontSettings()).map(font=>'uploaded:'+font.id),...typefaces].map(name=>'<button type="button" data-overlay-font="'+escape(name)+'" aria-pressed="'+(name===fontKey(item))+'"'+fontStyle(name)+'>'+escape(fontName(name))+
             (teluguFontFiles.has(resolveFace(name)?.file)?' <span class="font-script-sample" lang="te">తెలుగు</span>':'')+'</button>').join('')+
-          '</div></details><label class="timed-color" title="Text color"><input type="color" aria-label="Overlay text color" data-overlay-field="color" value="'+(item.color??'#ffffff')+'"></label></div>'+backgrounds(item) :
+          '</div></details><label class="timed-color" title="Text color"><input type="color" aria-label="Overlay text color" data-overlay-field="color" value="'+(item.color??'#ffffff')+'"></label></div>'+backgrounds(item)) :
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
           '<button type="button" class="button secondary" data-download-overlay>'+icon('download')+' Download PNG</button>')+
         range('size','Scale',item.size,3,100)+'<div class="timed-pair">'+range('widthScale','Width',item.widthScale??100,25,300)+range('heightScale','Height',item.heightScale??100,25,300)+'</div></section>'+
@@ -341,12 +344,12 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     } else if (field==='text') {
       if (!control.value.trim()) {control.value=item.text;return}
       item.text=control.value.trim()
-    } else if (field==='in'||field==='out'||field==='imageEffect') item[field]=control.value || undefined
+    } else if (['in','out','imageEffect','template'].includes(field)) item[field]=control.value || undefined
     else return
     commit()
     if (field==='in') seek(item.start)
     else if (field==='out') seek(Math.max(item.start,item.end-400))
-    if (field==='text') renderPanel()
+    if (field==='text'||field==='template') renderPanel()
   })
   lane.addEventListener('pointerdown',event=>{
     const clip=event.target.closest('[data-overlay-clip]')

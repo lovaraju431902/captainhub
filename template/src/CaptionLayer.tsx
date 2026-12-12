@@ -4,6 +4,9 @@ import {REGISTRY} from './styles';
 import {cueMotion, wordAnimationPose} from '../../shared/caption-transitions.mjs';
 import {captionSettle} from '../../shared/caption-settle.mjs';
 import {canvasArtwork} from '../../shared/canvas-backgrounds.mjs';
+import {captionBox} from './engine/caption-box';
+import {captionBoxOpacity} from './engine/cue-motion';
+import {isStyledOverlay, styledOverlaySections} from '../../shared/styled-overlays.mjs';
 
 // These layouts combine a phrase into a single title or lyric graphic. Word timing needs individual glyph runs.
 const phraseOnly = new Set(['title','billboard','downbeat']);
@@ -14,11 +17,28 @@ export type CaptionLayerProps = {captions: CaptionsFile; style: Style; layer: La
 export const CaptionLayer: React.FC<CaptionLayerProps> = props => {
   const {captions,layer,frame,motionFrame=frame,width,height,fps}=props;
   const canvasId = useId().replace(/[^a-z\d-]/gi,'');
-  const artwork = captions.canvas && (layer === 'all' || layer === 'front') ? canvasArtwork(captions.canvas,'canvas-'+canvasId,motionFrame*1000/fps,width/height,{uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts}) : '';
+  const canvas = (layer === 'all' || layer === 'front') ? captions.canvas : undefined;
+  const styled = useMemo(()=>styledOverlaySections(canvas?.overlays,captions.video),[canvas,captions.video]);
+  const ms = motionFrame*1000/fps;
+  const fontStyle = {uploadedFont:captions.uploadedOverlayFont,uploadedFonts:captions.uploadedOverlayFonts};
+  const draw = (markup: string, key?: number) => markup && <Plate key={key} f={frameInfo(width,height,fps)} responsive={captions.studio}>
+    <g transform={`scale(${width/100} ${height/100})`} dangerouslySetInnerHTML={{__html:markup}}/>
+  </Plate>;
+  const artwork = canvasArtwork(styled.length ? {...canvas,overlays:undefined} : canvas,'canvas-'+canvasId,ms,width/height,fontStyle);
   const entry = captions.sequence?.find(item => frame>=msFrame(item.startMs,fps) && frame<Math.max(msFrame(item.startMs,fps)+1,msFrame(item.endMs,fps)));
   const section = entry && captions.sections?.[entry.section];
   return <>
-    {artwork && <Plate f={frameInfo(width,height,fps)} responsive={captions.studio}><g transform={`scale(${width/100} ${height/100})`} dangerouslySetInnerHTML={{__html:artwork}}/></Plate>}
+    {draw(artwork)}
+    {styled.length > 0 && canvas?.overlays?.map((item,index)=>{
+      if (ms < item.start || ms >= item.end) return null;
+      if (!isStyledOverlay(item)) return draw(canvasArtwork({overlays:[item]},'canvas-'+canvasId+'-'+index,ms,width/height,fontStyle,index),index);
+      const section = styled.find(entry=>entry.index===index)?.composition;
+      if (!section) return null;
+      return <div key={item.id ?? index} data-styled-overlay={item.id} style={{position:'absolute',inset:0,pointerEvents:'none',
+        transformOrigin:'center',transform:`translate(${item.x-50}%,${item.y-50}%) scale(${(item.widthScale??100)/100},${(item.heightScale??100)/100})`}}>
+        <CaptionPage {...props} {...section} layer="all"/>
+      </div>;
+    })}
     {section ? <CaptionPage {...props} {...section}/> : !captions.sequence && <CaptionPage {...props}/>}
   </>;
 };
@@ -107,7 +127,8 @@ const CaptionPage: React.FC<CaptionLayerProps> = ({captions, style: preset, laye
       {cue && layout && t ? <g data-caption-page="" transform={[shift(cue.offset), move(pageMotion.y * layout.fs, pageMotion.scale)].filter(Boolean).join(' ')} opacity={enter * pageMotion.opacity} style={{filter: effect}}>
         <g style={scaleStyle}>
         <g style={pagePose}>
-        {!mask && layer !== 'behind' && st.studio?.backdrop && (!lyrics.has(st.anim?.type) || (wordClock && phraseOnly.has(st.anim?.type))) ? <rect x={layout.left-padding} y={layout.top-padding} width={layout.blockW+2*padding} height={layout.blockH+2*padding} rx={padding} fill={st.studio.backdrop} /> : null}
+        {!mask && layer !== 'behind' && st.studio?.backdrop && (!lyrics.has(st.anim?.type) || (wordClock && phraseOnly.has(st.anim?.type))) ? <rect data-caption-box="" {...captionBox(st,layout.left-padding,layout.top-padding,layout.blockW+2*padding,layout.blockH+2*padding)} rx={padding}
+          opacity={captionBoxOpacity(wordClock,0)} fill={st.studio.backdrop} stroke={st.studio.boxBorder} strokeWidth={layout.fs*.035} /> : null}
         <WordPaint.Provider value={cue.words}>
         <WordClockContext.Provider value={wordClock}>
           <Legible lg={legibilityFor(captions, st, idx)} f={f} L={layout} since={frame - t.s} left={t.e - frame} pageIndex={idx}>

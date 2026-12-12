@@ -1,4 +1,6 @@
-import React, {useId} from 'react';
+import React, {useContext, useId} from 'react';
+import {captionBox, boxFill} from '../engine/caption-box';
+import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
 import {Word, Xf, easeOut, f30, inkBounds, styleShadow} from '../engine';
 import type {PageProps, ReferenceRow, StyleDef} from '../engine';
 import {CurvedWord,HookFrame,Stops,ThreeCards} from './hook-decoration';
@@ -7,15 +9,16 @@ const rowOf = (rows: ReferenceRow[], line = 0) => rows[Math.min(line, rows.lengt
 
 const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => {
   const id = useId().replace(/[^a-z\d-]/gi, '');
+  const clock = useContext(WordClockContext);
   if (!st.reference) return null;
   const {rows, frame, hook, hookFrame, cards, list, roof} = st.reference;
   const enter = page.transitions && page.transitions.in !== 'default' ? 1 : easeOut((since + 1) / f30(8, f.fps));
   const leave = page.transitions ? 1 : easeOut(left / f30(5, f.fps));
   return <Xf opacity={Math.min(enter, leave)} dy={(1 - enter) * L.fs * .24} filter={styleShadow(st, f)}>
-    {frame && <rect x={L.left - L.fs * .48} y={L.top - L.fs * .45} width={L.blockW + L.fs * .96}
-      height={L.blockH + L.fs * .95} fill="#15151ad0" stroke="#b3d35c" strokeWidth={L.fs * .035} rx={L.fs * .08}/>}
-    {hookFrame && <HookFrame mode={hookFrame} layout={L} id={id+'-frame'}/>}
-    {cards ? <ThreeCards layout={L} frame={f} id={id+'-cards'}/> : L.lines.map((line, i) => {
+    {frame && <rect data-caption-box="" {...captionBox(st,L.left-L.fs*.48,L.top-L.fs*.45,L.blockW+L.fs*.96,L.blockH+L.fs*.95)}
+      opacity={captionBoxOpacity(clock,0)} fill={boxFill(st,'#15151ad0')} stroke={st.studio?.boxBorder ?? '#b3d35c'} strokeWidth={L.fs * .035} rx={L.fs * .08}/>}
+    {hookFrame && <g opacity={captionBoxOpacity(clock,0)}><HookFrame mode={hookFrame} layout={L} id={id+'-frame'} st={st}/></g>}
+    {cards ? <ThreeCards layout={L} frame={f} id={id+'-cards'} st={st}/> : L.lines.map((line, i) => {
       const row = rowOf(rows, page.words[line.idx[0]].line);
       if (layer === 'behind' ? !row.behind : layer === 'front' && row.behind) return null;
       const first = L.words[line.idx[0]];
@@ -35,6 +38,8 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
       const pad = L.fs * .32;
       const wide = list ? Math.max(L.blockW+2*pad,f.W*.36) : line.w+2*pad;
       const bx = cx-wide/2;
+      const plate = captionBox(st,bx,y,wide,height);
+      const plateOpacity = captionBoxOpacity(clock,line.idx[0]);
       const color = row.gradient ? `url(#${gradient})` : row.color ?? st.color;
       const reveal = row.reveal ? Math.min(1,Math.max(0,(since+f30(2,f.fps))/f30(14,f.fps))) : 1;
       const sheen = (since % f30(46, f.fps)) / f30(30, f.fps);
@@ -51,16 +56,16 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
           <Stops colors={row.gradient}/>
         </linearGradient></defs>}
         {row.plateGradient && <defs><linearGradient id={gradient+'-box'} x1="0" x2="1" y1="0" y2="0"><Stops colors={row.plateGradient}/></linearGradient></defs>}
-        {(row.plate || row.plateGradient || list) && <rect x={bx} y={y} width={wide * reveal} height={height}
-          rx={L.fs * (row.radius ?? (list ? .21 : .02))} stroke={list ? '#414046' : undefined} strokeWidth={L.fs*.026}
-          fill={row.plateGradient ? `url(#${gradient}-box)` : row.plate ?? '#131017a0'}/>}
+        {(row.plate || row.plateGradient || list) && <rect data-caption-box="" {...plate} width={plate.width * reveal} opacity={plateOpacity}
+          rx={L.fs * (row.radius ?? (list ? .21 : .02))} stroke={st.studio?.boxBorder ?? (list ? '#414046' : undefined)} strokeWidth={L.fs*.026}
+          fill={row.plateGradient ? `url(#${gradient}-box)` : row.plate ?? boxFill(st,'#131017a0')}/>}
         {row.plateSheen && <>
           <defs><linearGradient id={gradient+'-foil'} gradientUnits="userSpaceOnUse"
             x1={gleamX-gleamWidth} x2={gleamX+gleamWidth} y1={y+height} y2={y}>
             <stop offset="0" stopColor="#fff" stopOpacity="0"/><stop offset=".5" stopColor="#fff" stopOpacity=".77"/>
             <stop offset="1" stopColor="#fff" stopOpacity="0"/>
           </linearGradient></defs>
-          <rect x={bx} y={y} width={wide * reveal} height={height} rx={L.fs * (row.radius ?? .02)}
+          <rect {...plate} width={plate.width * reveal} opacity={plateOpacity} rx={L.fs * (row.radius ?? .02)}
             fill={`url(#${gradient}-foil)`}/>
         </>}
         {row.ornament === 'orbit' && <g fill="none" stroke="#fff7f6" strokeWidth={Math.max(1,first.fs*.023)}>
@@ -130,7 +135,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
         {row.strike && <path d={`M${line.left-pad/2} ${cy} H${line.left+line.w+pad/2}`} stroke={row.strike} strokeWidth={Math.max(1,L.fs*.06)}/>}
         {list && <path d={`M${bx+wide*.29} ${y+height-L.fs*.055} h${wide*.42}`} stroke="#fff126" strokeWidth={L.fs*.042}
           style={{filter:`drop-shadow(0 0 ${L.fs*.13}px #f5c629)`}}/>}
-        {row.reveal && (row.plate || row.plateGradient) && <path d={`M${bx+wide*reveal} ${y-L.fs*.13} v${height+L.fs*.26}`} stroke="#fff9e9" strokeWidth={L.fs*.038}/>}
+        {row.reveal && (row.plate || row.plateGradient) && <path opacity={plateOpacity} d={`M${plate.x+plate.width*reveal} ${plate.y-L.fs*.13} v${plate.height+L.fs*.26}`} stroke={st.studio?.boxBorder ?? '#fff9e9'} strokeWidth={L.fs*.038}/>}
         {row.selection && <g fill="#19c3ef" stroke="#19c3ef" strokeWidth={L.fs*.035}>
           <path d={`M${bx} ${y} V${y+height} M${bx+wide} ${y} V${y+height}`}/>
           <circle cx={bx} cy={y-L.fs*.12} r={L.fs*.09}/><circle cx={bx+wide} cy={y+height+L.fs*.12} r={L.fs*.09}/>
