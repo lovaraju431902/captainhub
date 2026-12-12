@@ -563,6 +563,14 @@ main {max-width:none;padding:12px}
 .media-effect-picker h4 {margin:7px 0 4px;font-size:11px}
 .media-backing {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:7px}
 .media-backing input[type=color] {width:42px;min-height:30px}
+.clip-chroma {min-width:0;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px}
+.clip-chroma legend {font-size:12px;font-weight:650;padding-inline:4px}
+.clip-chroma-options {display:flex;flex-wrap:wrap;gap:5px}
+.clip-chroma-options .button {display:inline-flex;align-items:center;gap:4px;padding:5px 7px;font-size:11px}
+.clip-chroma-options .button[aria-pressed=true] {border-color:#7557d3;background:#f1eaff;color:#4521a1}
+.clip-chroma-swatch {width:9px;height:9px;border-radius:50%;background:#069a4b}
+[data-clip-chroma=chroma-blue] .clip-chroma-swatch {background:#2463e9}
+.clip-chroma small {display:block;margin-top:6px;color:var(--muted);font-size:11px}
 .media-effects {display:flex;gap:4px;flex-wrap:wrap}
 .media-effects button {padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink);font:inherit;font-size:10px;cursor:pointer}
 #timeline-video-clips {height:var(--media-video-height,34px);background:#eff6fe}

@@ -17,6 +17,7 @@ const activeAt = (clip,ms) => ms>=clip.start && ms<clip.end
 const clipLayouts = new Set(['video-boxed','face-bubble','mobile-phone','motivation-box','cinema-window','polaroid',
   'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline',
   'velvet-portal','film-postcard','aurora-window'])
+const screenOptions = [['none','Off'],['chroma-green','Green screen'],['chroma-blue','Blue screen']]
 
 export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available,suspended}){
   const clips=()=>project()?.document.timelineMedia ?? []
@@ -99,12 +100,17 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   const number = (property,label,value,min,max) => '<label>'+label+'<input type="number" step=".01" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
   const range = (property,label,value,min,max) => '<label class="media-range"><span>'+label+'<output>'+Math.round(value)+'%</output></span><input type="range" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
   function controls(clip) {
+    const screen = clip.kind==='video' ? clip.effects.findLast(effect=>chromaKeys.has(effect)) ?? 'none' : 'none'
     return '<div class="media-settings"><div class="media-timing">'+number('start','Start (s)',seconds(clip.start),0,seconds(project().durationMs-span(clip)))+
       number('end','End (s)',seconds(clip.end),seconds(clip.start+100),seconds(Math.min(project().durationMs,clip.start+remaining(clip))))+'</div>'+
       audioControl('media',clip.kind==='music'?'Music clip':'Video clip audio',clip,icon,clip.kind==='video'?0:100)+
       (clip.kind==='music'?'':
         '<label>Placement<select data-media-choice="backdropMode"><option value="">Above main video</option>'+
         videoBackdropModes.map(([id,label])=>'<option value="'+id+'"'+(clip.backdropMode===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+        '<fieldset class="clip-chroma"><legend>Chroma key</legend><div class="clip-chroma-options">'+
+        screenOptions.map(([id,label])=>'<button type="button" class="button secondary" data-clip-chroma="'+id+'" aria-pressed="'+(id===screen)+'">'+
+          (id==='none'?'':'<span class="clip-chroma-swatch" aria-hidden="true"></span>')+label+'</button>').join('')+
+        '</div><small>Choose the screen color to remove from this clip.</small></fieldset>'+
         (!clip.backdropMode?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
         range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>':'')+
         (!clip.backdropMode||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode?7:0),0,45):'')+
@@ -116,9 +122,9 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
         '<option value="color"'+(clip.backing==='color'?' selected':'')+'>Fill with color</option></select></label>'+
         (clip.backing==='color'?'<label>Color<input type="color" data-media-choice="backingColor" value="'+(clip.backingColor||'#181520')+'"></label>':'')+'</div>'+
         (clip.effects.includes('bottom-vignette')?'<label>Vignette color<input type="color" data-media-choice="vignetteColor" value="'+(clip.vignetteColor||'#10091c')+'"></label>':'')+
-        '<details class="media-effect-picker" open><summary>Clip effects <small>'+clip.effects.length+' selected</small></summary>'+
+        '<details class="media-effect-picker" open><summary>Other clip effects <small>'+clip.effects.filter(id=>!chromaKeys.has(id)).length+' selected</small></summary>'+
         [[layouts.filter(([id])=>clipLayouts.has(id)||clip.effects.includes(id)),'Layout · choose one'],
-          [[...videoEffects.filter(([id])=>id!=='breathe'||clip.effects.includes(id)),layouts.find(([id])=>id==='film-grain')],'Video effects']].map(([items,title])=>'<h4>'+title+'</h4><div class="media-effects">'+items.map(([id,label])=>
+          [[...videoEffects.filter(([id])=>!chromaKeys.has(id)&&(id!=='breathe'||clip.effects.includes(id))),layouts.find(([id])=>id==='film-grain')],'Video effects']].map(([items,title])=>'<h4>'+title+'</h4><div class="media-effects">'+items.map(([id,label])=>
           '<button type="button" data-media-effect="'+id+'" aria-pressed="'+clip.effects.includes(id)+'">'+label+'</button>').join('')+'</div>').join('')+'</details>')+
       '<button type="button" class="button secondary" data-media-remove="'+clip.id+'">'+icon('trash-2')+' Remove from timeline</button></div>'
   }
@@ -211,12 +217,20 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const chosen=currentClip('video')
     if(!chosen || current()!=='video') return
     if(button.hasAttribute('data-media-fill')) Object.assign(chosen,{x:50,y:50,width:100,height:100,scale:100,fit:'cover'})
+    else if(button.dataset.clipChroma) {
+      const key=button.dataset.clipChroma
+      chosen.effects=chosen.effects.filter(effect=>!chromaKeys.has(effect))
+      if(chromaKeys.has(key))chosen.effects.push(key)
+      if(!activeAt(chosen,time()))seek(chosen.start+Math.floor(span(chosen)/2))
+      commit()
+      panel.querySelector('[data-clip-chroma][aria-pressed="true"]')?.focus({preventScroll:true})
+      return
+    }
     else if(button.dataset.mediaEffect) {
       const effect=button.dataset.mediaEffect
       if (chosen.effects.includes(effect)) chosen.effects=chosen.effects.filter(item=>item!==effect)
       else {
         if (layoutIds.has(effect)&&effect!=='film-grain') chosen.effects=chosen.effects.filter(item=>!layoutIds.has(item)||item==='film-grain')
-        if(chromaKeys.has(effect))chosen.effects=chosen.effects.filter(item=>!chromaKeys.has(item))
         if(gradeIds.has(effect))chosen.effects=chosen.effects.filter(item=>!gradeIds.has(item))
         chosen.effects.push(effect)
       }
