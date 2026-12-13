@@ -612,10 +612,10 @@ main {max-width:none;padding:12px}
 .effect-wash {position:absolute;inset:0;pointer-events:none}
 .layout-backing-video {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .original-preview .effect-wash {position:absolute;inset:0;pointer-events:none}
-.layout-backing-video {visibility:hidden}
+.layout-backing-video[hidden] {display:none}
 .clip-placement {display:flex;flex-wrap:wrap;gap:6px;border:1px solid #e7e0ef;border-radius:10px;padding:8px}
 .effect-shortcuts {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
-.layout-background-controls {display:grid;grid-column:1/-1;gap:6px}
+.layout-background-controls {display:grid;flex:1 0 100%;min-width:0;gap:6px}
 .video-backdrop-host {position:absolute;inset:0;pointer-events:none}
 #video-backdrop-subject {visibility:hidden}
 .backdrop-matte-ready #video-backdrop-subject {visibility:visible}
@@ -666,7 +666,8 @@ main {max-width:none;padding:12px}
 .voice-effect .voice-reduction input {grid-column:1/-1;width:100%}
 .voice-effect .voice-reduction[hidden] {display:none}
 .caption-spacing input {width:100%}
-.selected-effect select {border:1px solid var(--line);border-radius:6px;padding:5px;background:#fff}
+.selected-effect > label,.layout-background-controls label {min-width:0;max-width:100%}
+.selected-effect select {width:100%;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:6px;padding:5px;background:#fff}
 .audio-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 10px;border:1px solid #e9e1f2;border-radius:10px;background:#faf8fd}
 .audio-control label{display:grid;gap:6px;min-width:0;margin:0}
 .audio-control label span{display:flex;justify-content:space-between;gap:6px;font-size:12px;font-weight:650}

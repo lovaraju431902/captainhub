@@ -1428,11 +1428,16 @@ function renderAssetHub(panel){
   let offset=0
   async function load(append=false){
     const sequence=++assetSearchSequence
-    status.textContent='Searching…'
+    const query=input.value.trim()
     more.hidden=true
     if(!append)result.replaceChildren()
+    if(!query){
+      status.textContent='Search to find assets.'
+      return
+    }
+    status.textContent='Searching…'
     try {
-      const params=new URLSearchParams({q:hubSearch.q,offset:String(append?offset:0)})
+      const params=new URLSearchParams({q:query,offset:String(append?offset:0)})
       if(hubSearch.category)params.set('category',hubSearch.category)
       const data=await api('/api/library-assets?'+params)
       if(sequence!==assetSearchSequence||!result.isConnected)return
@@ -1459,7 +1464,7 @@ function renderAssetHub(panel){
       status.textContent=result.children.length?'':'No matching assets.'
     } catch(error){if(sequence===assetSearchSequence)status.textContent=error.message}
   }
-  input.oninput=()=>{hubSearch.q=input.value;clearTimeout(assetSearchTimer);assetSearchTimer=setTimeout(()=>{if(input.isConnected)void load()},240)}
+  input.oninput=()=>{hubSearch.q=input.value;++assetSearchSequence;clearTimeout(assetSearchTimer);if(!input.value.trim()){void load();return}more.hidden=true;assetSearchTimer=setTimeout(()=>{if(input.isConnected)void load()},240)}
   category.onchange=()=>{hubSearch.category=category.value;clearTimeout(assetSearchTimer);void load()}
   more.onclick=()=>load(true)
   void load()

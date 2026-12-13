@@ -2,8 +2,7 @@ import { cueMotion, entrances, exits, transitionWindow } from '../shared/caption
 import { overlayFont } from '../shared/canvas-backgrounds.mjs'
 import { projectFont, projectFonts, teluguFontFiles, typefaces } from '../shared/fonts.mjs'
 import { localImage } from './local-media.mjs'
-import { imageEffects, textBackgroundArtwork, textBackgrounds, textPngStyles } from '../shared/overlay-styles.mjs'
-import { paperAsset,paperStyles } from './paper-overlays.mjs'
+import { imageEffects, textBackgroundArtwork, textBackgrounds } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { catalog } from '../shared/styles.mjs'
 import { depthControls, groupCameraModes } from '../shared/overlay-motion.mjs'
@@ -13,25 +12,6 @@ const entriesFor = project => project.document.canvas?.overlays ?? []
 const label = item => item.kind==='image' ? item.image.name : item.text
 const seconds = ms => (ms/1000).toFixed(2)
 
-function textPngLibrary() {
-  return '<details class="paper-overlays text-png-library"><summary>Text background PNGs</summary><div class="paper-overlay-grid">'+
-    textPngStyles.map(({id,name})=>'<button type="button" data-add-text-png="'+id+'"><svg viewBox="0 0 256 60" aria-hidden="true">'+
-      textBackgroundArtwork(id,'text-png-thumb-'+id,0,0,256,60)+'</svg><span>'+name+'</span></button>').join('')+'</div></details>'
-}
-
-async function createTextPng(id) {
-  const style = textPngStyles.find(item=>item.id===id)
-  const width=768,height=180
-  const artwork=textBackgroundArtwork(id,'text-png-asset',0,0,width,height)
-  const image=new Image()
-  image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'">'+artwork+'</svg>')
-  await image.decode()
-  const canvas=document.createElement('canvas')
-  canvas.width=width
-  canvas.height=height
-  canvas.getContext('2d').drawImage(image,0,0)
-  return {name:style.name+'.png',data:canvas.toDataURL('image/png'),width,height}
-}
 
 export function setupTimedOverlays({panel,lane,frame,video,project,time,duration,change,seek,repaint,refreshArtwork,openPanel,isOpen,locked,notice,escape,icon}) {
   let selection, drag, placementDrag, activeFonts
@@ -199,9 +179,6 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     panel.innerHTML = '<div class="timed-overlays-panel"><div class="timed-add"><button type="button" class="button primary" data-new-overlay-text>'+
       icon('type')+' Add text</button><label class="button secondary timed-upload">'+icon('upload')+
       ' Upload PNG<input type="file" accept="image/png,.png" data-new-overlay-image aria-label="Upload PNG overlay"></label></div>'+
-      '<label class="button secondary timed-upload">Upload PNG &amp; remove background<input type="file" accept="image/png,.png" data-new-overlay-image="remove" aria-label="Upload PNG and remove background"></label>'+
-      '<details class="paper-overlays"><summary>Torn paper PNGs</summary><div class="paper-overlay-grid">'+paperStyles.map(([id,name])=>'<button type="button" data-add-paper="'+id+'"><img alt="" src="'+paperAsset(id).thumbnail+'"><span>'+
-        escape(name)+'</span></button>').join('')+'</div></details>'+textPngLibrary()+
       (layers.length ? '<section class="timed-group"><h3>Layers · Front to back</h3><div class="timed-list" aria-label="Overlay layers">'+layers.map(entry=>
         '<button class="button secondary" type="button" data-edit-overlay="'+entry.id+'" aria-pressed="'+(entry.id===selection)+'">'+
         '<span class="timed-layer-symbol" aria-hidden="true">'+icon(entry.kind==='text'?'type':'film')+'</span>'+
@@ -225,6 +202,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
           '<button type="button" class="button secondary" data-behind-overlay aria-pressed="'+Boolean(item.behindPerson)+'">'+icon('layers')+' Behind person</button>'+
           '<label>Count up<select data-overlay-field="countMs">'+options([['','Off'],['1000','1 second'],['2000','2 seconds']],String(item.countMs??''))+'</select></label>' :
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
+          '<button type="button" class="button secondary" data-remove-png-background>Remove solid background</button>'+
           '<button type="button" class="button secondary" data-download-overlay>'+icon('download')+' Download PNG</button>')+
         range('size','Scale',item.size,3,100)+'<div class="timed-pair">'+range('widthScale','Width',item.widthScale??100,25,300)+range('heightScale','Height',item.heightScale??100,25,300)+'</div></section>'+
         '<section class="timed-group timed-card"><h3>Timing</h3><div class="timed-pair"><label>Start (s)<input type="number" min="0" step=".01" data-overlay-field="start" value="'+seconds(item.start)+'"></label>'+
@@ -293,14 +271,17 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       return
     }
     if (button.hasAttribute('data-new-overlay-text')) add('text')
-    else if (button.dataset.addPaper) add('image',paperAsset(button.dataset.addPaper).asset,true)
-    else if (button.dataset.addTextPng) {
-      const owner=project()?.id
+    else if (button.hasAttribute('data-remove-png-background') && selected()?.kind==='image') {
+      const owner=project(), item=selected(), original=item.image
       button.disabled=true
       try {
-        const asset=await createTextPng(button.dataset.addTextPng)
-        if (project()?.id===owner && !locked()) add('image',asset,true)
-      } catch {notice('The PNG could not be created. Please try again.')}
+        const blob=await (await fetch(original.data)).blob()
+        const image=await localImage(new File([blob],original.name,{type:blob.type}),960,true,true)
+        if(project()===owner && entries().includes(item) && item.image===original && !locked()){
+          item.image=image
+          commit()
+        }
+      } catch(error) {notice(error.message)}
       finally {button.disabled=false}
     }
     else if (button.hasAttribute('data-download-overlay') && selected()?.image) {
@@ -378,7 +359,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       control.value=''
       if (file.type!=='image/png') return notice('Choose a PNG image.')
       try {
-        const asset=await localImage(file,960,true,control.dataset.newOverlayImage==='remove')
+        const asset=await localImage(file,960,true)
         if (project()===current && !locked()) add('image',asset)
       } catch (error) {notice(error.message)}
       return
