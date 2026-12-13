@@ -1,13 +1,14 @@
 import { chromaKeys, effectFilter, layoutIds, layouts, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import {bindChroma, chromaControls, editChroma, changeChromaCount} from './chroma-key.mjs'
 import { bindReferenceGrade, decoration, paintCollage } from './video-effects.mjs'
 import { gradeIds } from '../shared/long-video-effects.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
-import { backdropAt, videoBackdropModes } from '../shared/video-backdrops.mjs'
+import { backdropAt, isSceneBackdrop, videoBackdropModes } from '../shared/video-backdrops.mjs'
 
 const types = {
-  video:{label:'Video clips',singular:'video clip',accept:'.mp4,.mov,.m4v,.webm,.mkv',help:'Place up to 3 seconds of a local video over your main footage.'},
+  video:{label:'Video clips',singular:'video clip',accept:'.mp4,.mov,.m4v,.webm,.mkv',help:'Place a video over your main footage. Trim it directly on the timeline.'},
   music:{label:'Background music',singular:'music clip',accept:'.mp3,.wav,.m4a,.ogg,.flac',help:'Add a local music track and mix it with the original audio.'},
 }
 const bound = (value,min,max) => Math.max(min,Math.min(value,max))
@@ -17,9 +18,9 @@ const activeAt = (clip,ms) => ms>=clip.start && ms<clip.end
 const clipLayouts = new Set(['video-boxed','face-bubble','mobile-phone','motivation-box','cinema-window','polaroid',
   'upper-split','lower-split','floating-card','neon-frame','soft-spotlight','portrait-collage','torn-headline',
   'velvet-portal','film-postcard','aurora-window'])
-const screenOptions = [['none','Off'],['chroma-green','Green screen'],['chroma-blue','Blue screen']]
+const screenOptions = [['none','Off'],['chroma-green','Green screen'],['chroma-blue','Blue screen'],['chroma-custom','Custom colors']]
 
-export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available,suspended}){
+export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,duration,seek,change,open,current,notice,locked,icon,escape,available,suspended,detect}){
   const clips=()=>project()?.document.timelineMedia ?? []
   const currentClip=kind=>clips().find(clip=>clip.kind===kind&&clip.id===selected[kind])
   const selected={}
@@ -27,7 +28,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   let owner, assets=[], libraryRequest, upload, drag
   const url=()=>'/api/projects/'+project().id+'/assets'
   const assetFor=clip=>assets.find(item=>item.id===clip.assetId)
-  const remaining=clip=>Math.min(clip.kind==='video'&&!clip.backdropMode?3000:Infinity,(assetFor(clip)?.durationMs ?? clip.sourceStart+span(clip))-clip.sourceStart)
+  const remaining=clip=>(assetFor(clip)?.durationMs ?? clip.sourceStart+span(clip))-clip.sourceStart
   const frame=layer.parentElement
   const under=frame.querySelector('#video-backdrop-under')
   const subject=frame.querySelector('#video-backdrop-subject')
@@ -54,7 +55,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   function add(asset, backdropMode) {
     if (clips().length>=24) return notice('A project can have up to 24 timeline media clips.')
     const start=bound(Math.round(time()),0,Math.max(0,project().durationMs-100))
-    const end=Math.min(project().durationMs,start+Math.min(asset.durationMs,asset.kind==='video'&&!backdropMode?3000:Infinity))
+    const end=Math.min(project().durationMs,start+asset.durationMs)
     if (end-start<100) return notice('Move the playhead earlier to add this clip.')
     const clip={id:crypto.randomUUID(),assetId:asset.id,kind:asset.kind,name:asset.name,start,end,sourceStart:0,
       ...(asset.kind==='video'?{x:50,y:50,width:100,height:100,scale:100,fit:'cover',backing:'float',effects:[],volume:backdropMode?0:100,backdropMode}:{volume:25})}
@@ -87,8 +88,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     panel.innerHTML='<div class="timeline-media-panel" data-media-panel="'+kind+'">'+(kind==='music'?soundTabs('music'):'')+
       (ready?'<label class="media-add"><span class="media-add-icon">'+icon(kind==='music'?'audio-lines':'film')+'</span><span><strong>'+
       (upload?'Preparing media…':'Upload '+type.singular)+'</strong><small>'+type.help+'</small></span>'+
-      '<input aria-label="Upload '+type.singular+'" data-media-file type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>'+
-      (kind==='video'?'<label class="media-add"><span class="media-add-icon">'+icon('layers')+'</span><span><strong>Upload background video</strong><small>Place footage behind a card, split or cutout.</small></span><input aria-label="Upload background video" data-media-file="background" type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>':''):
+      '<input aria-label="Upload '+type.singular+'" data-media-file type="file" accept="'+type.accept+'"'+(upload?' disabled':'')+'></label>':
       '<p class="blank">Open a saved project with a main video to add '+type.label.toLowerCase()+'.</p>')+
       (library.length?'<label class="field">Project uploads<select data-media-library aria-label="Add media from project uploads"><option value="">Choose a file to insert</option>'+
         library.map(asset=>'<option value="'+asset.id+'">'+escape(asset.name)+' · '+seconds(asset.durationMs)+'s</option>').join('')+'</select></label>':'')+
@@ -105,27 +105,25 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       number('end','End (s)',seconds(clip.end),seconds(clip.start+100),seconds(Math.min(project().durationMs,clip.start+remaining(clip))))+'</div>'+
       audioControl('media',clip.kind==='music'?'Music clip':'Video clip audio',clip,icon,clip.kind==='video'?0:100)+
       (clip.kind==='music'?'':
-        '<label>Placement<select data-media-choice="backdropMode"><option value="">Above main video</option>'+
-        videoBackdropModes.map(([id,label])=>'<option value="'+id+'"'+(clip.backdropMode===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+        '<fieldset class="clip-placement"><legend>Use this clip as</legend>'+videoBackdropModes.map(([id,label])=>
+          '<button type="button" class="button secondary" data-clip-placement="'+id+'" aria-pressed="'+((clip.backdropMode??'')===id)+'">'+label+'</button>').join('')+'</fieldset>'+
+        (clip.backdropMode==='subject'?'<p class="media-hint">Detect the person to keep them in front of this video.</p><button type="button" class="button secondary" data-clip-detect>Detect person</button>':'')+
+        (clip.backdropMode==='overlay'?range('opacity','Clip opacity',clip.opacity??50,0,100):'')+
         '<fieldset class="clip-chroma"><legend>Chroma key</legend><div class="clip-chroma-options">'+
         screenOptions.map(([id,label])=>'<button type="button" class="button secondary" data-clip-chroma="'+id+'" aria-pressed="'+(id===screen)+'">'+
-          (id==='none'?'':'<span class="clip-chroma-swatch" aria-hidden="true"></span>')+label+'</button>').join('')+
-        '</div><small>Choose the screen color to remove from this clip.</small></fieldset>'+
-        (!clip.backdropMode?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
+          (id==='none'||id==='chroma-custom'?'':'<span class="clip-chroma-swatch" aria-hidden="true"></span>')+label+'</button>').join('')+
+        '</div></fieldset>'+(screen==='chroma-custom'?chromaControls(clip):'')+
+        (!isSceneBackdrop(clip)?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
         range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>':'')+
-        (!clip.backdropMode||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode?7:0),0,45):'')+
-        '<div class="media-fit"><label>Fit<select data-media-fit>'+[['cover','Fill'],['contain','Fit inside'],['stretch','Stretch']].map(([id,label])=>
-          '<option value="'+id+'"'+(clip.fit===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
-        '<button type="button" class="button secondary" data-media-fill>Fill frame</button></div>'+
-        '<div class="media-backing"><label>Space around the clip<select data-media-choice="backing">'+
-        '<option value="float">Show main video</option><option value="layout"'+(clip.backing==='layout'?' selected':'')+'>Use layout background</option>'+
-        '<option value="color"'+(clip.backing==='color'?' selected':'')+'>Fill with color</option></select></label>'+
-        (clip.backing==='color'?'<label>Color<input type="color" data-media-choice="backingColor" value="'+(clip.backingColor||'#181520')+'"></label>':'')+'</div>'+
+        (!isSceneBackdrop(clip)||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode==='card'?7:0),0,45):'')+
+        (!isSceneBackdrop(clip)?'<button type="button" class="button secondary" data-media-fill>Fill preview</button>':'')+
+        (clip.effects.includes('color-wash')?'<label>Overlay color<input type="color" data-media-choice="tintColor" value="'+(clip.tintColor||'#ff2618')+'"></label>'+range('tintOpacity','Color opacity',clip.tintOpacity??35,0,100):'')+
         (clip.effects.includes('bottom-vignette')?'<label>Vignette color<input type="color" data-media-choice="vignetteColor" value="'+(clip.vignetteColor||'#10091c')+'"></label>':'')+
         '<details class="media-effect-picker" open><summary>Other clip effects <small>'+clip.effects.filter(id=>!chromaKeys.has(id)).length+' selected</small></summary>'+
         [[layouts.filter(([id])=>clipLayouts.has(id)||clip.effects.includes(id)),'Layout · choose one'],
           [[...videoEffects.filter(([id])=>!chromaKeys.has(id)&&(id!=='breathe'||clip.effects.includes(id))),layouts.find(([id])=>id==='film-grain')],'Video effects']].map(([items,title])=>'<h4>'+title+'</h4><div class="media-effects">'+items.map(([id,label])=>
-          '<button type="button" data-media-effect="'+id+'" aria-pressed="'+clip.effects.includes(id)+'">'+label+'</button>').join('')+'</div>').join('')+'</details>')+
+          '<button type="button" data-media-effect="'+id+'" aria-pressed="'+clip.effects.includes(id)+'">'+label+'</button>').join('')+
+          '</div>').join('')+'</details>')+
       '<button type="button" class="button secondary" data-media-remove="'+clip.id+'">'+icon('trash-2')+' Remove from timeline</button></div>'
   }
 
@@ -137,16 +135,15 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if (!file || upload) return
       if (file.size>150*1024*1024) return notice('Choose a media file under 150 MB.')
       const projectId=owner
-      const background=target.dataset.mediaFile==='background'
       const form=new FormData()
       form.append('asset',file)
       upload=true
       renderPanel(kind)
       try {
-        const asset=await api(url()+'/'+kind+(background?'?background=1':''),'POST',form)
+        const asset=await api(url()+'/'+kind,'POST',form)
         if (owner!==projectId) return
         assets=[asset,...assets.filter(item=>item.id!==asset.id)]
-        add(asset,background?'card':undefined)
+        add(asset)
       } catch(error){ notice(error.message) }
       finally {upload=false;if(current()===kind)renderPanel(kind)}
       return
@@ -162,7 +159,6 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     if(target.matches('[data-media-fit]')) clip.fit=target.value
     else if(target.dataset.mediaChoice==='backdropMode'){
       clip.backdropMode=target.value||undefined
-      if(!clip.backdropMode)clip.end=Math.min(clip.end,clip.start+3000)
     }
     else if(target.dataset.mediaChoice) clip[target.dataset.mediaChoice]=target.value
     else {
@@ -181,9 +177,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   panel.addEventListener('input',event=>{
     const target=event.target
     const kind=target.closest('[data-media-panel]')?.dataset.mediaPanel
-    if(!kind || target.type!=='range' || locked()) return
+    if(!kind || locked()) return
     const clip=currentClip(kind)
     if(!clip)return
+    if(clip.kind==='video' && editChroma(target,clip)){change();paint(time());return}
+    if(target.type!=='range')return
     if(target.dataset.audioVolume==='media'){
       clip.volume=target.valueAsNumber
       paintAudioControl(target)
@@ -216,11 +214,22 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     if(button.dataset.mediaRemove && clip) return remove(clip)
     const chosen=currentClip('video')
     if(!chosen || current()!=='video') return
+    if(button.hasAttribute('data-clip-detect'))return detect()
+    if(button.hasAttribute('data-clip-placement')){
+      chosen.backdropMode=button.dataset.clipPlacement||undefined
+      if(chosen.backdropMode==='overlay'&&chosen.opacity==null)chosen.opacity=50
+      chosen.backing='float'
+      if(chosen.backdropMode==='subject')chosen.fit='cover'
+      if(!activeAt(chosen,time()))seek(chosen.start)
+      return commit()
+    }
+    if(chosen.effects.includes('chroma-custom') && changeChromaCount(button,chosen))return commit()
     if(button.hasAttribute('data-media-fill')) Object.assign(chosen,{x:50,y:50,width:100,height:100,scale:100,fit:'cover'})
     else if(button.dataset.clipChroma) {
       const key=button.dataset.clipChroma
       chosen.effects=chosen.effects.filter(effect=>!chromaKeys.has(effect))
       if(chromaKeys.has(key))chosen.effects.push(key)
+      if(key==='chroma-custom'&&!chosen.chromaColors?.length)chosen.chromaColors=[{color:'#00ff00',tolerance:20,softness:18}]
       if(!activeAt(chosen,time()))seek(chosen.start+Math.floor(span(chosen)/2))
       commit()
       panel.querySelector('[data-clip-chroma][aria-pressed="true"]')?.focus({preventScroll:true})
@@ -282,9 +291,9 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       const {clip,start,end,sourceStart,edge}=drag
       const mediaEnd=assetFor(clip)?.durationMs ?? sourceStart+end-start
       if(edge==='start'){
-        clip.start=bound(start+newMs,Math.max(0,start-sourceStart,clip.kind==='video'&&!clip.backdropMode?end-3000:0),end-100)
+        clip.start=bound(start+newMs,Math.max(0,start-sourceStart),end-100)
         clip.sourceStart=sourceStart+clip.start-start
-      } else if(edge==='end')clip.end=bound(end+newMs,start+100,Math.min(project().durationMs,start+mediaEnd-sourceStart,clip.kind==='video'&&!clip.backdropMode?start+3000:Infinity))
+      } else if(edge==='end')clip.end=bound(end+newMs,start+100,Math.min(project().durationMs,start+mediaEnd-sourceStart))
       else {
         clip.start=bound(start+newMs,0,project().durationMs-(end-start))
         clip.end=clip.start+end-start
@@ -330,13 +339,14 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       const box=document.createElement('div')
       box.className='insert-video'
       box.dataset.insertClip=clip.id
-      box.innerHTML='<div class="video-viewport"></div><div class="video-treatment"><span class="effect-tint"></span><span class="effect-grain"></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div><div class="layout-decor"></div>'
+      box.innerHTML='<div class="video-viewport"></div><div class="video-treatment"><span class="effect-tint"></span><span class="effect-wash"></span><span class="effect-grain"></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div><div class="layout-decor"></div>'
       const [viewport,treatment,decor]=box.children
       viewport.append(media)
       viewport.insertAdjacentHTML('beforeend','<span class="insert-size-handle" data-insert-size aria-hidden="true"></span>')
       layer.append(box)
       const gradeId='insert-grade-'+clip.id
-      Object.assign(entry,{box,viewport,treatment,decor,gradeId,paintGrade:bindReferenceGrade(box,gradeId)})
+      const chromaId='insert-key-'+clip.id
+      Object.assign(entry,{box,viewport,treatment,decor,gradeId,chromaId,paintChroma:bindChroma(box,chromaId),paintGrade:bindReferenceGrade(box,gradeId)})
     }
     media.addEventListener('loadeddata',()=>paint(time()),{once:true})
     playing.set(clip.id,entry)
@@ -347,7 +357,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     if(suspended())return pause()
     const entries=clips()
     const backdrop=backdropAt(entries,ms)
-    const active=entries.filter(clip=>activeAt(clip,ms)&&(!clip.backdropMode||clip===backdrop))
+    const active=entries.filter(clip=>activeAt(clip,ms)&&(!isSceneBackdrop(clip)||clip===backdrop))
     for(const [id,entry] of playing){
       const item=entries.find(clip=>clip.id===id)
       if(!item||ms<item.start-5000||ms>item.end+5000){dispose(entry);playing.delete(id);continue}
@@ -378,26 +388,31 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   }
   function paintVideo(entry,clip,elapsed,index){
     const {box,viewport,media,treatment,decor}=entry
-    const host=clip.backdropMode==='subject'?subject:clip.backdropMode?under:layer
+    const scene=isSceneBackdrop(clip)
+    const host=clip.backdropMode==='subject'?subject:scene?under:layer
+    box.style.opacity=clip.backdropMode==='overlay'?(clip.opacity??50)/100:1
     if(box.parentElement!==host)host.append(box)
-    box.hidden=Boolean(clip.backdropMode && media.readyState<2)
+    box.hidden=Boolean(scene && media.readyState<2)
     box.style.zIndex=index
-    box.style.left=(clip.backdropMode?50:clip.x)+'%'
-    box.style.top=(clip.backdropMode?50:clip.y)+'%'
-    box.style.width=(clip.backdropMode?100:clip.width*clip.scale/100)+'%'
-    box.style.height=(clip.backdropMode?100:clip.height*clip.scale/100)+'%'
-    box.style.borderRadius=clip.backdropMode?'0':(clip.radius??0)+'%'
-    box.classList.toggle('selected-video',!clip.backdropMode&&selected.video===clip.id&&current()==='video'&&video.paused)
-    const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip),vignetteColor:clip.vignetteColor})), elapsed,box.clientWidth,box.clientHeight)
+    box.style.left=(scene?50:clip.x)+'%'
+    box.style.top=(scene?50:clip.y)+'%'
+    box.style.width=(scene?100:clip.width*clip.scale/100)+'%'
+    box.style.height=(scene?100:clip.height*clip.scale/100)+'%'
+    box.style.borderRadius=scene?'0':(clip.radius??0)+'%'
+    box.classList.toggle('selected-video',!scene&&selected.video===clip.id&&current()==='video'&&video.paused)
+    const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip),vignetteColor:clip.vignetteColor,tintColor:clip.tintColor,tintOpacity:clip.tintOpacity,chromaColors:clip.chromaColors})), elapsed,box.clientWidth,box.clientHeight)
     box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
     Object.assign(viewport.style,look.viewport)
     viewport.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):'transparent'
     entry.paintGrade(look)
-    Object.assign(media.style,look.media,{filter:effectFilter(look,'preview-chroma',entry.gradeId),objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
+    entry.paintChroma(look.chroma==='custom'?look.chromaColors:[])
+    Object.assign(media.style,look.media,{filter:effectFilter(look,'preview-chroma',entry.gradeId,entry.chromaId),objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
     // Effects are clipped to the visible video window when the insert floats.
     const float=!clip.backing || clip.backing==='float'
     Object.assign(treatment.style,float?{...look.viewport,boxShadow:'none'}:{left:'0',top:'0',width:'100%',height:'100%',borderRadius:'0',boxShadow:'none',transform:'none'})
-    const [tint,grain]=treatment.children
+    const [tint,wash,grain]=treatment.children
+    wash.style.background=look.wash
+    wash.style.opacity=look.washOpacity
     tint.style.background=look.overlay
     tint.style.opacity=look.opacity
     treatment.style.setProperty('--bottom-vignette',look.bottom)

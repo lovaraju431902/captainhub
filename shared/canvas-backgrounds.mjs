@@ -57,9 +57,9 @@ const byId = new Map(canvasBackgrounds.map(item => [item.id,item]))
 export const canvasInset = .075
 export const isRaster = value => typeof value === 'string' && /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
 export const hasCanvasArtwork = canvas => Boolean(canvas?.background || canvas?.backgroundImage || canvas?.backgrounds?.length || canvas?.overlay || canvas?.overlays?.length)
-export function backgroundAt(canvas,ms) {
-  const clip=canvas?.backgrounds?.findLast(item=>ms>=item.start&&ms<item.end)
-  return clip ? {id:clip.background,image:clip.image,color:clip.color} : {id:canvas?.background,image:canvas?.backgroundImage,color:canvas?.color}
+export function backgroundAt(canvas,ms,overlay=false) {
+  const clip=canvas?.backgrounds?.findLast(item=>(item.placement==='overlay')===overlay&&ms>=item.start&&ms<item.end)
+  return clip ? {id:clip.background,image:clip.image,color:clip.color,opacity:clip.opacity} : overlay?{}:{id:canvas?.background,image:canvas?.backgroundImage,color:canvas?.color}
 }
 export const overlayFont = (font, uploaded) => font === 'uploaded' && uploaded
   ? uploadedFontChoice(uploaded) : typefaces.includes(font) ? fontChoice(font) : undefined
@@ -155,16 +155,18 @@ function textWidth(line,family,weight,size) {
 export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefined, overlayIndex = 0) {
   if (!canvas) return ''
   const parts = []
-  const background=backgroundAt(canvas,ms)
-  if (background.id || isRaster(background.image?.data)) {
+  for(const [index,background] of [backgroundAt(canvas,ms),backgroundAt(canvas,ms,true)].entries()){
+    if(!background.id&&!isRaster(background.image?.data))continue
+    const layerId=serial+'-background-'+index
     const inset = canvasInset*100
     const art = isRaster(background.image?.data)
       ? `<image href="${background.image.data}" width="${100*aspect}" height="100" transform="scale(${1/aspect} 1)" preserveAspectRatio="xMidYMid slice"/>`
-      : backgroundArtwork(background.id, serial+'-art', ms, background.color)
+      : backgroundArtwork(background.id, layerId+'-art', ms, background.color)
+    if(index){parts.push(`<g opacity="${(background.opacity??45)/100}">${art}</g>`);continue}
     const edge = 100-inset
     const radius = (edge-inset)*.07
     const cutout = `M${inset+radius} ${inset}H${edge-radius}Q${edge} ${inset} ${edge} ${inset+radius}V${edge-radius}Q${edge} ${edge} ${edge-radius} ${edge}H${inset+radius}Q${inset} ${edge} ${inset} ${edge-radius}V${inset+radius}Q${inset} ${inset} ${inset+radius} ${inset}Z`
-    parts.push(`<defs><clipPath id="${serial}"><path clip-rule="evenodd" d="M0 0H100V100H0Z${cutout}"/></clipPath></defs><g clip-path="url(#${serial})">${art}</g>`)
+    parts.push(`<defs><clipPath id="${layerId}"><path clip-rule="evenodd" d="M0 0H100V100H0Z${cutout}"/></clipPath></defs><g clip-path="url(#${layerId})">${art}</g>`)
   }
   const image = canvas.overlay
   if (isRaster(image?.data) && [image.x,image.y,image.size].every(Number.isFinite)) {

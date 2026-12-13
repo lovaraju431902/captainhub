@@ -4,7 +4,7 @@ import path from 'node:path'
 
 const prefix = 'captainhub/builtin/v1'
 export const mime = {'.ttf':'font/ttf','.otf':'font/otf','.woff':'font/woff','.woff2':'font/woff2','.mp4':'video/mp4',
-  '.webm':'video/webm','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg',
+  '.webm':'video/webm','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.wav':'audio/wav',
   '.svg':'image/svg+xml','.pcm':'application/octet-stream','.json':'application/json'}
 
 export async function buildBuiltinIndex(root) {

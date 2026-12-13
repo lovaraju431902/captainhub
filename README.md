@@ -7,7 +7,7 @@ CaptainHub is a browser-based subtitle editor for creators making short videos a
 Use the same stack on your Windows laptop and on Hetzner. Docker runs the API,
 the caption and render workers, RabbitMQ, and Redis. Supabase holds the
 database. Cloudflare R2 holds videos and exports. OpenAI handles caption
-generation and translation, and Razorpay handles credit purchases.
+generation and translation, and Razorpay handles credit purchases. See the [AI provider setup](docs/AI-PROVIDERS.md) for Groq speech, OpenAI text and vision, and local operation.
 
 ### 1. Configure the services
 

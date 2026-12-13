@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {defaultStyle,documentSchema,makeCue} from '../shared/captions.mjs'
+import {randomCaptionClips} from '../shared/caption-sounds.mjs'
+import {backgroundAt,canvasArtwork} from '../shared/canvas-backgrounds.mjs'
+import {layoutEntranceSound,suppressLayoutSound,syncLayoutSounds} from '../shared/layout-sounds.mjs'
+import {backdropAt} from '../shared/video-backdrops.mjs'
+import {layouts,videoLook} from '../shared/video-effects.mjs'
+const id=()=>crypto.randomUUID()
+const effect=(type,start,end,fields={})=>({id:id(),type,start,end,...fields})
+const doc=()=>({style:defaultStyle,tracks:[{id:'original',label:'Original',cues:[]}]})
+
+test('generated and saved sound effects can exceed the former 80-clip cap',()=>{
+  const cues=Array.from({length:120},(_,i)=>makeCue('Word '+i,i*500,i*500+200))
+  const soundEffects=randomCaptionClips(cues,60000)
+  assert.equal(soundEffects.length,120)
+  const videoEffects=Array.from({length:81},(_,i)=>effect('camera-push',i*500,i*500+200))
+  assert.equal(documentSchema.safeParse({...doc(),videoEffects,soundEffects}).success,true)
+})
+test('each real layout gets an independent synchronized entrance sound',()=>{
+  const videoEffects=layouts.filter(([type])=>type!=='film-grain').map(([type],i)=>effect(type,i*1000,i*1000+500))
+  const project={...doc(),videoEffects:[...videoEffects,effect('color-wash',0,500),effect('film-grain',0,500)]}
+  const clips=syncLayoutSounds(project)
+  assert.equal(clips.length,videoEffects.length)
+  assert.equal(new Set(clips.map(clip=>clip.sound)).size,clips.length)
+  assert.equal(layoutEntranceSound('color-wash'),undefined)
+  const layout=videoEffects[0]
+  clips[0].volume=11
+  layout.start=200
+  assert.equal(syncLayoutSounds(project)[0].start,200)
+  assert.equal(project.soundEffects[0].volume,11)
+  suppressLayoutSound(project,project.soundEffects[0])
+  assert.equal(syncLayoutSounds(project).length,videoEffects.length-1)
+  project.videoEffects=[]
+  assert.deepEqual(syncLayoutSounds(project),[])
+})
+test('framed artwork and transparent artwork can be active together',()=>{
+  const canvas={backgrounds:[{id:id(),start:0,end:900,background:'static-solid-color',color:'#abcabc'},
+    {id:id(),start:50,end:950,background:'static-solid-color',color:'#e21912',placement:'overlay',opacity:37}]}
+  assert.equal(documentSchema.safeParse({...doc(),canvas}).success,true)
+  assert.equal(backgroundAt(canvas,100).color,'#abcabc')
+  assert.equal(backgroundAt(canvas,100,true).color,'#e21912')
+  assert.match(canvasArtwork(canvas,'test',100),/<g opacity="0.37">/)
+})
+test('transparent video stays separate from scene placement and tint settings survive',()=>{
+  const subject={kind:'video',backdropMode:'subject',start:0,end:1000}
+  const transparent={kind:'video',backdropMode:'overlay',start:0,end:1000}
+  assert.equal(backdropAt([subject,transparent],100),subject)
+  const layout=effect('lower-split',0,1000,{backgroundAssetId:id()})
+  const tint=effect('color-wash',0,1000,{tintColor:'#c9052e',tintOpacity:42})
+  const look=videoLook([layout,tint],500,160,240)
+  assert.equal(look.layoutClip,layout)
+  assert.equal(look.wash,'#c9052e')
+  assert.equal(look.washOpacity,.42)
+  assert.equal(documentSchema.safeParse({...doc(),videoEffects:[layout,tint]}).success,true)
+})

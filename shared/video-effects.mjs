@@ -20,8 +20,8 @@ export const shortVideoEffects = [
   ['bounce','Bounce'], ['colour','Colour'], ['cinema-bars','Cinema Bars'], ['rainbow','Rainbow'], ['blur-pulse','Blur Pulse'],
   ['vibrant','Vibrant'], ['tilt','Tilt'], ['film-look','Film Look'], ['whip-pan','Whip Pan'], ['ken-burns','Ken Burns'],
   ['breathe','Breathe'], ['glitch','Glitch'], ['fire-flash','Fire Flash'], ['torch','Torch'], ['fade','Fade'],
-  ['bottom-vignette','Bottom Vignette'],
-  ['chroma-green','Green Chroma Key'], ['chroma-blue','Blue Chroma Key'],
+  ['bottom-vignette','Bottom Vignette'], ['color-wash','Color Overlay'],
+  ['chroma-green','Green Chroma Key'], ['chroma-blue','Blue Chroma Key'], ['chroma-custom','Multi-color Chroma Key'],
   ['camera-parallax','Camera Parallax'], ['camera-push','Camera Zoom In'], ['camera-pull','Smooth Zoom Out'],
 ]
 const flashDefinitions = [
@@ -51,8 +51,8 @@ const flashes = new Map(flashDefinitions.map(([id,,...settings]) => ['flash-'+id
 export const videoEffects = [...shortVideoEffects,...flashEffects,...longEffectGroups.flatMap(group=>group.items)]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
-export const chromaKeys = new Set(['chroma-green','chroma-blue'])
-export const effectFilter = (look,id,gradeId) => [look.chroma && `url(#${id}-${look.chroma})`,
+export const chromaKeys = new Set(['chroma-green','chroma-blue','chroma-custom'])
+export const effectFilter = (look,id,gradeId,customId) => [look.chroma === 'custom' ? customId && `url(#${customId})` : look.chroma && `url(#${id}-${look.chroma})`,
   look.referenceGrade && gradeId && `url(#${gradeId})`,look.media.filter!=='none' && look.media.filter].filter(Boolean).join(' ') || 'none'
 export function chromaFilters(id) {
   return [['green','-3 6 -3'],['blue','-3 -3 6']].map(([name,channels])=>
@@ -92,7 +92,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
     : null
   let x = 0, y = 0, scale = 1, angle = 0, brightness = 1, saturate = 1, hue = 0, contrast = 1, blur = 0, invert = 0, sepia = 0
   let overlay = '', opacity = 0, bars = 0, bottom = 0, bottomColor = '#10091c', chroma
-  let grain = null
+  let grain = null, wash = '#ff2618', washOpacity = 0
   const tint = (color, alpha) => { if (alpha >= opacity) { overlay = color; opacity = alpha } }
   for (const clip of active) {
     const t = amount(clip)
@@ -181,7 +181,8 @@ export function videoLook(clips, ms, width, height, mask = false) {
         if (strength>=bottom) {bottom=strength;bottomColor=clip.vignetteColor ?? '#10091c'}
         break
       }
-      case 'chroma-green': case 'chroma-blue': if (!mask) chroma=clip.type.slice(7); break
+      case 'color-wash': if (!mask) {wash=clip.tintColor??'#ff2618';washOpacity=(clip.tintOpacity??35)/100} break
+      case 'chroma-green': case 'chroma-blue': case 'chroma-custom': if (!mask) chroma=clip.type.slice(7); break
       case 'camera-parallax': {
         const k=ease(Math.min(t,1-t)*5)
         x+=Math.sin(t*Math.PI*2)*.045*k; y-=.022*k; scale*=1+.14*k
@@ -255,7 +256,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
   ].filter(Boolean).join(' ') || 'none'
   const recipe=!mask && referenceGrade(grade?.type) ? grade : null
   const gradeAmount = recipe ? motionFor(recipe)?.opacity ?? 1 : 0
-  return { layout:Boolean(layout), background:mask ? '#000' : background, overlay, opacity, bars, bottom: mask ? 0 : bottom, bottomColor, chroma, grain:mask ? null : grain, decor,
+  return { layout:Boolean(layout), layoutClip:layout, background:mask ? '#000' : background, overlay, opacity, wash, washOpacity, bars, bottom: mask ? 0 : bottom, bottomColor, chroma, chromaColors:key?.chromaColors, grain:mask ? null : grain, decor,
     referenceGrade:gradeAmount>0 ? recipe?.type : undefined,gradeAmount,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }

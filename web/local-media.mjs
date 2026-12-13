@@ -1,10 +1,12 @@
+import {removeEdgeBackground} from './png-background.mjs'
+
 export function toBase64(bytes) {
   let raw = ''
   for (let i=0;i<bytes.length;i+=8192) raw += String.fromCharCode(...bytes.subarray(i,i+8192))
   return btoa(raw)
 }
 
-export async function localImage(file, maxDimension = 960, cropTransparency = false) {
+export async function localImage(file, maxDimension = 960, cropTransparency = false, removeBackground = false) {
   if (!file || file.size > 15 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choose a PNG, JPG, or WebP image up to 15 MB.')
   const image = await createImageBitmap(file)
   try {
@@ -14,6 +16,11 @@ export async function localImage(file, maxDimension = 960, cropTransparency = fa
     canvas.height = Math.max(1,Math.round(image.height*scale))
     const context = canvas.getContext('2d')
     context.drawImage(image,0,0,canvas.width,canvas.height)
+    if(removeBackground){
+      const pixels=context.getImageData(0,0,canvas.width,canvas.height)
+      if(!removeEdgeBackground(pixels))throw new Error('No solid background was detected at the image edges. Upload as-is to keep the original.')
+      context.putImageData(pixels,0,0)
+    }
     let result = canvas
     if (cropTransparency) {
       const {width,height} = canvas

@@ -149,26 +149,37 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
   function stopPngPreview(){
     if(!pngPreview)return
     cancelAnimationFrame(pngPreview.frame)
-    pngPreview.image.removeAttribute('style')
+    pngPreview.node?.classList.remove('preview-overlay-transition')
+    frame.classList.remove('overlay-transition-preview')
     pngPreview=undefined
   }
   function startPngPreview(button){
     if(pngPreview?.button===button||matchMedia('(prefers-reduced-motion: reduce)').matches)return
     stopPngPreview()
     const direction=button.dataset.pngDirection
-    const image=button.querySelector('.png-motion-image')
+    const item=selected()
+    if(!item)return
+    const index=entries().indexOf(item)
+    const selector='[data-styled-overlay="'+item.id+'"] [data-caption-page], [data-timed-overlay="'+index+'"] [data-overlay-content]'
     const duration=1250
     const start=performance.now()
     const style={in:'none',out:'none',[direction]:button.dataset.pngAnimation}
-    const active={button,image}
+    const active={button}
+    frame.classList.add('overlay-transition-preview')
     pngPreview=active
     const tick=now=>{
       if(!button.isConnected){stopPngPreview();return}
+      const image=frame.querySelector(selector)
+      if(active.node!==image){active.node?.classList.remove('preview-overlay-transition');active.node=image}
+      if(!image){active.frame=requestAnimationFrame(tick);return}
+      image.classList.add('preview-overlay-transition')
       const pose=cueMotion(style,(now-start)%(duration+250),0,duration,1000)
-      image.style.transform='translate('+pose.x*20+'%,'+pose.y*20+'%) rotate('+pose.rotation+'deg) scale('+pose.sx+','+pose.sy+')'
-      image.style.opacity=pose.opacity
-      image.style.filter=pose.blur?'blur('+pose.blur*2+'px)':'none'
-      image.style.clipPath='inset(0 '+(1-pose.reveal)*100+'% 0 0)'
+      image.style.setProperty('--preview-move',pose.x*40+'% '+pose.y*40+'%')
+      image.style.setProperty('--preview-rotate',pose.rotation+'deg')
+      image.style.setProperty('--preview-scale',pose.sx+' '+pose.sy)
+      image.style.setProperty('--preview-opacity',pose.opacity)
+      image.style.setProperty('--preview-blur',pose.blur*8+'px')
+      image.style.setProperty('--preview-clip',(1-pose.reveal)*100+'%')
       active.frame=requestAnimationFrame(tick)
     }
     active.frame=requestAnimationFrame(tick)
@@ -188,6 +199,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     panel.innerHTML = '<div class="timed-overlays-panel"><div class="timed-add"><button type="button" class="button primary" data-new-overlay-text>'+
       icon('type')+' Add text</button><label class="button secondary timed-upload">'+icon('upload')+
       ' Upload PNG<input type="file" accept="image/png,.png" data-new-overlay-image aria-label="Upload PNG overlay"></label></div>'+
+      '<label class="button secondary timed-upload">Upload PNG &amp; remove background<input type="file" accept="image/png,.png" data-new-overlay-image="remove" aria-label="Upload PNG and remove background"></label>'+
       '<details class="paper-overlays"><summary>Torn paper PNGs</summary><div class="paper-overlay-grid">'+paperStyles.map(([id,name])=>'<button type="button" data-add-paper="'+id+'"><img alt="" src="'+paperAsset(id).thumbnail+'"><span>'+
         escape(name)+'</span></button>').join('')+'</div></details>'+textPngLibrary()+
       (layers.length ? '<section class="timed-group"><h3>Layers · Front to back</h3><div class="timed-list" aria-label="Overlay layers">'+layers.map(entry=>
@@ -366,7 +378,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       control.value=''
       if (file.type!=='image/png') return notice('Choose a PNG image.')
       try {
-        const asset=await localImage(file,960,true)
+        const asset=await localImage(file,960,true,control.dataset.newOverlayImage==='remove')
         if (project()===current && !locked()) add('image',asset)
       } catch (error) {notice(error.message)}
       return

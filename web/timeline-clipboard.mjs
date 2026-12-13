@@ -50,6 +50,7 @@ export function setupTimelineClipboard({lane,copy,paste,project,track,time,locke
     }
     const originalStart=item.start
     item.id=id
+    if(key==='soundEffects')delete item.layoutEffectId
     item.start=start
     if(item.end!=null){
       item.end=Math.min(start+item.end-originalStart,hasMedia?durationMs:86_400_000)
@@ -67,7 +68,11 @@ export function setupTimelineClipboard({lane,copy,paste,project,track,time,locke
     const dest=key==='caption'?updated.tracks.find(entry=>entry.id===track().id):container(updated,key)
     const field=key==='caption'?'cues':key
     dest[field]=[...(dest[field]??[]),item]
-    if(!documentSchema.safeParse(updated).success)return notice('This item would exceed the project or timeline limit.')
+    const parsed=documentSchema.safeParse(updated)
+    if(!parsed.success){
+      const limit=parsed.error.issues[0]
+      return notice(limit.code==='too_big'?'This track has reached its limit for '+key+'.':limit.message)
+    }
     if(key==='caption')track().cues=dest[field]
     else container(doc,key)[key]=dest[field]
     selection={key,id,word:-1,owner:project()}

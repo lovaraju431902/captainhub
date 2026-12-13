@@ -2,6 +2,8 @@
 .env
 .env.*
 node_modules
+asset-hub/.next
+asset-hub/.data
 **/node_modules
 .studio
 .captainhub

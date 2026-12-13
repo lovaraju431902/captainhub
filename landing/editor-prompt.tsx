@@ -9,10 +9,11 @@ import {describePromptEdit} from '../shared/prompt-edits.mjs'
 
 type Edit = Parameters<typeof describePromptEdit>[0]
 type Plan = {edits:Edit[];unsupported:string[];target:string}
-type Result = {applied:number;skipped:string[];generate:boolean}
-type Bridge = {plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Result; undo:()=>void}
+type Result = {applied:number;skipped:string[];generate:boolean;generated?:boolean}
+type Bridge = {plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Promise<Result>; undo:()=>void}
 const examples = [
-  'Use Cinematic Gold and animate captions word by word',
+  'Auto edit this reel with captions, graphics and music',
+  'Add a hen PNG at 1.2 seconds',
   'Add Bottom Vignette for 4 seconds',
   'Set background music to 25%',
 ]
@@ -34,25 +35,27 @@ function EditorPrompt({plan,apply,undo}:Bridge){
     catch(error){setError(error instanceof Error?error.message:'Could not prepare edits.')}
     finally{setWorking(false)}
   }
-  function applyPlan(){
-    if(!proposal)return
+  async function applyPlan(){
+    if(!proposal||working)return
+    setWorking(true)
     setError('')
     try {
-      const result=apply(proposal)
+      const result=await apply(proposal)
       setSummary([
         result.applied ? `Applied ${result.applied} ${result.applied===1?'edit':'edits'}.` : '',
-        result.generate ? 'Caption generation opened.' : '',
+        result.generated ? 'Captions generated.' : '',
         result.skipped.length ? 'Skipped because the required media or timeline space was unavailable: '+result.skipped.join(', ') : '',
       ].filter(Boolean).join(' '))
-      if(result.applied)setCanUndo(true)
+      if(result.applied||result.generated)setCanUndo(true)
       setProposal(undefined)
       setInput('')
     } catch(error){setError(error instanceof Error?error.message:'Could not apply edits.')}
+    finally{setWorking(false)}
   }
   return <Card className="prompt-card">
     <CardHeader className="prompt-heading">
       <CardTitle><Sparkles size={17} aria-hidden="true"/> Edit with a prompt</CardTitle>
-      <CardDescription>Describe a change and review it before applying.</CardDescription>
+      <CardDescription>Describe a change and review it before applying. Generating missing captions uses transcription credits.</CardDescription>
     </CardHeader>
     <Separator/>
     <CardContent className="prompt-content">
@@ -67,7 +70,7 @@ function EditorPrompt({plan,apply,undo}:Bridge){
         {proposal.edits.length>0&&<ul>{proposal.edits.map((edit,index)=><li key={index}>{describePromptEdit(edit)}</li>)}</ul>}
         {proposal.unsupported.length>0&&<p className="prompt-status">Couldn’t plan: {proposal.unsupported.join('; ')}.</p>}
         <div className="prompt-plan-actions">
-          {proposal.edits.length>0&&<Button size="sm" type="button" onClick={applyPlan}>Apply edits</Button>}
+          {proposal.edits.length>0&&<Button size="sm" type="button" disabled={working} onClick={()=>void applyPlan()}>Apply edits</Button>}
           <Button size="sm" type="button" variant="ghost" onClick={()=>setProposal(undefined)}>Dismiss</Button>
         </div>
       </section>}

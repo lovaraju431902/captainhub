@@ -99,7 +99,8 @@ const mask = Boolean(args['mask-video']);
 const outputFps = captions.video.fps;
 const sourceFps = Math.min(outputFps, Math.max(1, Math.ceil(Number(args['source-fps']) || outputFps)));
 const insert = args['insert-fit'] && {fit:args['insert-fit'],background:args['insert-background']};
-const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, ranges:captions.effectRanges ?? [], ...(insert && {insert})} : {captions, style, layer, ranges:captions.captionRanges ?? []};
+const layoutFrames = {};
+const inputProps = videoEffects ? {captions, clips:videoEffects, mask, sourceFps, layoutFrames, ranges:captions.effectRanges ?? [], ...(insert && {insert})} : {captions, style, layer, ranges:captions.captionRanges ?? []};
 let lastUpdate = 0;
 function report(progress) {
   if (!args.progress || (progress < 1 && Date.now() - lastUpdate < 750)) return;
@@ -146,6 +147,17 @@ if (videoEffects) {
   await decode;
   const last = String(sourceFrames - 1).padStart(6, '0') + (mask ? '.png' : '.jpg');
   if (!fs.existsSync(path.join(pictures, last))) die('FFmpeg could not decode enough video frames for the effects.');
+  if(args['layout-media']){
+    const assets=JSON.parse(fs.readFileSync(rp(args['layout-media']),'utf8'));
+    for(const [id,{file,durationMs}] of Object.entries(assets)){
+      const target=path.join(bundleDir,'public','layout-'+id);
+      fs.mkdirSync(target,{recursive:true});
+      await promisify(execFile)(process.env.FFMPEG_PATH||'ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-threads','2','-i',file,'-map','0:v:0','-an',
+        '-t',String(durationMs/1000+1/outputFps),'-filter_threads','2','-vf',`fps=${outputFps},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`,
+        '-threads','2','-q:v','3','-start_number','0',path.join(target,'%06d.jpg')]);
+      layoutFrames[id]=fs.readdirSync(target).filter(name=>name.endsWith('.jpg')).length;
+    }
+  }
   if (videoEffects.some(clip => usesFilmGrain(clip.type))) {
     fs.copyFileSync(path.resolve(here, '../public/film-grain.png'), path.join(bundleDir, 'public', 'film-grain.png'));
   }

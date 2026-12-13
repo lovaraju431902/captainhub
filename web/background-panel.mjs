@@ -8,7 +8,7 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
   const artwork=frame.querySelector('#canvas-artwork')
   const labels=new Map(canvasBackgrounds.map(item=>[item.id,item.name]))
   const empty={}
-  let cache, selectedId, drag, category='Animated'
+  let cache, selectedId, drag, category='Animated', placement='frame'
   const controls=()=>project().document.canvas ?? empty
   const clips=()=>controls().backgrounds ?? []
   const selected=()=>clips().find(clip=>clip.id===selectedId)
@@ -17,9 +17,10 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
   function paint(ms) {
     const canvas=controls(), style=project().document.style
     const active=backgroundAt(canvas,ms)
-    const stamp=canvas.overlays?.length ? ms : active.id?.startsWith('animated-') ? Math.floor(ms/40)*40 : 0
+    const overlay=backgroundAt(canvas,ms,true)
+    const stamp=canvas.overlays?.length ? ms : (active.id?.startsWith('animated-')||overlay.id?.startsWith('animated-')) ? Math.floor(ms/40)*40 : 0
     const aspect=project().width/project().height||9/16
-    const key=[canvas,stamp,active.id,active.image,active.color,aspect,style.uploadedFont,style.uploadedFonts]
+    const key=[canvas,stamp,active.id,active.image,active.color,overlay.id,overlay.image,overlay.color,overlay.opacity,aspect,style.uploadedFont,style.uploadedFonts]
     if (cache?.every((value,index)=>value===key[index])) return
     cache=key
     frame.classList.toggle('has-canvas-background',Boolean(active.id||active.image))
@@ -43,7 +44,10 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
   function render() {
     const clip=selected(), canvas=controls()
     panel.innerHTML='<section class="canvas-tools"><label class="button secondary timed-upload">Upload background<input type="file" data-bg-upload accept="image/png,image/jpeg,image/webp"></label>'+
-      '<p>Choose a background to add it at the playhead. Drag its edges in the timeline to resize.</p>'+
+      '<label>Place artwork<select data-bg-placement><option value="frame"'+((clip?.placement??placement)==='frame'?' selected':'')+'>Around video</option><option value="overlay"'+((clip?.placement??placement)==='overlay'?' selected':'')+'>Over video</option></select></label>'+
+      '<button type="button" class="button secondary" data-bg-preset="static-solid-color">Add solid color</button>'+
+      (clip?.placement==='overlay'?'<label>Overlay opacity<input type="range" min="0" max="100" data-bg-opacity value="'+(clip.opacity??45)+'"></label>':'')+
+      '<p>Resize an artwork clip by dragging its timeline edges.</p>'+
       (clip?'<div class="timed-pair"><label>Start (seconds)<input type="number" min="0" step=".01" data-bg-field="start" value="'+clip.start/1000+'"></label>'+
         '<label>End (seconds)<input type="number" min="0" step=".01" data-bg-field="end" value="'+clip.end/1000+'"></label></div>':'')+
       (canvas.background||canvas.backgroundImage?'<button type="button" class="button secondary" data-clear-legacy-bg>Clear full-video background</button>':'')+
@@ -64,7 +68,7 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
     if(!project().hasMedia||!max) return notice('Upload a video to add a timed background.')
     if(clips().length>=20 || clips().reduce((size,clip)=>size+(clip.image?.data.length??0),properties.image?.data.length??0)>1_000_000) return notice('This project reached its background clip or image limit.')
     const start=bound(time(),0,Math.max(0,max-250))
-    const clip={id:crypto.randomUUID(),start,end:Math.min(max,start+3000),...properties}
+    const clip={id:crypto.randomUUID(),start,end:Math.min(max,start+3000),placement,...properties}
     selectedId=clip.id
     write([...clips(),clip])
     seek(start)
@@ -77,9 +81,22 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
     else if(target.dataset.bgPreset)add({background:target.dataset.bgPreset})
     else{project().document.canvas={...controls(),background:undefined,backgroundImage:undefined};write(clips())}
   })
+  panel.addEventListener('input',event=>{
+    const clip=selected(),target=event.target
+    if(locked()||!clip||!target.matches('[data-bg-opacity],[data-bg-color]'))return
+    if(target.matches('[data-bg-opacity]'))clip.opacity=target.valueAsNumber
+    else clip.color=target.value
+    repaint()
+  })
   panel.addEventListener('change',async event=>{
     if(locked())return
     const target=event.target, clip=selected()
+    if(target.matches('[data-bg-placement]')){
+      placement=target.value
+      if(clip){clip.placement=placement;write([...clips()])}
+      return
+    }
+    if(clip&&target.matches('[data-bg-opacity]')){clip.opacity=target.valueAsNumber;write([...clips()]);return}
     if(target.matches('[data-bg-upload]')&&target.files[0]){
       const owner=project()
       try{const image=await localImage(target.files[0]);if(owner===project()&&!locked())add({image})}

@@ -7,10 +7,12 @@ import { effectSoundIds, soundIds, soundTriggers } from './caption-sounds.mjs'
 import { canvasBackgrounds, isRaster } from './canvas-backgrounds.mjs'
 import { imageEffects, textBackgrounds } from './overlay-styles.mjs'
 import { groupCameraModes } from './overlay-motion.mjs'
+import { voiceEffectIds } from './voice-effects.mjs'
 import { referenceDesignSchema } from './reference-design.mjs'
 export { defaultStyle, typefaces } from './styles.mjs'
 
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
+const chromaColors = z.array(z.object({color,tolerance:z.number().int().min(1).max(100),softness:z.number().int().min(0).max(100)})).max(8)
 const assetName = z.string().min(1).max(100)
 const binary = max => z.string().min(4).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 const fontAsset = z.object({name:assetName,id:z.string().uuid(),data:binary(1_400_000)})
@@ -72,10 +74,10 @@ export const timelineMediaSchema = z.discriminatedUnion('kind',[
   timelineAsset.extend({...audioLevel.shape,kind:z.literal('video'),x:percent,y:percent,width:percent.min(5),height:percent.min(5),
     scale:z.number().min(25).max(200),fit:z.enum(['cover','contain','stretch']),
     backing:z.enum(['float','color','layout']).optional(),backingColor:color.optional(),
-    radius:z.number().min(0).max(45).optional(),backdropMode:z.enum(['card','split','subject']).optional(),
-    effects:z.array(z.enum(effectIds)).max(effectIds.length),vignetteColor:color.optional()}),
+    radius:z.number().min(0).max(45).optional(),backdropMode:z.enum(['card','split','subject','overlay']).optional(),opacity:percent.optional(),
+    effects:z.array(z.enum(effectIds)).max(effectIds.length),tintColor:color.optional(),tintOpacity:percent.optional(),chromaColors:chromaColors.optional(),vignetteColor:color.optional()}),
   timelineAsset.extend({kind:z.literal('music'),volume:percent,muted:z.boolean().optional()}),
-]).refine(clip=>clip.end>clip.start && (clip.kind!=='video' || clip.backdropMode || clip.end-clip.start<=3000),'Invalid timeline clip')
+]).refine(clip=>clip.end>clip.start,'Invalid timeline clip')
 const captionAppearance = styleSchema.pick({color:true,highlight:true,backdrop:true,box:true,font:true,bold:true,outline:true,
   scale:true,caseMode:true,lines:true,hidden:true,useUploadedFont:true,uploadedFontId:true,lineTypography:true,
   boxWidth:true,boxHeight:true,boxBorder:true,wordSpacing:true,lineSpacing:true}).partial().extend({
@@ -99,8 +101,8 @@ export const cueSchema = z.object({
 }).refine(cue => cue.end > cue.start, 'End must be after start')
 export const documentSchema = z.object({
   style: styleSchema,
-  voiceEffects:z.object({clean:z.boolean(),denoise:z.boolean(),dereverb:z.boolean(),speech:z.boolean(),deess:z.boolean(),
-    dehum:z.boolean(),loudness:z.boolean(),reduction:z.number().int().min(3).max(30)}).partial().optional(),
+  voiceEffects:z.object({...Object.fromEntries(voiceEffectIds.map(id=>[id,z.boolean().optional()])),
+    reduction:z.number().int().min(3).max(30).optional(),strength:z.partialRecord(z.enum(voiceEffectIds),percent).optional()}).optional(),
   audioMix:z.object({master:audioLevel.optional(),original:audioLevel.optional(),video:audioLevel.optional(),
     music:audioLevel.optional(),effects:audioLevel.optional()}).optional(),
   thumbnail:z.object({image:imageAsset,duration:z.number().int().min(250).max(15000)}).optional(),
@@ -108,7 +110,7 @@ export const documentSchema = z.object({
     id: z.enum([...soundIds,'local']), trigger: z.enum(soundTriggers.map(([id]) => id)), volume: z.number().int().min(0).max(100),muted:z.boolean().optional(),
   }).optional(),
   localSound:z.object({name:assetName,data:binary(256_000)}).optional(),
-  soundEffects:z.array(z.object({id:z.string().uuid(),sound:z.enum(effectSoundIds),start:time,volume:z.number().int().min(0).max(100),muted:z.boolean().optional(),automatic:z.boolean().optional()})).max(80).optional(),
+  soundEffects:z.array(z.object({id:z.string().uuid(),sound:z.enum(effectSoundIds),start:time,volume:z.number().int().min(0).max(100),muted:z.boolean().optional(),automatic:z.boolean().optional(),layoutEffectId:z.string().uuid().optional()})).optional(),
   timelineMedia:z.array(timelineMediaSchema).max(24).refine(clips=>new Set(clips.map(clip=>clip.id)).size===clips.length,'Timeline clips must be unique').optional(),
   canvas:z.object({
     background:z.enum(canvasBackgrounds.map(item=>item.id)).optional(),
@@ -116,6 +118,7 @@ export const documentSchema = z.object({
     backgroundImage:imageAsset.optional(),
     backgrounds:z.array(z.object({id:z.string().uuid(),start:time,end:time,
       background:z.enum(canvasBackgrounds.map(item=>item.id)).optional(),image:imageAsset.optional(),color:color.optional(),
+      placement:z.enum(['frame','overlay']).optional(),opacity:percent.optional(),
     }).refine(clip=>clip.end>clip.start && Boolean(clip.background||clip.image),'Invalid background clip')).max(20)
       .refine(clips=>clips.reduce((size,clip)=>size+(clip.image?.data.length??0),0)<=1_000_000,'Background images exceed the project limit').optional(),
     overlay:imageAsset.extend({x:z.number().min(0).max(100),y:z.number().min(0).max(100),size:z.number().min(5).max(100)}).optional(),
@@ -139,10 +142,11 @@ export const documentSchema = z.object({
   }).optional(),
   videoEffects: z.array(z.object({
     id: z.string().uuid(), type: z.enum(effectIds), start: time, end: time,
-    backgroundColor:color.optional(), radius:z.number().min(0).max(45).optional(),
-    vignetteColor:color.optional(),x:percent.optional(),y:percent.optional(),
+    backgroundColor:color.optional(), backgroundAssetId:z.string().uuid().optional(), tintColor:color.optional(),tintOpacity:percent.optional(),
+    layoutSoundOff:z.boolean().optional(),radius:z.number().min(0).max(45).optional(),
+    chromaColors:chromaColors.optional(),vignetteColor:color.optional(),x:percent.optional(),y:percent.optional(),
     enter:z.enum(effectEnter.map(([id])=>id)).optional(),exit:z.enum(effectExit.map(([id])=>id)).optional(),
-  }).refine(clip => clip.end > clip.start, 'End must be after start')).max(80).optional(),
+  }).refine(clip => clip.end > clip.start, 'End must be after start')).optional(),
   tracks: z.array(z.object({ id: z.string().min(1).max(64), label: z.string().min(1).max(100), cues: z.array(cueSchema).max(1500) })).min(1).max(12),
 }).superRefine((document, ctx) => {
   if (new Set(document.tracks.map(track => track.id)).size !== document.tracks.length) {
@@ -170,6 +174,11 @@ export const ordered = cues => [...cues].sort((a, b) => a.start - b.start || a.e
 function srtTime(ms) {
   return new Date(ms).toISOString().slice(11, 23).replace('.', ',')
 }
+export const toVtt = cues => 'WEBVTT\n\n'+ordered(cues).map(cue => {
+  const timestamp=ms=>srtTime(ms).replace(',','.')
+  const content=cueText(cue).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+  return timestamp(cue.start)+' --> '+timestamp(cue.end)+'\n'+content+'\n'
+}).join('\n')
 export const toSrt = cues => ordered(cues).map((cue, index) => `${index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cueText(cue)}\n`).join('\n')
 export function fromSrt(text) {
   const timestamp = /^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/

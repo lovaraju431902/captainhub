@@ -569,6 +569,14 @@ main {max-width:none;padding:12px}
 .clip-chroma-options .button {display:inline-flex;align-items:center;gap:4px;padding:5px 7px;font-size:11px}
 .clip-chroma-options .button[aria-pressed=true] {border-color:#7557d3;background:#f1eaff;color:#4521a1}
 .clip-chroma-swatch {width:9px;height:9px;border-radius:50%;background:#069a4b}
+.custom-chroma { grid-column:1/-1; min-width:0; padding:8px; border:1px solid var(--line,#e5e0ef); border-radius:10px }
+.custom-chroma-row { display:grid; grid-template-columns:1fr 1fr auto; gap:6px; align-items:end; margin:6px 0 10px }
+.custom-chroma-row label:first-child { grid-column:1/-2; display:flex; gap:8px; align-items:center }
+.custom-chroma-row label input[type=range] { width:100%; min-width:0 }
+.editor-assets { display:grid; gap:10px; min-width:0 }
+.editor-assets label { display:grid; gap:5px }
+.editor-assets article { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 5px; border-bottom:1px solid var(--line,#e5e0ef) }
+.editor-assets article small { display:block; overflow-wrap:anywhere; opacity:.75 }
 [data-clip-chroma=chroma-blue] .clip-chroma-swatch {background:#2463e9}
 .clip-chroma small {display:block;margin-top:6px;color:var(--muted);font-size:11px}
 .media-effects {display:flex;gap:4px;flex-wrap:wrap}
@@ -601,6 +609,13 @@ main {max-width:none;padding:12px}
 .bubble-handle {position:absolute;z-index:9;transform:translate(-50%,-50%);width:32px;height:32px;border-radius:50%;background:#fff;color:#4225a2;border:1px solid #7557d3;cursor:grab;touch-action:none;box-shadow:0 2px 8px #16102b66}
 .video-treatment::before {content:"";opacity:var(--bottom-vignette,0)}
 .has-canvas-background :is(#video-viewport,#foreground-viewport,#video-treatment) {border-radius:7%}
+.effect-wash {position:absolute;inset:0;pointer-events:none}
+.layout-backing-video {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.original-preview .effect-wash {position:absolute;inset:0;pointer-events:none}
+.layout-backing-video {visibility:hidden}
+.clip-placement {display:flex;flex-wrap:wrap;gap:6px;border:1px solid #e7e0ef;border-radius:10px;padding:8px}
+.effect-shortcuts {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.layout-background-controls {display:grid;grid-column:1/-1;gap:6px}
 .video-backdrop-host {position:absolute;inset:0;pointer-events:none}
 #video-backdrop-subject {visibility:hidden}
 .backdrop-matte-ready #video-backdrop-subject {visibility:visible}
@@ -660,3 +675,5 @@ main {max-width:none;padding:12px}
 .audio-control .audio-mute{min-height:32px;min-width:34px;padding:5px}
 .audio-control .audio-mute svg{width:16px;height:16px}
 .audio-control .audio-mute[aria-pressed=true]{background:#efe4ff;color:#5b2aaa;border-color:#cdb5ef}
+.preview-overlay-transition {transform-box:fill-box;transform-origin:center;translate:var(--preview-move);rotate:var(--preview-rotate);scale:var(--preview-scale);opacity:var(--preview-opacity);filter:blur(var(--preview-blur));clip-path:inset(-35% var(--preview-clip) -35% -35%)}
+.overlay-transition-preview #overlay-placement {visibility:hidden}

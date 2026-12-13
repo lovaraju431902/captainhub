@@ -1,6 +1,7 @@
 import { captionSoundEvents, decodeSoundPcm, defaultCaptionSound, importedSound, randomCaptionClips, soundEffectEvents, soundPresets, soundSampleRate, soundSamples, soundTriggers } from '../shared/caption-sounds.mjs'
 import { decodeLocalSound, localSound } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
+import {syncLayoutSounds, suppressLayoutSound} from '../shared/layout-sounds.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
 
@@ -45,7 +46,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
   const projectDocument = () => project().document
   const settings = () => projectDocument().captionSound ?? { ...defaultCaptionSound, id: 'none' }
   const library=new Map(soundPresets.map(sound=>[sound.id,sound]))
-  const clips=()=>projectDocument().soundEffects ?? []
+  const clips=()=>syncLayoutSounds(projectDocument())
   let selected, drag
   const active=()=>clips().find(clip=>clip.id===selected)
   const bound=value=>Math.max(0,Math.min(project().durationMs-1,Math.round(value)))
@@ -77,7 +78,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       if (!project().hasMedia || !track().cues.length) return notice('Add captions before generating timeline sound effects.')
       const sound=settings()
       const next=randomCaptionClips(track().cues,project().durationMs,sound,clips())
-      if(!next.some(clip=>clip.automatic))return notice('No automatic effects were generated. Check the volume, sync setting, or clip limit.')
+      if(!next.some(clip=>clip.automatic))return notice('No automatic effects were generated. Check the volume or sync setting.')
       projectDocument().soundEffects=next
       projectDocument().captionSound={...sound,id:'none'}
       selected=undefined
@@ -88,7 +89,6 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     const add=event.target.closest('[data-sfx-add]')
     if (!add || locked()) return
     if (!project().hasMedia) return notice('Upload a video to add a sound effect.')
-    if (clips().length>=80) return notice('A project can have up to 80 sound effects.')
     const clip={id:crypto.randomUUID(),sound:add.dataset.sfxAdd,start:bound(time()),volume:60}
     projectDocument().soundEffects=[...clips(),clip]
     selected=clip.id
@@ -100,6 +100,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     const value=event.target.valueAsNumber
     const clip=active()
     if (!field || !clip || locked() || !Number.isFinite(value)) return
+    if(field==='start' && clip.layoutEffectId)return
     clip[field]=field==='start'?bound(value*1000):Math.round(Math.max(0,Math.min(100,value)))
     commitEffects()
   })
@@ -113,7 +114,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
   lane.addEventListener('pointermove',event=>{
     if (drag?.pointer!==event.pointerId || drag.owner!==project() || locked() || !lane.clientWidth) return
     const dx=event.clientX-drag.x
-    if (!drag.moved && Math.abs(dx)<3) return
+    if (drag.clip.layoutEffectId || !drag.moved && Math.abs(dx)<3) return
     drag.moved=true
     drag.clip.start=bound(drag.start+dx/lane.clientWidth*drag.total)
     drag.slot.style.left=drag.clip.start*100/drag.total+'%'
@@ -139,7 +140,9 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
     const deletion=event.target.closest('[data-sfx-delete]')
     if (deletion) {
       const id=deletion.dataset.sfxDelete
-      projectDocument().soundEffects=clips().filter(clip=>clip.id!==id)
+      const sounds=clips()
+      suppressLayoutSound(projectDocument(),sounds.find(clip=>clip.id===id))
+      projectDocument().soundEffects=sounds.filter(clip=>clip.id!==id)
       if (selected===id) selected=undefined
       return commitEffects()
     }
@@ -246,7 +249,7 @@ export function setupCaptionSounds({ video, panel, project, track, change, repai
       '<label class="sound-upload">' + icon('upload') + ' Upload sync sound<input id="upload-caption-sound" aria-label="Upload sound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.webm"></label></div>' +
       '<label class="sync-choice">Caption sync<select id="caption-sound-choice">'+
       [['none','Off'],['auto','Auto preview'],...(asset?[['local',asset.name]]:[]),...soundPresets.map(sound=>[sound.id,sound.label])].map(([id,label])=>'<option value="'+id+'"'+(current.id===id?' selected':'')+'>'+escape(label)+'</option>').join('')+'</select></label>'+
-      (clip?'<label>Clip start (s)<input type="number" min="0" step=".01" data-sfx-field="start" value="'+(clip.start/1000).toFixed(3)+'"></label>'+
+      (clip?(clip.layoutEffectId?'<p>Linked to the layout entrance. Move the layout to move this sound.</p>':'<label>Clip start (s)<input type="number" min="0" step=".01" data-sfx-field="start" value="'+(clip.start/1000).toFixed(3)+'"></label>')+
       audioControl('effect','Selected effect',clip,icon):'')+'</div>' +
       '<div class="sound-library">' + [...groups].map(([group,sounds]) => '<section><h3>' + group + '</h3><ul class="sound-list">' + sounds.map(({id,label}) => {
         const { bars, duration } = soundCard(id,id==='local'?asset:undefined)

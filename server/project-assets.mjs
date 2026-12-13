@@ -1,9 +1,10 @@
 import { db } from './db.mjs'
 import { AppError } from './media.mjs'
 
-export async function timelineAssets(project, clips = []) {
-  if (!clips.length) return new Map()
-  const ids = [...new Set(clips.map(clip=>clip.assetId))]
+export async function timelineAssets(project, clips = [], effects = []) {
+  const layouts=effects.filter(effect=>effect.backgroundAssetId)
+  const ids=[...new Set([...clips.map(clip=>clip.assetId),...layouts.map(effect=>effect.backgroundAssetId)])]
+  if(!ids.length)return new Map()
   const assets = new Map((await db.projectAsset.findMany({
     where:{projectId:project.id,id:{in:ids}},
   })).map(asset=>[asset.id,asset]))
@@ -14,5 +15,6 @@ export async function timelineAssets(project, clips = []) {
       throw new AppError(422,'A timeline clip is missing its source or extends past its available media.')
     }
   }
+  for(const effect of layouts)if(assets.get(effect.backgroundAssetId)?.kind!=='video')throw new AppError(422,'The layout background video is missing.')
   return assets
 }

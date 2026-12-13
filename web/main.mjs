@@ -13,7 +13,7 @@ import { localFont, localImage } from './local-media.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
 import { fontChoice, projectFont, projectFonts, teluguFontFiles, uploadedFontChoice } from '../shared/fonts.mjs'
-import { cueSchema, cueText, defaultStyle, fromSrt, languages, makeCue, offlineRomanization, ordered, romanizedAudio, styleSchema, toSrt, typefaces, wordsFromText } from '../shared/captions.mjs'
+import { cueSchema, cueText, defaultStyle, fromSrt, languages, makeCue, offlineRomanization, ordered, romanizedAudio, styleSchema, toSrt, toVtt, typefaces, wordsFromText } from '../shared/captions.mjs'
 import { captionCase, captionSize, captionWords, captionStyleFor, catalog, compositionFor, cuePosition, timedWords, trackUsesForeground, usesAnimatedStyle, usesForeground } from '../shared/styles.mjs'
 import { icons } from './icons.mjs'
 import { foregroundPreview } from './foreground.mjs'
@@ -33,11 +33,15 @@ import {voiceEffects} from '../shared/voice-effects.mjs'
 import {voicePreview} from './voice-preview.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { jobCredits } from '../shared/billing.mjs'
+import {syncLayoutSounds} from '../shared/layout-sounds.mjs'
 import { backdropAt } from '../shared/video-backdrops.mjs'
 import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
 import { isStyledOverlay } from '../shared/styled-overlays.mjs'
 import { setupTimelineClipboard } from './timeline-clipboard.mjs'
 import { mixOptions, mixProject } from './custom-mix.mjs'
+import { regroupCues } from '../shared/caption-grouping.mjs'
+import { assetById, assetCategories } from '../shared/asset-catalog.mjs'
+import { samplePromptVideo } from './prompt-visuals.mjs'
 import { applyPromptEdits, planLocalPrompt, promptPlanSchema } from '../shared/prompt-edits.mjs'
 
 const $ = id => document.getElementById(id)
@@ -74,7 +78,7 @@ const duration = () => Math.max((state.project.durationMs || 0)+(state.project.d
 const effects = setupVideoEffects({
   project: () => state.project, time: () => state.playingMs, duration, seek, change,
   repaint: () => { paintPlayback(); advanceAnimation() },
-  openPanel: () => { state.view = 'effects'; renderInspector() }, locked: () => locked(),
+  openPanel: () => { state.view = 'effects'; renderInspector() }, locked: () => locked(), api, notice, original:()=>state.originalPreview,
 })
 const locked = () => Boolean(state.job || state.uploading || state.exportSubmitting)
 const thumbnailImage=document.createElement('img')
@@ -115,7 +119,7 @@ const mediaView = () => ({'video-clips':'video','background-music':'music','soun
 const timelineMedia = setupTimelineMedia({project:()=>state.project,video,panel:$('inspector-content'),layer:$('timeline-media-preview'),
   lanes:{video:$('timeline-video-clips'),music:$('timeline-music')},api,time:()=>state.playingMs,duration,seek,change,
   open:kind=>{state.view={video:'video-clips',music:'background-music',sfx:'sound-effects'}[kind];renderInspector();paintPlayback()},
-  current:mediaView,notice,locked,icon,escape:esc,available:()=>Boolean(state.config?.timelineMedia),suspended:()=>state.originalPreview})
+  current:mediaView,notice,locked,icon,escape:esc,available:()=>Boolean(state.config?.timelineMedia),suspended:()=>state.originalPreview,detect:()=>{if(foregroundState?.id===state.project.id&&foregroundState.url)return notice('Foreground detection is ready.');$('foreground-retry').click()}})
 const transitions = setupCaptionTransitions({
   panel:$('inspector-content'),selected,captionList:() => track().cues,
   trackKey:() => (state.project.id ?? 'workspace') + ':' + state.trackId,locked,change,escape:esc,
@@ -177,6 +181,8 @@ function change({audioOnly=false, immediate=false}={}) {
   if (!audioOnly) {
     animationInput = undefined
     overlayAnimationInput = undefined
+    const previous=state.project.document.soundEffects
+    if(syncLayoutSounds(state.project.document)!==previous)captionSounds.renderLane()
     captionSounds.invalidate()
     updateGenerationButton()
   }
@@ -721,7 +727,9 @@ function renderAudioMixer() {
       return '<div class="voice-effect"><label><input type="checkbox" data-voice-effect="'+key+'"'+(settings?.[key]?' checked':'')+'>'+
         '<span class="voice-icon">'+icon(glyph)+'</span><strong>'+label+'</strong></label>'+
         (key==='denoise'?'<label class="voice-reduction"'+(settings?.denoise?'':' hidden')+'>Reduction <output id="voice-reduction-value">'+
-          (settings?.reduction??12)+' dB</output><input type="range" data-voice-effect="reduction" min="3" max="30" value="'+(settings?.reduction??12)+'"></label>':'')+
+          (settings?.reduction??12)+' dB</output><input type="range" data-voice-effect="reduction" min="3" max="30" value="'+(settings?.reduction??12)+'"></label>':
+          '<label class="voice-reduction"'+(settings?.[key]?'':' hidden')+'>Amount <output>'+(settings?.strength?.[key]??50)+
+          '%</output><input type="range" data-voice-amount="'+key+'" min="0" max="100" value="'+(settings?.strength?.[key]??50)+'"></label>')+
         (key==='dereverb'&&settings?.dereverb?'<small>Reduces room tails between words.</small>':'')+'</div>'
     }).join('')+'</section>'
 }
@@ -739,6 +747,7 @@ one('.preview-compare').onclick=event=>{
   if(state.originalPreview){
     stopThumbnailPlayback()
     captionSounds.invalidate()
+    effects.pauseBackdrop()
     timelineMedia.pause()
     foreground.update('',0,false)
     $('foreground-status').hidden=true
@@ -762,11 +771,13 @@ mixPanel.addEventListener('click',event=>{
 })
 mixPanel.addEventListener('input',event=>{
   const input=event.target
-  const effect=input.dataset.voiceEffect
-  if(effect && !locked()){
+  const effect=input.dataset.voiceEffect,amount=input.dataset.voiceAmount
+  if((effect||amount) && !locked()){
     const doc=state.project.document
-    doc.voiceEffects={...doc.voiceEffects,[effect]:input.type==='checkbox'?input.checked:input.valueAsNumber}
-    if(effect==='denoise')mixPanel.querySelector('.voice-reduction').hidden=!input.checked
+    doc.voiceEffects=amount?{...doc.voiceEffects,strength:{...doc.voiceEffects?.strength,[amount]:input.valueAsNumber}}:
+      {...doc.voiceEffects,[effect]:input.type==='checkbox'?input.checked:input.valueAsNumber}
+    if(input.type==='checkbox')input.closest('.voice-effect').querySelector('.voice-reduction').hidden=!input.checked
+    if(amount)input.parentElement.querySelector('output').value=input.value+'%'
     if(effect==='reduction')$('voice-reduction-value').value=input.value+' dB'
     if(effect==='dereverb'){renderAudioMixer();mixPanel.querySelector('[data-voice-effect=dereverb]')?.focus({preventScroll:true})}
     voiceAudio(state.originalPreview?undefined:doc.voiceEffects,true)
@@ -1362,7 +1373,7 @@ function renderInspector() {
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
-    library:'Library',text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
+    library:'Library','asset-library':'Asset Hub',text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
     transition:'Transitions', 'sound-effects':'Sound Effects', 'background-music':'Background music', 'video-clips':'Video clips','audio-mixer':'Audio mixer',
     backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',custom:'Custom mix',
   }[view]
@@ -1381,6 +1392,7 @@ function renderInspector() {
   if (templates) { renderTemplates(); return }
   cancelCardAnimation()
   if (view === 'transcript') return
+  if (view === 'asset-library') { renderAssetHub(panel); return }
   if (view === 'library') { renderLibrary(panel); return }
   if (view === 'effects') { effects.renderPanel(); return }
   overlays.paint()
@@ -1397,6 +1409,92 @@ function renderInspector() {
   if (view === 'custom') { renderCustomMix(panel); return }
 
   renderEditTools(panel, cue, style)
+}
+let assetSearchTimer
+let assetSearchSequence=0
+const hubSearch={q:'',category:'',categories:assetCategories}
+function renderAssetHub(panel){
+  panel.innerHTML='<section class="editor-assets"><label>Category<select data-asset-category aria-label="Asset category"></select></label>'+
+    '<label>Search this category<input type="search" maxlength="220" placeholder="Search names, Telugu aliases, or tags" data-asset-search></label>'+
+    '<p role="status" data-asset-status></p><div data-asset-results></div><button hidden type="button" class="button secondary" data-asset-more>Load more</button></section>'
+  const category=panel.querySelector('[data-asset-category]'),input=panel.querySelector('[data-asset-search]')
+  const result=panel.querySelector('[data-asset-results]'),status=panel.querySelector('[data-asset-status]'),more=panel.querySelector('[data-asset-more]')
+  const populate=()=>{
+    category.replaceChildren(new Option('All categories',''),...hubSearch.categories.map(([id,label])=>new Option(label,id)))
+    category.value=hubSearch.category
+  }
+  populate()
+  input.value=hubSearch.q
+  let offset=0
+  async function load(append=false){
+    const sequence=++assetSearchSequence
+    status.textContent='Searching…'
+    more.hidden=true
+    if(!append)result.replaceChildren()
+    try {
+      const params=new URLSearchParams({q:hubSearch.q,offset:String(append?offset:0)})
+      if(hubSearch.category)params.set('category',hubSearch.category)
+      const data=await api('/api/library-assets?'+params)
+      if(sequence!==assetSearchSequence||!result.isConnected)return
+      if(data.categories?.length){hubSearch.categories=data.categories;populate()}
+      for(const item of data.items){
+        const row=document.createElement('article')
+        row.innerHTML='<div><strong></strong><small></small></div><button type="button" class="button secondary">+</button>'
+        row.querySelector('strong').textContent=item.name
+        row.querySelector('small').textContent=[item.teluguish,item.folder,item.format].filter(Boolean).join(' · ')
+        const button=row.querySelector('button')
+        const action=['template','font','transition'].includes(item.category)?'Apply ':'Add to timeline '
+        button.setAttribute('aria-label',action+item.name)
+        button.title=action+item.name
+        button.onclick=async()=>{
+          button.disabled=true
+          try { await insertHubAsset(item);status.textContent=item.name+' added.' }
+          catch(error){status.textContent=error.message}
+          finally{button.disabled=false}
+        }
+        result.append(row)
+      }
+      offset=data.next
+      more.hidden=offset==null
+      status.textContent=result.children.length?'':'No matching assets.'
+    } catch(error){if(sequence===assetSearchSequence)status.textContent=error.message}
+  }
+  input.oninput=()=>{hubSearch.q=input.value;clearTimeout(assetSearchTimer);assetSearchTimer=setTimeout(()=>{if(input.isConnected)void load()},240)}
+  category.onchange=()=>{hubSearch.category=category.value;clearTimeout(assetSearchTimer);void load()}
+  more.onclick=()=>load(true)
+  void load()
+}
+async function insertHubAsset(item){
+  if(locked()||!state.project.hasMedia)throw Error('Open a video project before adding assets.')
+  const project=state.project,trackId=state.trackId,version=state.editVersion,time=state.playingMs
+  const category=item.kind??item.category,mode=item.engineId
+  const edit=mode&&category==='template'?{kind:'template',id:mode}:
+    mode&&category==='transition'?{kind:item.phase==='out'?'exit':'entrance',id:mode}:
+    mode&&['effect','layout','background'].includes(category)?{kind:category==='background'?'background':'effect',id:mode,seconds:category==='effect'?5:10}:
+    {kind:'asset',id:item.id,seconds:['video','green-screen','music','sfx'].includes(category)?project.durationMs/1000:undefined}
+  const materials=edit.kind==='asset' && !(category==='font'&&mode)?await promptMaterials([edit],project.id):new Map()
+  if(state.project!==project||state.trackId!==trackId||state.editVersion!==version)throw Error('The project changed while loading this asset. Try again.')
+  const doc=structuredClone(project.document)
+  if(category==='font'){
+    const font=materials.get(item.id)?.font
+    const cue=doc.tracks.find(track=>track.id===trackId)?.cues.find(row=>row.id===selected()?.id)
+    const style=cue?(cue.appearance??={}):doc.style
+    if(mode){Object.assign(style,{font:mode,useUploadedFont:false});if(!cue)style.overrides=[...new Set([...(style.overrides??[]),'font'])]}
+    else if(font){
+      const next=[...(doc.style.uploadedFonts??[]),font]
+      if(!styleSchema.safeParse({...doc.style,uploadedFonts:next}).success)throw Error('The project font library is full.')
+      doc.style.uploadedFonts=next
+      Object.assign(style,{useUploadedFont:true,uploadedFontId:font.id})
+    } else throw Error('This font is unavailable.')
+  } else {
+    const result=applyPromptEdits(doc,trackId,time,project.durationMs,[edit],id=>setDefaultPreset(doc,trackId,id),materials)
+    if(!result.applied)throw Error('This asset could not be added to the current timeline.')
+  }
+  project.document=doc
+  change({immediate:true})
+  render()
+  advanceAnimation()
+  notice(item.name+' added.')
 }
 function paintLibraryPoster(){
   const poster=$('library-poster')
@@ -1760,9 +1858,11 @@ $('rename').onclick = () => showDialog('Rename project', field('Project name', '
 })
 $('track-tools').onclick = () => {
   const options = dialogButton('import-srt', 'import', 'Import SRT', 'Load captions into a new track') +
+    (track().cues.length?dialogButton('regroup-track','list','Regroup captions','Create a timed track using the existing words'):'') +
     (state.trackId === 'original' ? '' : dialogButton('remove-track', 'trash-2', 'Remove selected track'))
   showDialog('Track tools', options)
   $('import-srt').onclick = () => { dialog.close(); $('srt-file').click() }
+  if($('regroup-track'))$('regroup-track').onclick=openRegroupDialog
   if ($('remove-track')) $('remove-track').onclick = () => showDialog('Remove this track?', '<p>' + esc(track().label) + ' and its captions will be removed from this project.</p>', 'Remove track', () => {
     state.project.document.tracks = state.project.document.tracks.filter(item => item.id !== state.trackId)
     state.trackId = state.project.document.tracks[0].id
@@ -1770,6 +1870,28 @@ $('track-tools').onclick = () => {
     change()
     render()
   })
+}
+function openRegroupDialog(){
+  showDialog('Regroup captions',
+    '<div class="field"><label for="group-words">Words per caption</label><select id="group-words" name="words">'+
+    '<option value="0">Natural phrases</option>'+[1,2,3,4,5].map(n=>'<option value="'+n+'">'+n+'</option>').join('')+'</select></div>'+
+    field('Characters per line','chars','number','min="12" max="80" value="28" required')+
+    field('Minimum duration (ms)','minimum','number','min="0" max="3000" value="250" required')+
+    field('Maximum duration (ms)','maximum','number','min="500" max="12000" value="3500" required')+
+    '<p>Creates a new track with up to two lines per caption using the existing word timings.</p>','Create track',form=>{
+      const project=state.project, source=track()
+      if(project.document.tracks.length>=12)throw Error('Remove an unused track before creating another.')
+      const minimum=Number(form.get('minimum')),maximum=Number(form.get('maximum'))
+      if(maximum<minimum)throw Error('The maximum duration must be at least the minimum.')
+      const cues=regroupCues(source.cues,project.durationMs,{words:Number(form.get('words')),chars:Number(form.get('chars')),minimum,maximum})
+      if(cues.length>1500)throw Error('Choose larger groups to stay within the track caption limit.')
+      const id=crypto.randomUUID()
+      project.document.tracks.push({id,label:(source.label+' · Regrouped').slice(0,100),cues})
+      state.trackId=id
+      state.cueId=cues[0]?.id
+      change({immediate:true})
+      render()
+    })
 }
 $('srt-file').onchange = async event => {
   const file = event.target.files[0]
@@ -1913,17 +2035,17 @@ $('projects').onclick = () => showProjects().catch(error => notice(error.message
 function languageFields(draft = {}) {
   const options = (choices, current) => choices.map(([value,label]) => '<option value="' + esc(value) + '"' + (value === (current || '') ? ' selected' : '') + '>' + esc(label) + '</option>').join('')
   return '<div class="reel-languages"><div class="field"><label for="speech-language">Spoken audio</label><select id="speech-language" name="language">' +
-    options(sourceLanguages.filter(([,code]) => state.config?.captions !== 'local' || code.length !== 3).map(([label,code]) => [code,label]), draft.language) + '</select></div><div class="field"><label for="caption-language">Caption language</label><select id="caption-language" name="target">' +
-    options([['','Same as the audio'], ...languages.filter(([name]) => state.config?.captions !== 'local' || offlineRomanization.has(romanizedAudio[name]))
+    options(sourceLanguages.filter(([,code]) => code.length !== 3).map(([label,code]) => [code,label]), draft.language) + '</select></div><div class="field"><label for="caption-language">Caption language</label><select id="caption-language" name="target">' +
+    options([['','Same as the audio'], ...languages.filter(([name]) => state.config?.translation || state.config?.captions==='local' && offlineRomanization.has(romanizedAudio[name]))
       .map(([name]) => [name, name === 'Tenglish' ? 'Tenglish (romanized Telugu)' : name]),
-      ...(state.config?.captions === 'local' ? [] : [['custom','Other language or style']])], draft.target) +
+      ...(state.config?.translation ? [['custom','Other language or style']] : [])], draft.target) +
     '</select></div></div><div id="custom-reel-language"' + (draft.target === 'custom' ? '' : ' hidden') + '>' +
     field('Language or style', 'custom', 'text', 'maxlength="80" value="' + esc(draft.custom || '') + '" placeholder="e.g. Italian with English tech terms"') + '</div>'
 }
 function captionHelp() {
-  if (state.config?.captions === 'cloud') return 'Generating captions sends the audio to OpenAI.'
+  if (state.config?.captions === 'cloud') return 'Generating captions sends the audio to '+(state.config.transcriptionProvider==='groq'?'Groq':'OpenAI')+'.'
   if (state.config?.captions === 'local') return 'Audio is processed locally. For romanized captions, choose the matching spoken language.'
-  return 'Caption generation needs an OpenAI key or a local Whisper model.'
+  return 'Caption generation needs a configured speech provider.'
 }
 function matchesLocalLanguage(language, target) {
   return state.config?.captions !== 'local' || !target ||
@@ -2235,6 +2357,7 @@ async function monitor(job) {
       showRecent(await api(apiRoot() + '/jobs'))
       notice(job.type === 'translate' ? 'Translation track ready.' : current.provider === 'local' ? 'Captions generated locally.' : 'Captions ready.')
     }
+    return current.state==='done'
   } catch (error) {
     $('job-status').textContent = error.message
     notice(error.message)
@@ -2243,7 +2366,7 @@ async function monitor(job) {
     updateLock()
   }
 }
-async function startJob(type, extra = {}) {
+async function startJob(type, extra = {}, wait=false) {
   const exportJob = type === 'export'
   if (exportJob) {
     if (state.exportSubmitting) return
@@ -2254,6 +2377,7 @@ async function startJob(type, extra = {}) {
     await save()
     const job = await api(apiRoot() + '/jobs', 'POST', {type,revision:state.revision,trackId:state.trackId,...extra},
       {keepalive:exportJob})
+    if(wait)return await monitor(job)
     void monitor(job)
   } finally {
     if (exportJob) {
@@ -2297,7 +2421,7 @@ $('translate').onclick = async () => {
   await loadConfig()
   if (!gate()) return
   if (!track().cues.length) return notice('Add captions before translating.')
-  if (state.config?.captions !== 'cloud') return notice('Translation between languages requires OpenAI to be configured.')
+  if (!state.config?.translation) return notice('Translation between languages requires OpenAI to be configured.')
   const content = '<div class="field"><label for="target-language">Target language</label><select id="target-language" name="target">' +
     languages.map(([name]) => '<option>' + esc(name) + '</option>').join('') +
     '<option value="custom">Other language or style</option></select></div>' +
@@ -2309,11 +2433,11 @@ $('translate').onclick = async () => {
     $('field-custom').required = !($('custom-target').hidden)
   }
 }
-function downloadSrt() {
+function downloadSubtitles(format) {
   const link = document.createElement('a')
   const local = !state.project.id
-  link.href = local ? URL.createObjectURL(new Blob([toSrt(track().cues)], { type: 'text/plain;charset=utf-8' })) : apiRoot() + '/srt?track=' + encodeURIComponent(state.trackId)
-  link.download = 'captions.srt'
+  link.href = local ? URL.createObjectURL(new Blob([(format==='vtt'?toVtt:toSrt)(track().cues)], { type: 'text/plain;charset=utf-8' })) : apiRoot() + '/'+format+'?track=' + encodeURIComponent(state.trackId)
+  link.download = 'captions.'+format
   link.click()
   if (local) setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
@@ -2325,11 +2449,12 @@ $('export').onclick = () => {
   showDialog('Export', '<div class="field"><label for="export-resolution">MP4 resolution</label>' +
     '<select id="export-resolution" name="resolution">' + options + '</select></div>' +
     (state.config?.fastExport ? '<div class="field"><label for="export-mode">Render mode</label><select id="export-mode" name="renderMode"><option value="styled">Full style</option><option value="fast">Fast subtitles</option></select></div>' : '') +
-    '<p class="credit-warning">'+creditNote('MP4 export uses the credits shown above. SRT download is free.')+'</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
+    '<p class="credit-warning">'+creditNote('MP4 export uses the credits shown above. SRT and VTT downloads are free.')+'</p><p id="export-mode-help">Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.</p>' +
     '<p class="credit-warning">'+(state.project.expiresAt
       ? 'This project and all its files will be deleted after '+esc(new Date(state.project.expiresAt).toLocaleString())+'.'
       : 'The first successful MP4 export starts a 24-hour timer. When it ends, this project and all its files are deleted.')+'</p>'+
-    dialogButton('export-srt', 'file-text', 'Subtitle file', 'SRT with text and timing'), 'Export MP4', async form => {
+    dialogButton('export-srt', 'file-text', 'Download SRT', 'Subtitles with text and timing')+
+    dialogButton('export-vtt', 'file-text', 'Download VTT', 'WebVTT subtitles'), 'Export MP4', async form => {
     if (!gate()) return false
     if (!state.project.hasMedia) throw new Error('Upload a video to export an MP4.')
     await startJob('export', { resolution: form.get('resolution'),renderMode:form.get('renderMode') || undefined })
@@ -2339,8 +2464,8 @@ $('export').onclick = () => {
       ? 'Includes video effects, static captions, timeline sounds, and the end thumbnail. Choose Full style for word animations, behind-person text, overlays, and backgrounds.'
       : 'Includes video effects, animated captions, backgrounds, overlays, timeline sounds, and the end thumbnail.'
   }
-  $('export-srt').onclick = async () => {
-    try { await save(); downloadSrt(); dialog.close() }
+  for(const format of ['srt','vtt']) $('export-'+format).onclick=async()=>{
+    try { await save(); downloadSubtitles(format); dialog.close() }
     catch (error) { $('dialog-error').textContent = error.message }
   }
 }
@@ -2358,6 +2483,22 @@ function loadConfig() {
 void loadConfig()
 const promptContexts=new WeakMap()
 let promptUndo
+async function promptMaterials(edits,projectId){
+  const materials=new Map()
+  for(const id of new Set(edits.filter(edit=>edit.kind==='asset').map(edit=>edit.id))){
+    const builtin=assetById.get(id)
+    if(builtin?.category==='sfx'){materials.set(id,builtin);continue}
+    if(!projectId)throw new Error('Open a saved video project before adding library assets.')
+    const item=await api('/api/projects/'+projectId+'/library-asset','POST',{id})
+    if(item.data){
+      const blob=await (await fetch(item.data)).blob()
+      item.image=await localImage(new File([blob],item.name,{type:blob.type}),960,true)
+      delete item.data
+    }
+    materials.set(id,item)
+  }
+  return materials
+}
 $('toggle-prompt-panel').onclick=()=>{
   const panel=$('prompt-panel')
   panel.hidden=!panel.hidden
@@ -2377,9 +2518,14 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     const local=planLocalPrompt(prompt)
     const config=local.unsupported.length?(state.config??await loadConfig()):state.config
     let plan=local
-    if(local.unsupported.length&&config?.promptPlanning&&state.user&&context.project.id){
+    if(local.unsupported.length&&state.user&&context.project.id){
       try {
-        const response=await api('/api/projects/'+context.project.id+'/prompt-plan','POST',{prompt:local.unsupported.join('; ')})
+        await save()
+        const request=local.unsupported.join('; ')
+        const visual=/\b(?:reel|screen|chroma|b.roll|match|suggest|suitable)\b/i.test(request)?await samplePromptVideo(video.currentSrc||video.src,Boolean(config?.promptPlanning)):{}
+        context.request={prompt:request,trackId:context.trackId,...visual}
+        context.requestAt=Date.now()
+        const response=await api('/api/projects/'+context.project.id+'/prompt-plan','POST',context.request)
         const ai=promptPlanSchema.parse(response)
         plan={edits:[...local.edits,...ai.edits].slice(0,10),unsupported:ai.unsupported}
       } catch(error){if(!local.edits.length)throw error}
@@ -2390,14 +2536,20 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     promptContexts.set(proposed,context)
     return proposed
   },
-  apply(plan){
+  async apply(plan){
     const context=promptContexts.get(plan)
     if(locked()||!context||state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
       throw new Error('The editor has changed. Prepare a new plan first.')
+    const materials=await promptMaterials(plan.edits,context.project.id)
+    if(state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
+      throw new Error('The editor changed while loading assets. Prepare a new plan.')
     const before=state.project.document
     const doc=structuredClone(before)
-    const result=applyPromptEdits(doc,state.trackId,context.time,state.project.durationMs,plan.edits,
-      id=>setDefaultPreset(doc,state.trackId,id))
+    const captionsMissing=!track().cues.length
+    const generate=plan.edits.some(edit=>edit.kind==='generate')
+    const delayed=generate&&captionsMissing?plan.edits.filter(edit=>['animation','entrance','exit','position','captionColor'].includes(edit.kind)):[]
+    const result=applyPromptEdits(doc,state.trackId,context.time,state.project.durationMs,plan.edits.filter(edit=>!delayed.includes(edit)),
+      id=>setDefaultPreset(doc,state.trackId,id),materials)
     if(result.applied){
       state.project.document=doc
       change({immediate:true})
@@ -2406,7 +2558,50 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
       advanceAnimation()
     }
     promptContexts.delete(plan)
-    if(result.generate)$('generate').click()
+    if(result.generate){
+      const config=state.config??await loadConfig()
+      if(!context.project.hasMedia||!gate()||!config?.captions){
+        result.skipped.push('Caption generation is unavailable for this project.')
+      } else {
+        const finished=await startJob('transcribe',{regenerate:!captionsMissing},true)
+        if(finished&&state.project.id===context.project.id){
+          if(delayed.length){
+            const updated=applyPromptEdits(state.project.document,state.trackId,context.time,state.project.durationMs,delayed,()=>{})
+            result.applied+=updated.applied
+            result.skipped.push(...updated.skipped)
+            change({immediate:true})
+            render()
+          }
+          result.generated=true
+          promptUndo={project:state.project,document:before,version:state.editVersion}
+          if(captionsMissing&&context.request&&/\breel\b/i.test(context.request.prompt)){
+            const owner=state.project,version=state.editVersion
+            try{
+              await save()
+              const delay=(context.requestAt??0)+6100-Date.now()
+              if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
+              if(state.project!==owner||state.editVersion!==version)return result
+              const review=promptPlanSchema.parse(await api('/api/projects/'+owner.id+'/prompt-plan','POST',
+                {...context.request,trackId:state.trackId}))
+              const existing=new Set(plan.edits.filter(edit=>edit.kind==='asset').map(edit=>edit.id))
+              const suggestions=review.edits.filter(edit=>edit.kind==='asset'&&/^(png|video|green-screen)\//.test(edit.id)&&!existing.has(edit.id))
+                .slice(0,Math.max(0,10-plan.edits.length))
+              const related=await promptMaterials(suggestions,owner.id)
+              if(state.project===owner&&state.editVersion===version&&suggestions.length){
+                const followup=applyPromptEdits(owner.document,state.trackId,context.time,owner.durationMs,suggestions,()=>{},related)
+                result.applied+=followup.applied
+                result.skipped.push(...followup.skipped)
+                change({immediate:true})
+                render()
+                promptUndo={project:owner,document:before,version:state.editVersion}
+              }
+            } catch {
+              result.skipped.push('Transcript-based asset suggestions were unavailable.')
+            }
+          }
+        }
+      }
+    }
     return result
   },
   undo(){

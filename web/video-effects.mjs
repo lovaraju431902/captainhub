@@ -1,4 +1,5 @@
 import { chromaFilters, chromaKeys, effectEnter, effectExit, effectFilter, collageTiles, flashEffects, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import {bindChroma, chromaControls, editChroma, changeChromaCount} from './chroma-key.mjs'
 import { gradeIds, longEffectGroups, longEffectIds } from '../shared/long-video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
@@ -41,7 +42,7 @@ export function paintCollage(canvas, video) {
     ctx.drawImage(video,(video.videoWidth-sw)*ax,(video.videoHeight-sh)*ay,sw,sh,x,y,w,h)
   }
 }
-export function setupVideoEffects({ project, time, duration, seek, change, repaint, openPanel, locked }) {
+export function setupVideoEffects({ project, time, duration, seek, change, repaint, openPanel, locked, api, notice, original }) {
   const panel = document.getElementById('inspector-content')
   const timeline = document.getElementById('timeline-effects')
   const frame = document.getElementById('frame')
@@ -52,6 +53,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const treatment = document.getElementById('video-treatment')
   const tint = treatment.querySelector('.effect-tint')
   const grain = treatment.querySelector('.effect-grain')
+  const wash = treatment.querySelector('.effect-wash')
   const decor = document.getElementById('layout-decor')
   const filters=document.createElementNS('http://www.w3.org/2000/svg','svg')
   filters.setAttribute('width','0')
@@ -60,6 +62,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   filters.innerHTML=chromaFilters('preview-chroma')
   frame.append(filters)
   const paintGrade=bindReferenceGrade(frame,'preview-reference-grade')
+  const paintChroma=bindChroma(frame,'preview-main-key')
   const bubbleHandle=document.createElement('button')
   bubbleHandle.type='button'
   bubbleHandle.className='bubble-handle'
@@ -72,6 +75,15 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     collageFrame=undefined
     if (previousDecor==='collage' && !decor.hidden) paintCollage(decor.firstElementChild,video)
   })
+  const backingVideo=document.createElement('video')
+  backingVideo.className='layout-backing-video'
+  backingVideo.loop=true
+  backingVideo.muted=true
+  backingVideo.playsInline=true
+  backingVideo.preload='auto'
+  backingVideo.hidden=true
+  frame.prepend(backingVideo)
+  let library=[], assetRequest, libraryOwner, uploading=false
   let selectedId
   let drag
   let painted = false
@@ -79,6 +91,37 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const categories = [['quick','Layouts & effects'],['flash','Flashes'],['long','Long effects']]
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
+  const isLayout = item => item && layoutIds.has(item.type) && item.type!=='film-grain'
+  const assetUrl = id => '/api/projects/'+id+'/assets'
+  function loadLibrary(){
+    const owner=project()?.id
+    if(libraryOwner!==owner){libraryOwner=owner;library=[];assetRequest=undefined}
+    if(!owner||assetRequest)return
+    assetRequest=api(assetUrl(owner)).then(items=>{
+      if(libraryOwner!==owner)return
+      library=items.filter(asset=>asset.kind==='video')
+      if(panel.querySelector('.video-effects-panel')&&isLayout(selected()))renderPanel()
+    }).catch(()=>{if(libraryOwner===owner)assetRequest=undefined})
+  }
+  backingVideo.addEventListener('loadeddata',()=>paint(time()))
+  for(const name of ['pause','waiting','seeking','ended','emptied'])video.addEventListener(name,()=>backingVideo.pause())
+  function paintBacking(item,ms){
+    const src=item?.backgroundAssetId&&project()?.id?assetUrl(project().id)+'/'+item.backgroundAssetId:''
+    if(!src||original()){
+      backingVideo.pause()
+      backingVideo.hidden=true
+      return
+    }
+    if(backingVideo.getAttribute('src')!==src)backingVideo.src=src
+    const ready=backingVideo.readyState>=2&&Number.isFinite(backingVideo.duration)&&backingVideo.duration>0
+    backingVideo.hidden=!ready
+    if(!ready)return
+    const clock=((ms-item.start)/1000)%backingVideo.duration
+    if(Math.abs(backingVideo.currentTime-clock)>(video.paused?.035:.15))backingVideo.currentTime=clock
+    backingVideo.playbackRate=video.playbackRate
+    if(video.paused||video.seeking||video.readyState<3)backingVideo.pause()
+    else if(backingVideo.paused)void backingVideo.play().catch(()=>{})
+  }
   const place = (node, clip) => {
     node.parentElement.style.left = clip.start / duration() * 100 + '%'
     node.parentElement.style.width = (clip.end - clip.start) / duration() * 100 + '%'
@@ -130,15 +173,16 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
+    if(isLayout(item))loadLibrary()
     const recipe=referenceGrade(item?.type)
     const tabs = categories.map(([key,name])=>'<button class="button secondary" type="button" data-effect-category="'+key+'" aria-pressed="'+(category===key)+'">'+name+'</button>').join('')
     const groups = category==='long'
       ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
         longEffectGroups.map(({label,items})=>'<h3>'+label+'</h3><div class="video-effect-grid">'+cards(items)+'</div>').join('')
       : category==='flash' ? '<div class="video-effect-grid">'+cards(flashEffects,2)+'</div>' :
-        '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'))+
-        '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards(shortVideoEffects,2)+'</div>'
-    panel.innerHTML = '<div class="video-effects-panel"><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
+        '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'&&id!=='film-grain'))+
+        '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards([...shortVideoEffects,layouts.find(([id])=>id==='film-grain')],2)+'</div>'
+    panel.innerHTML = '<div class="video-effects-panel"><div class="effect-shortcuts"><button type="button" class="button secondary" data-main-key>Remove green screen</button><button type="button" class="button secondary" data-add-effect="color-wash">Color overlay</button></div><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
       (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
       '"></label>'+(layoutIds.has(item.type) && item.type!=='film-grain' ? '<label>Layout background<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#171320')+'"></label>'+
@@ -147,8 +191,14 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       (layoutIds.has(item.type)||longEffectIds.has(item.type)?[['enter','Entrance',effectEnter],['exit','Exit',effectExit]].map(([key,label,choices])=>
         '<label>'+label+'<select data-effect-motion="'+key+'">'+[['','Preset default'],...choices].map(([id,name])=>
         '<option value="'+id+'"'+((item[key]??'')===id?' selected':'')+'>'+name+'</option>').join('')+'</select></label>').join(''):'')+
+      (isLayout(item)&&project()?.id?'<div class="layout-background-controls"><label>Layout background video<select data-layout-background><option value="">Use layout color</option>'+
+        library.map(asset=>'<option value="'+asset.id+'"'+(asset.id===item.backgroundAssetId?' selected':'')+'>'+escapeLabel(asset.name)+'</option>').join('')+'</select></label>'+
+        '<label class="button secondary timed-upload">'+(uploading?'Uploading video…':'Upload background video')+
+        '<input type="file" data-layout-upload accept="video/*,.mkv,.m4v"'+(uploading?' disabled':'')+'></label></div>':'')+
+      (item.type==='color-wash'?'<label>Overlay color<input type="color" data-layout-paint="tintColor" value="'+(item.tintColor||'#ff2618')+'"></label><label>Opacity<input type="range" min="0" max="100" data-layout-paint="tintOpacity" value="'+(item.tintOpacity??35)+'"></label>':'')+
       (item.type==='bottom-vignette'?'<label>Vignette color<input type="color" data-layout-paint="vignetteColor" value="'+(item.vignetteColor||'#10091c')+'"></label>':'')+
-      (chromaKeys.has(item.type)?'<label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
+      (chromaKeys.has(item.type)?'<label>Key type<select data-main-key-kind>'+[['chroma-green','Green screen'],['chroma-blue','Blue screen'],['chroma-custom','Custom colors']].map(([id,label])=>'<option value="'+id+'"'+(item.type===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
+      (item.type==='chroma-custom'?chromaControls(item):'')+
       (item.type==='face-bubble'?'<p>Drag the handle on the bubble to move it.</p>':'')+
       '<button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
       (recipe ? '<details class="reference-recipe"><summary>Reference recipe</summary><p>'+recipe.filters.join(' → ')+'</p><dl>'+
@@ -156,16 +206,44 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       '<p>Drag the effect clip to move it or drag an edge to trim it.</p>'+groups+'</div>'
   }
   function commit() { change(); renderLane(); renderPanel(); repaint() }
+  const escapeLabel=value=>value.replace(/[&<>]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[char]))
   panel.addEventListener('input',event=>{
+    if(!locked() && selected()?.type==='chroma-custom' && editChroma(event.target,selected())){change();repaint();return}
     const key=event.target.dataset.layoutPaint
     const item=selected()
     if(!key || !item || locked())return
-    item[key]=key==='radius'?event.target.valueAsNumber:event.target.value
+    item[key]=event.target.type==='range'?event.target.valueAsNumber:event.target.value
     change()
     repaint()
   })
-  panel.addEventListener('change',event=>{
-    const field=event.target.dataset.effectMotion
+  panel.addEventListener('change',async event=>{
+    const target=event.target,item=selected(),owner=project()
+    if(!locked()&&isLayout(item)&&target.matches('[data-layout-background]')){
+      item.backgroundAssetId=target.value||undefined
+      return commit()
+    }
+    if(!locked()&&isLayout(item)&&owner.id&&target.matches('[data-layout-upload]')&&target.files[0]&&!uploading){
+      const form=new FormData()
+      form.append('asset',target.files[0])
+      uploading=true
+      renderPanel()
+      try{
+        const asset=await api(assetUrl(owner.id)+'/video','POST',form)
+        if(project()!==owner||!entries().includes(item))return
+        library=[asset,...library.filter(row=>row.id!==asset.id)]
+        item.backgroundAssetId=asset.id
+        change()
+        repaint()
+      }catch(error){notice(error.message)}
+      finally{uploading=false;if(panel.querySelector('.video-effects-panel'))renderPanel()}
+      return
+    }
+    if(!locked()&&item&&target.matches('[data-main-key-kind]')&&chromaKeys.has(target.value)){
+      item.type=target.value
+      if(item.type==='chroma-custom'&&!item.chromaColors?.length)item.chromaColors=[{color:'#00ff00',tolerance:20,softness:18}]
+      return commit()
+    }
+    const field=target.dataset.effectMotion
     if(!field || !selected() || locked())return
     selected()[field]=event.target.value||undefined
     change()
@@ -189,6 +267,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       return
     }
     if (locked()) return
+    if(selected()?.type==='chroma-custom' && changeChromaCount(event.target,selected()))return commit()
     if (event.target.closest('[data-reset-layout-paint]') && selected()){
       delete selected().backgroundColor
       delete selected().radius
@@ -199,15 +278,19 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       commit()
       return
     }
-    const add = event.target.closest('[data-add-effect]')
-    if (add && project()?.hasMedia && entries().length < 80) {
-      const type = add.dataset.addEffect
+    const mainKey=event.target.closest('[data-main-key]')
+    const add = mainKey||event.target.closest('[data-add-effect]')
+    if (add && project()?.hasMedia) {
+      const type = mainKey?'chroma-green':add.dataset.addEffect
+      const existingKey=mainKey&&entries().findLast(item=>chromaKeys.has(item.type)&&item.start===0&&item.end===(project().durationMs||duration()))
+      if(existingKey){selectedId=existingKey.id;renderPanel();return}
       const endOfVideo = project().durationMs || duration()
       if (endOfVideo < 100) return
       const grade=gradeIds.has(type)
-      const start = grade ? 0 : bound(time(),0,Math.max(0,endOfVideo-100))
-      const end = grade ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : 1500))
-      const clip = {id:crypto.randomUUID(),type,start,end}
+      const full=grade || chromaKeys.has(type)
+      const start = full ? 0 : bound(time(),0,Math.max(0,endOfVideo-100))
+      const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : 1500))
+      const clip = {id:crypto.randomUUID(),type,start,end,...(type==='chroma-custom'?{chromaColors:[{color:'#00ff00',tolerance:20,softness:18}]}:{})}
       selectedId = clip.id
       const existing=grade ? entries().filter(item=>!gradeIds.has(item.type) || item.start!==0 || item.end!==endOfVideo) : entries()
       project().document.videoEffects = [...existing,clip]
@@ -283,18 +366,22 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     if (!clips.length && !painted) return
     painted = Boolean(clips.length)
     const look = videoLook(clips,ms,frame.clientWidth || 540,frame.clientHeight || 960)
+    paintBacking(look.layoutClip,ms)
     frame.style.background = look.background
     Object.assign(source.style,look.viewport)
     Object.assign(foreground.style,look.viewport,{boxShadow:''})
     paintGrade(look)
-    const visualFilter=effectFilter(look,'preview-chroma','preview-reference-grade')
+    paintChroma(look.chroma==='custom'?look.chromaColors:[])
+    const visualFilter=effectFilter(look,'preview-chroma','preview-reference-grade','preview-main-key')
     Object.assign(video.style,look.media,{filter:visualFilter})
     Object.assign(subject.style,look.media,{filter:visualFilter})
-    treatment.hidden = !(look.opacity || look.bars || look.bottom || look.grain?.opacity)
+    treatment.hidden = !(look.opacity || look.washOpacity || look.bars || look.bottom || look.grain?.opacity)
     grain.hidden = !look.grain?.opacity
     if (!grain.hidden) Object.assign(grain.style,look.grain)
     tint.style.background = look.overlay
     tint.style.opacity = look.opacity
+    wash.style.background=look.wash
+    wash.style.opacity=look.washOpacity
     treatment.style.setProperty('--bottom-vignette', look.bottom)
     treatment.style.setProperty('--vignette-color',look.bottomColor)
     const active=entries().filter(item=>layoutIds.has(item.type)&&item.type!=='film-grain'&&ms>=item.start&&ms<item.end)
@@ -345,5 +432,5 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     change()
     repaint()
   })
-  return {renderLane,renderPanel,paint}
+  return {renderLane,renderPanel,paint,pauseBackdrop:()=>backingVideo.pause()}
 }

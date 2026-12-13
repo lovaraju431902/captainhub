@@ -99,9 +99,7 @@ export function randomCaptionClips(cues,durationMs,settings=defaultCaptionSound,
   const manual=existing.filter(clip=>!clip.automatic)
   const variety=['soft-tap','silk-click','mini-pop','muted-pluck','micro-whoosh','soft-glide']
   const events=captionSoundEvents(cues,{...settings,id:'auto',muted:false},durationMs)
-  const limit=Math.max(0,80-manual.length)
-  const selected=events.length<=limit ? events : Array.from({length:limit},(_,index)=>events[Math.round(index*(events.length-1)/Math.max(1,limit-1))])
-  return [...manual,...selected.map(event=>({
+  return [...manual,...events.map(event=>({
     id:crypto.randomUUID(),start:event.ms,volume:Math.round(event.gain*100),automatic:true,
     sound:['warm-hit','velvet-pop'].includes(event.id) ? event.id : variety[Math.floor(Math.random()*variety.length)],
   }))]

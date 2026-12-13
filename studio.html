@@ -28,6 +28,7 @@
         <aside class="tool-rail" aria-label="Editor tools">
           <div class="rail-heading"><h2>Tools</h2><button id="toggle-tools" class="icon" type="button" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="tool-options"><span data-icon="chevron-right"></span></button></div>
           <div id="tool-options" class="tabs workspace-tabs" role="group" aria-label="Caption tools">
+            <button data-view="asset-library" title="Asset Hub" aria-label="Asset Hub" aria-pressed="false"><span data-icon="search"></span><span>Asset Hub</span></button>
             <button id="library-tab" data-view="library" title="Project library" aria-label="Project library" aria-pressed="false"><span data-icon="folder-open"></span><span>Library</span></button>
             <span class="tools-group">Words</span>
             <button id="transcript-tab" data-view="transcript" title="Transcript" aria-label="Transcript" aria-pressed="false"><span data-icon="captions"></span><span>Transcript</span></button>
@@ -86,7 +87,7 @@
               <div id="behind-layer" class="animated-layer" tabindex="0" aria-label="Place the text behind the subject" hidden></div>
               <div id="behind-overlay-preview" class="styled-overlay-preview" aria-hidden="true" hidden></div>
               <div id="foreground-viewport" class="video-viewport foreground-viewport"><canvas id="foreground-video" class="foreground-video" aria-hidden="true" hidden></canvas></div>
-              <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
+              <div id="video-treatment" class="video-treatment" aria-hidden="true" hidden><span class="effect-tint"></span><span class="effect-wash"></span><span class="effect-grain" hidden></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div>
               <div id="layout-decor" class="layout-decor" aria-hidden="true" hidden></div>
               <div id="timeline-media-preview" class="timeline-media-preview"></div>
               <svg id="canvas-artwork" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden></svg>

@@ -51,7 +51,7 @@ export function mixProject(document, track, time, duration, options, applyTempla
       }
       case 'effects': {
         const effects=document.videoEffects??[]
-        if(duration<100||effects.length>=80){skipped.push(option);break}
+        if(duration<100){skipped.push(option);break}
         document.videoEffects=[...effects,{id:crypto.randomUUID(),type:pick(gentleEffects)[0],start,end:Math.min(duration,start+1500)}]
         break
       }
