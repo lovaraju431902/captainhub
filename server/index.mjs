@@ -2,7 +2,7 @@ import express from 'express'
 import multer from 'multer'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, unlink } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 import { auth, db, googleReady, postgres } from './db.mjs'
@@ -12,7 +12,7 @@ import { installAdmin } from './admin.mjs'
 import { hasAdminAccess } from './admin-access.mjs'
 import {AIError, aiCached, aiOptions, cloudSpeech} from './ai.mjs'
 import { baseURL, cloudCaptions, foregroundMaskVersion, foregroundModel, previousForegroundMaskVersion, localCaptions, localTelugu, maxUpload, production, root, runtime } from './config.mjs'
-import { AppError, audioPeaks, inScratch, normalize, normalizeTimelineAsset, openAI } from './media.mjs'
+import { AppError, audioPeaks, inScratch, normalize, normalizeTimelineAsset, openAI, removeImageBackground } from './media.mjs'
 import { timelineAssets } from './project-assets.mjs'
 import { lockOpenProject, projectOpen, projectPrefix, storagePrefixFor } from './project-storage.mjs'
 import { startProjectRetention } from './project-retention.mjs'
@@ -216,6 +216,23 @@ app.post('/api/projects/:id/prompt-plan', async (req,res)=>{
   }
   if(!plan.edits.length&&fallback.edits.length)return res.json(promptPlanSchema.parse(fallback))
   res.json(plan)
+})
+const imageMatteRequests=new Set()
+app.post('/api/image-matte',async(req,res)=>{
+  const {image}=z.object({image:z.string().max(2_000_000)
+    .regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/)}).parse(req.body)
+  const userId=req.user.id
+  if(imageMatteRequests.has(userId)||imageMatteRequests.size>=2)throw new AppError(429,'Background removal is busy. Try again shortly.')
+  imageMatteRequests.add(userId)
+  try {
+    const result=await inScratch(async folder=>{
+      const input=path.join(folder,'input'),output=path.join(folder,'cutout.png')
+      await writeFile(input,Buffer.from(image.split(',')[1],'base64'))
+      await removeImageBackground(input,output)
+      return readFile(output)
+    })
+    res.json({image:'data:image/png;base64,'+result.toString('base64')})
+  } finally {imageMatteRequests.delete(userId)}
 })
 app.post('/api/template-reference', async (req,res)=>{
   const {image}=referenceUpload.parse(req.body)

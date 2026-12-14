@@ -5,7 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates chromium ffmpeg fontconfig fonts-noto-core openssl python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/matte \
-    && /opt/matte/bin/pip install --no-cache-dir numpy onnxruntime
+    && /opt/matte/bin/pip install --no-cache-dir numpy onnxruntime pillow
+
+RUN python3 -c "from urllib.request import urlretrieve; urlretrieve('https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx', '/opt/matte/u2netp.onnx')" \
+    && echo '8e83ca70e441ab06c318d82300c84806  /opt/matte/u2netp.onnx' | md5sum -c -
+ENV IMAGE_MATTE_MODEL=/opt/matte/u2netp.onnx
 
 COPY package*.json ./
 COPY prisma ./prisma

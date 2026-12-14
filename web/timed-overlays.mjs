@@ -212,7 +212,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
             '<label>'+label+'<input type="range" data-motion-value="'+key+'" min="'+min+'" max="'+max+'" value="'+(overlayPositionAt(item,time())[key]??fallback)+'"></label>').join('')+
           (item.motionPositions?.length?'<button type="button" class="button secondary" data-clear-motion>Clear motion path</button>':'')+
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
-          '<button type="button" class="button secondary" data-remove-png-background>Remove solid background</button>'+
+          '<button type="button" class="button secondary" data-remove-png-background>Remove background</button>'+
           '<button type="button" class="button secondary" data-download-overlay>'+icon('download')+' Download PNG</button>')+
         range('size','Scale',item.size,3,100)+'<div class="timed-pair">'+range('widthScale','Width',item.widthScale??100,25,300)+range('heightScale','Height',item.heightScale??100,25,300)+'</div></section>'+
         '<section class="timed-group timed-card"><h3>Timing</h3><div class="timed-pair"><label>Start (s)<input type="number" min="0" step=".01" data-overlay-field="start" value="'+seconds(item.start)+'"></label>'+
@@ -291,8 +291,16 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       const owner=project(), item=selected(), original=item.image
       button.disabled=true
       try {
-        const blob=await (await fetch(original.data)).blob()
-        const image=await localImage(new File([blob],original.name,{type:blob.type}),960,true,true)
+        const response=await fetch('/api/image-matte',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:original.data}),
+        }).catch(()=>null)
+        if(!response)throw new Error('Could not reach the background remover. Check your connection and retry.')
+        const result=await response.json().catch(()=>null)
+        if(!response.ok||!result?.image)throw new Error(result?.error||'Could not remove the background.')
+        const bytes=Uint8Array.from(atob(result.image.split(',')[1]),letter=>letter.charCodeAt(0))
+        const image=await localImage(new File([bytes],original.name,{type:'image/png'}),960,true)
+        const total=entries().reduce((sum,entry)=>sum+(entry===item?0:entry.image?.data.length||0),image.data.length)
+        if(total>2_000_000)throw new Error('This cutout would exceed the project image size limit.')
         if(project()===owner && entries().includes(item) && item.image===original && !locked()){
           item.image=image
           commit()

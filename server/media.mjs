@@ -858,3 +858,14 @@ export async function appendThumbnail(input, output, folder, thumbnail, signal) 
     '-map','[v]',...(hasAudio?['-map','0:a:0','-af','apad','-shortest']:[])],output,width,height,
   durationMs+thumbnail.duration,()=>{},signal)
 }
+
+export async function removeImageBackground(input,output){
+  const model=process.env.IMAGE_MATTE_MODEL
+  if(!model)throw new AppError(503,'The image background model is not configured.')
+  try {
+    await exec(process.env.FOREGROUND_PYTHON_PATH || python,
+      [path.join(root,'scripts/image-matte.py'),input,model,output],{timeout:25000})
+  } catch {
+    throw new AppError(422,'Could not isolate a subject in this image.')
+  }
+}
