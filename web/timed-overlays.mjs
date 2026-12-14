@@ -5,7 +5,7 @@ import { localImage } from './local-media.mjs'
 import { imageEffects, textBackgroundArtwork, textBackgrounds } from '../shared/overlay-styles.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import { catalog } from '../shared/styles.mjs'
-import { depthControls, groupCameraModes } from '../shared/overlay-motion.mjs'
+import { depthControls, groupCameraModes, overlayPositionAt } from '../shared/overlay-motion.mjs'
 
 const clamp = (value,min,max) => Math.min(max,Math.max(min,value))
 const entriesFor = project => project.document.canvas?.overlays ?? []
@@ -201,6 +201,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
           '<button type="button" class="button secondary" data-reset-overlay-style>Restore template styling</button></div>':backgrounds(item))+
           '<button type="button" class="button secondary" data-behind-overlay aria-pressed="'+Boolean(item.behindPerson)+'">'+icon('layers')+' Behind person</button>'+
           '<label>Count up<select data-overlay-field="countMs">'+options([['','Off'],['1000','1 second'],['2000','2 seconds']],String(item.countMs??''))+'</select></label>' :
+          '<label>Path easing<select data-overlay-field="motionEase">'+options([['linear','Linear'],['ease-in','Ease in'],['ease-out','Ease out'],['ease-in-out','Smooth']],item.motionEase??'ease-in-out')+'</select></label>'+
+          '<p>Drag the PNG at different playhead times to animate its position.</p>'+
+          (item.motionPositions?.length?'<button type="button" class="button secondary" data-clear-motion>Clear motion path</button>':'')+
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
           '<button type="button" class="button secondary" data-remove-png-background>Remove solid background</button>'+
           '<button type="button" class="button secondary" data-download-overlay>'+icon('download')+' Download PNG</button>')+
@@ -255,6 +258,11 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     if (locked()) return
     const button=event.target.closest('.timed-overlays-panel button')
     if (!button) return
+    if(button.hasAttribute('data-clear-motion') && selected()?.kind==='image'){
+      delete selected().motionPositions
+      commit()
+      return
+    }
     if(button.dataset.pngPhase){
       stopPngPreview()
       const group=button.closest('.png-motion')
@@ -395,7 +403,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         project().document.canvas.overlayGroups=[...groups(),group]
         item.groupId=group.id
       } else item.groupId=control.value||undefined
-    } else if (['in','out','imageEffect','template'].includes(field)) item[field]=control.value || undefined
+    } else if (['in','out','imageEffect','template','motionEase'].includes(field)) item[field]=control.value || undefined
     else return
     commit()
     if (field==='in') seek(item.start)
@@ -474,7 +482,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     event.preventDefault()
     if (!video.paused) video.pause()
     const artworkRect=event.target.closest('[data-position-overlay]').getBoundingClientRect()
-    placementDrag={item,owner:project(),pointer:event.pointerId,left:event.clientX,top:event.clientY,x:item.x,y:item.y,width:rect.width,height:rect.height,
+    const position=overlayPositionAt(item,time())
+    placementDrag={item,owner:project(),pointer:event.pointerId,left:event.clientX,top:event.clientY,x:position.x,y:position.y,width:rect.width,height:rect.height,
+      motion:item.motionPositions,ms:Math.round(clamp(time(),item.start,item.end)),
       resize:event.target.dataset.resizeOverlay,artworkRect,widthScale:item.widthScale??100,heightScale:item.heightScale??100}
     handles.setPointerCapture(event.pointerId)
     handles.classList.add('dragging')
@@ -491,8 +501,13 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       if (drag.resize!=='height') drag.item.widthScale=clamp(Math.round(drag.widthScale*(1+2*dx/drag.artworkRect.width)),25,300)
       if (drag.resize!=='width') drag.item.heightScale=clamp(Math.round(drag.heightScale*(1+2*dy/drag.artworkRect.height)),25,300)
     } else {
-      drag.item.x=clamp(drag.x+100*dx/drag.width,0,100)
-      drag.item.y=clamp(drag.y+100*dy/drag.height,0,100)
+      const x=clamp(drag.x+100*dx/drag.width,0,100)
+      const y=clamp(drag.y+100*dy/drag.height,0,100)
+      if(drag.item.kind==='image'){
+        const points=(drag.motion??[{ms:drag.item.start,x:drag.item.x,y:drag.item.y}]).filter(point=>point.ms!==drag.ms)
+        if(points.length>=120)return
+        drag.item.motionPositions=[...points,{ms:drag.ms,x,y}].sort((a,b)=>a.ms-b.ms)
+      } else Object.assign(drag.item,{x,y})
     }
     setEntries([...entries()])
     repaint()
@@ -504,7 +519,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     handles.classList.remove('dragging')
     if (drag.owner!==project()) return
     if (event.type!=='pointerup' || locked()) {
-      Object.assign(drag.item,{x:drag.x,y:drag.y,widthScale:drag.widthScale,heightScale:drag.heightScale})
+      if(drag.item.kind==='image')drag.item.motionPositions=drag.motion
+      else Object.assign(drag.item,{x:drag.x,y:drag.y})
+      Object.assign(drag.item,{widthScale:drag.widthScale,heightScale:drag.heightScale})
       setEntries([...entries()])
       repaint()
     } else if (drag.moved) commit()

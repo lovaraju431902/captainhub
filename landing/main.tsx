@@ -55,21 +55,18 @@ function Wordmark() {
 }
 
 function UploadCard() {
-  const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [handoffBlocked, setHandoffBlocked] = useState(false)
 
   async function choose(file?: File) {
     if (!file || busy) return
     setError('')
-    setHandoffBlocked(false)
     if (!/\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name)) { setError('Choose an MP4, MOV, M4V, WebM, or MKV video.'); return }
     if (!file.size || file.size > 150 * 1024 * 1024) { setError('Choose a video file up to 150 MB.'); return }
     setBusy(true)
     try { location.assign(`${studio}?reel=${encodeURIComponent(await stageReel(file))}`) }
-    catch { setError('This browser could not hand off the video.'); setHandoffBlocked(true); setBusy(false) }
+    catch { location.assign(newReel) }
   }
 
   return <Card className="upload-card gap-0 p-0">
@@ -81,12 +78,10 @@ function UploadCard() {
           onDrop={event => { event.preventDefault(); setDragging(false); void choose(event.dataTransfer.files[0]) }}>
           <span className="upload-icon" aria-hidden="true"><Upload size={21}/></span>
           <div className="upload-details"><strong>Drop your video here</strong><FieldDescription>MP4, MOV, M4V, WebM, MKV · Up to 150 MB</FieldDescription></div>
-          <input ref={input} className="sr-only" type="file" tabIndex={-1} aria-label="Choose a video file" aria-invalid={!!error}
-            accept=".mp4,.mov,.m4v,.webm,.mkv" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void choose(file) }}/>
-          <Button disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Opening editor…' : 'Choose a video'}<ArrowUpRight data-icon="inline-end"/></Button>
+          <Button disabled={busy} onClick={() => location.assign(newReel)}>{busy ? 'Opening editor…' : 'Choose a video'}<ArrowUpRight data-icon="inline-end"/></Button>
         </div>
       </Field></FieldGroup>
-      {error && <Alert variant="destructive" role="alert" className="mt-3"><CircleAlert/><AlertDescription>{error}{handoffBlocked && <a className="underline" href={newReel}>Choose it in the editor</a>}</AlertDescription></Alert>}
+      {error && <Alert variant="destructive" role="alert" className="mt-3"><CircleAlert/><AlertDescription>{error}</AlertDescription></Alert>}
       <div className="upload-links">
         <a href="#templates">Browse caption styles <ArrowDown size={14}/></a>
         <span>10 credits with a new account</span>

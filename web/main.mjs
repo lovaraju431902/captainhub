@@ -1788,6 +1788,13 @@ $('inspector-content').onclick = event => {
   renderInspector()
   paintPlayback()
 }
+$('timeline-green-screen').onclick=()=>{
+  if(locked())return
+  if(!state.project.hasMedia)return notice('Upload a video first.')
+  state.view='effects'
+  renderInspector()
+  document.querySelector('[data-main-key]')?.click()
+}
 $('add-cue').onclick = () => {
   if (track().cues.length >= 1500) return notice('This track already has 1,500 captions.')
   const start = state.project.hasMedia ? Math.min(state.playingMs, Math.max(0, state.project.durationMs - 100)) : state.playingMs

@@ -19,6 +19,8 @@ export function overlayTextAt(item, ms) {
 
 // A shared parent transform projects the layers about the center of the output.
 export function overlayPlacement(item, groups, ms, aspect) {
+  const position=overlayPositionAt(item,ms)
+  item={...item,...position}
   const group=groups?.find(group=>group.id===item.groupId)
   const depth=group?.transform ?? item.depth
   if (!depth) return {x:item.x,y:item.y,sx:1,sy:1,rotation:0,shear:0}
@@ -37,4 +39,17 @@ export function overlayPlacement(item, groups, ms, aspect) {
   const cos=Math.cos(rotation*rad),sin=Math.sin(rotation*rad)
   return {x:(group?50:item.x)+x+(rx*cos-ry*sin)/aspect+drift+cameraX,
     y:(group?50:item.y)+y+rx*sin+ry*cos+drift*.42+cameraY,sx:sx*cameraZoom,sy:sy*cameraZoom,rotation,shear}
+}
+
+export function overlayPositionAt(item,ms) {
+  const points=item.motionPositions
+  if(!points?.length)return {x:item.x,y:item.y}
+  const nextIndex=points.findIndex(point=>point.ms>ms)
+  if(nextIndex===0)return points[0]
+  if(nextIndex<0)return points.at(-1)
+  const before=points[nextIndex-1], after=points[nextIndex]
+  const t=(ms-before.ms)/(after.ms-before.ms)
+  const easing=item.motionEase??'ease-in-out'
+  const eased=easing==='linear'?t:easing==='ease-in'?t*t:easing==='ease-out'?1-(1-t)**2:t*t*(3-2*t)
+  return {x:before.x+(after.x-before.x)*eased,y:before.y+(after.y-before.y)*eased}
 }
