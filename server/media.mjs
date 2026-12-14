@@ -858,4 +858,3 @@ export async function appendThumbnail(input, output, folder, thumbnail, signal) 
     '-map','[v]',...(hasAudio?['-map','0:a:0','-af','apad','-shortest']:[])],output,width,height,
   durationMs+thumbnail.duration,()=>{},signal)
 }
-

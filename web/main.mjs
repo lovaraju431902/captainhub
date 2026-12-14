@@ -1373,7 +1373,7 @@ function renderInspector() {
   if (view !== 'transition') transitions.stopPreview()
   const editing = view === 'text'
   $('workspace-heading').textContent = {
-    library:'Library','asset-library':'Asset Hub',text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
+    library:'Library','asset-library':'Stock media',text:'Customize', transcript:'Transcript', templates:'Templates', 'my-templates':'My Templates',
     transition:'Transitions', 'sound-effects':'Sound Effects', 'background-music':'Background music', 'video-clips':'Video clips','audio-mixer':'Audio mixer',
     backdrop:'Background', effects:'Effects', overlays:'Overlays',thumbnail:'Thumbnail',custom:'Custom mix',
   }[view]
@@ -1447,6 +1447,14 @@ function renderAssetHub(panel){
         row.innerHTML='<div><strong></strong><small></small></div><button type="button" class="button secondary">+</button>'
         row.querySelector('strong').textContent=item.name
         row.querySelector('small').textContent=[item.teluguish,item.folder,item.format].filter(Boolean).join(' · ')
+        if(item.source&&item.creator){
+          const credit=document.createElement('a')
+          credit.href=item.source
+          credit.target='_blank'
+          credit.rel='noopener noreferrer'
+          credit.textContent=item.creator+' · Pexels'
+          row.querySelector('small').append(' · ',credit)
+        }
         const button=row.querySelector('button')
         const action=['template','font','transition'].includes(item.category)?'Apply ':'Add to timeline '
         button.setAttribute('aria-label',action+item.name)
@@ -2517,6 +2525,19 @@ $('prompt-panel').addEventListener('keydown',event=>{
   }
 })
 void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEditorPrompt($('prompt-panel'),{
+  async attach(file){
+    if(locked())throw new Error('Wait for the current task to finish.')
+    if(!file.type.startsWith('image/')){
+      await showReel({file})
+      return 'Video selected. Finish the upload to edit it with a prompt.'
+    }
+    const project=state.project
+    if(!project.hasMedia)throw new Error('Open a video project before attaching an image.')
+    const image=await localImage(file,960,true)
+    if(state.project!==project||locked())throw new Error('The editor changed. Attach the image again.')
+    if(!overlays.addImage(image))throw new Error('Could not add the image to this timeline.')
+    return 'Image added at the playhead.'
+  },
   async plan(prompt){
     if(locked())throw new Error('Wait for the current task to finish.')
     const context={project:state.project,trackId:state.trackId,time:state.playingMs,version:state.editVersion}

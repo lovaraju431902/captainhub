@@ -20,19 +20,7 @@ When upgrading a checkout without `AI_TRANSCRIPTION_PROVIDER`, the server picks 
 
 ## Verify locally
 
-Run these from the editor repository:
-
-```sh
-node --test tests/ai-providers.test.mjs
-npm run check
-```
-
-Run these from `asset-hub`:
-
-```sh
-node --test tests/catalog.test.mjs
-npm run build
-```
+Set PEXELS_API_KEY in the server environment to enable stock photo and video search.
 
 The tests mock provider responses. To review a real video after you configure keys, start the app and generate same-language captions on an existing short Telugu-English project. Play through the caption transitions, then use Translate for Tenglish or another language. In **Track tools → Regroup captions**, build a new track from existing word timings. Both SRT and VTT are available under Export.
 

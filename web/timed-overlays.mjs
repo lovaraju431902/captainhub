@@ -243,6 +243,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
     commit()
     select(item.id)
     if (kind==='text') {const field=panel.querySelector('[data-overlay-field="text"]');field?.focus();field?.select()}
+    return item
   }
   function remove(id) {
     setEntries(entries().filter(item=>item.id!==id))
@@ -536,5 +537,5 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
   })
   document.addEventListener('keydown',event=>{if (event.key==='Escape' && !document.querySelector('dialog[open]')) deselect()})
   new ResizeObserver(paint).observe(frame)
-  return {renderPanel,renderLane,paint}
+  return {renderPanel,renderLane,paint,addImage:asset=>add("image",asset)}
 }

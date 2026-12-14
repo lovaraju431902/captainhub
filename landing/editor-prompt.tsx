@@ -1,23 +1,24 @@
-import {useState} from 'react'
+import {useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUp, CornerDownLeft, Sparkles, Undo2} from 'lucide-react'
+import {CornerDownLeft, Sparkles, Undo2} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
-import {Field, FieldGroup, FieldLabel} from '@/components/ui/field'
+import {MetalPromptBar} from '@/components/spectrumui/metal-prompt-bar'
 import {Separator} from '@/components/ui/separator'
 import {describePromptEdit} from '../shared/prompt-edits.mjs'
 
 type Edit = Parameters<typeof describePromptEdit>[0]
 type Plan = {edits:Edit[];unsupported:string[];target:string}
 type Result = {applied:number;skipped:string[];generate:boolean;generated?:boolean}
-type Bridge = {plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Promise<Result>; undo:()=>void}
+type Bridge = {attach:(file:File)=>Promise<string>; plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Promise<Result>; undo:()=>void}
 const examples = [
   'Auto edit this reel with captions, graphics and music',
   'Add a hen PNG at 1.2 seconds',
   'Add Bottom Vignette for 4 seconds',
   'Set background music to 25%',
 ]
-function EditorPrompt({plan,apply,undo}:Bridge){
+function EditorPrompt({attach,plan,apply,undo}:Bridge){
+  const fileInput=useRef<HTMLInputElement>(null)
   const [input,setInput]=useState('')
   const [proposal,setProposal]=useState<Plan>()
   const [working,setWorking]=useState(false)
@@ -80,18 +81,21 @@ function EditorPrompt({plan,apply,undo}:Bridge){
         catch(error){setError(error instanceof Error?error.message:'Could not undo edits.');setCanUndo(false)}
       }}><Undo2 data-icon="inline-start" aria-hidden="true"/>Undo prompt edits</Button>}
     </CardContent>
-    <form className="prompt-form" onSubmit={event=>{event.preventDefault();void submit()}}>
-      <FieldGroup><Field>
-        <FieldLabel htmlFor="editor-prompt" className="sr-only">Editing request</FieldLabel>
-        <div className="prompt-composer">
-          <textarea id="editor-prompt" maxLength={1200} rows={3} value={input} onChange={event=>setInput(event.target.value)}
-            placeholder="What would you like to change?" onKeyDown={event=>{
-              if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();void submit()}
-            }}/>
-          <Button size="icon-sm" type="submit" disabled={!input.trim()||working} aria-label="Plan edits"><ArrowUp aria-hidden="true"/></Button>
-        </div>
-      </Field></FieldGroup>
-    </form>
+    <div className="prompt-form">
+      <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,video/*,.mkv" hidden onChange={async event=>{
+        const file=event.currentTarget.files?.[0]
+        event.currentTarget.value=''
+        if(!file)return
+        setWorking(true)
+        setError('')
+        setProposal(undefined)
+        try {setSummary(await attach(file))}
+        catch(error){setError(error instanceof Error?error.message:'Could not attach media.')}
+        finally {setWorking(false)}
+      }}/>
+      <MetalPromptBar theme="light" chips={[]} value={input} onValueChange={setInput} disabled={working}
+        placeholder="What would you like to change?" onSubmit={()=>void submit()} onAttach={()=>fileInput.current?.click()}/>
+    </div>
   </Card>
 }
 export function mountEditorPrompt(element:HTMLElement,bridge:Bridge){
