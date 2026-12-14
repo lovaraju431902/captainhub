@@ -1,3 +1,4 @@
+import {pngMotionPresets} from '../shared/png-motion-presets.mjs'
 import { cueMotion, entrances, exits, transitionWindow } from '../shared/caption-transitions.mjs'
 import { overlayFont } from '../shared/canvas-backgrounds.mjs'
 import { projectFont, projectFonts, teluguFontFiles, typefaces } from '../shared/fonts.mjs'
@@ -201,6 +202,10 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
           '<button type="button" class="button secondary" data-reset-overlay-style>Restore template styling</button></div>':backgrounds(item))+
           '<button type="button" class="button secondary" data-behind-overlay aria-pressed="'+Boolean(item.behindPerson)+'">'+icon('layers')+' Behind person</button>'+
           '<label>Count up<select data-overlay-field="countMs">'+options([['','Off'],['1000','1 second'],['2000','2 seconds']],String(item.countMs??''))+'</select></label>' :
+          '<label>Motion preset<select data-overlay-field="motionPreset"><option value="">None</option>'+['Movement','Dynamic','Zoom','Effects'].map(category=>
+            '<optgroup label="'+category+'">'+options(Object.entries(pngMotionPresets).filter(([,preset])=>preset[0]===category).map(([name])=>[name,name]),item.motionPreset??'')+'</optgroup>').join('')+'</select></label>'+
+          (item.motionPreset?'<label>Preset duration (ms)<input type="range" min="150" max="10000" step="50" value="'+(item.motionDuration??900)+'" data-overlay-field="motionDuration"></label>'+
+            '<label>Preset intensity<input type="range" min="0" max="150" value="'+(item.motionIntensity??100)+'" data-overlay-field="motionIntensity"></label>':'')+
           '<label>Path easing<select data-overlay-field="motionEase">'+options([['linear','Linear'],['ease-in','Ease in'],['ease-out','Ease out'],['ease-in-out','Smooth']],item.motionEase??'ease-in-out')+'</select></label>'+
           '<p>Move the playhead, then drag or adjust a motion control.</p>'+
           [['scale','Motion scale',10,250,100],['rotation','Motion rotation',-180,180,0],['opacity','Motion opacity',0,100,100]].map(([key,label,min,max,fallback])=>
@@ -416,7 +421,8 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
         project().document.canvas.overlayGroups=[...groups(),group]
         item.groupId=group.id
       } else item.groupId=control.value||undefined
-    } else if (['in','out','imageEffect','template','motionEase'].includes(field)) item[field]=control.value || undefined
+    } else if (['motionDuration','motionIntensity'].includes(field)) item[field]=Number(control.value)
+    else if (['in','out','imageEffect','template','motionEase','motionPreset'].includes(field)) item[field]=control.value || undefined
     else return
     commit()
     if (field==='in') seek(item.start)

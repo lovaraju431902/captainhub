@@ -1,3 +1,4 @@
+import {pngPresetPose} from './png-motion-presets.mjs'
 export const depthControls = [
   ['x','Horizontal offset',-100,100,0], ['y','Vertical offset',-100,100,0],
   ['z','Depth',-100,100,0], ['tiltX','Tilt X',-65,65,0], ['tiltY','Tilt Y',-65,65,0],
@@ -20,10 +21,11 @@ export function overlayTextAt(item, ms) {
 // A shared parent transform projects the layers about the center of the output.
 export function overlayPlacement(item, groups, ms, aspect) {
   const position=overlayPositionAt(item,ms)
-  item={...item,...position}
+  const preset=pngPresetPose(item,ms)
+  item={...item,...position,x:position.x+preset.x,y:position.y+preset.y}
   const group=groups?.find(group=>group.id===item.groupId)
   const depth=group?.transform ?? item.depth
-  const motionScale=(position.scale??100)/100, motionRotation=position.rotation??0, opacity=(position.opacity??100)/100
+  const motionScale=(position.scale??100)/100*preset.scale, motionRotation=(position.rotation??0)+preset.rotation, opacity=(position.opacity??100)/100*preset.opacity
   if (!depth) return {x:item.x,y:item.y,sx:motionScale,sy:motionScale,rotation:motionRotation,shear:0,opacity}
   const {x=0,y=0,z=0,tiltX=0,tiltY=0,rotation=0,zoom=100,parallax=0}=depth
   const rad=Math.PI/180

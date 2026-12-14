@@ -1,3 +1,4 @@
+import {pngMotionPresets} from './png-motion-presets.mjs'
 import { z } from 'zod'
 import { presetIds, styleFields, typefaces } from './styles.mjs'
 import { effectEnter, effectExit, effectIds } from './video-effects.mjs'
@@ -136,6 +137,9 @@ export const documentSchema = z.object({
       depth:overlayDepth.optional(),groupId:z.string().uuid().optional(),
       behindPerson:z.boolean().optional(),
       motionPositions:z.array(z.object({ms:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100),scale:z.number().min(10).max(250).optional(),rotation:z.number().min(-180).max(180).optional(),opacity:z.number().min(0).max(100).optional()})).max(120).optional(),
+      motionPreset:z.enum(Object.keys(pngMotionPresets)).optional(),
+      motionDuration:z.number().int().min(150).max(10000).optional(),
+      motionIntensity:z.number().int().min(0).max(150).optional(),
       motionEase:z.enum(['linear','ease-in','ease-out','ease-in-out']).optional(),
       imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),
       in:z.enum(entrances.map(([id])=>id)),out:z.enum(exits.map(([id])=>id)),
