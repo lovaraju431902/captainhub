@@ -205,7 +205,7 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
       content += `<text text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="${weight}" font-size="${size}" fill="${color}">${lines.map((line,i)=>`<tspan x="0" y="${top+i*step}">${escape(line)}</tspan>`).join('')}</text>`
     }
     const clip = pose.reveal<1 ? `<defs><clipPath id="${uid}"><rect x="${-50*aspect}" y="-100" width="${100*aspect*pose.reveal}" height="200"/></clipPath></defs>` : ''
-    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${place.y+pose.y*size*.35}) rotate(${pose.rotation+place.rotation}) skewX(${place.shear}) scale(${pose.sx*place.sx} ${pose.sy*place.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
+    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity*place.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${place.y+pose.y*size*.35}) rotate(${pose.rotation+place.rotation}) skewX(${place.shear}) scale(${pose.sx*place.sx} ${pose.sy*place.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
   }
   return parts.join('')
 }

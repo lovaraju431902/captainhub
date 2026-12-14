@@ -23,7 +23,8 @@ export function overlayPlacement(item, groups, ms, aspect) {
   item={...item,...position}
   const group=groups?.find(group=>group.id===item.groupId)
   const depth=group?.transform ?? item.depth
-  if (!depth) return {x:item.x,y:item.y,sx:1,sy:1,rotation:0,shear:0}
+  const motionScale=(position.scale??100)/100, motionRotation=position.rotation??0, opacity=(position.opacity??100)/100
+  if (!depth) return {x:item.x,y:item.y,sx:motionScale,sy:motionScale,rotation:motionRotation,shear:0,opacity}
   const {x=0,y=0,z=0,tiltX=0,tiltY=0,rotation=0,zoom=100,parallax=0}=depth
   const rad=Math.PI/180
   const t=Math.max(0,Math.min(1,(ms-item.start)/(group?.cameraMs??450)))
@@ -38,7 +39,7 @@ export function overlayPlacement(item, groups, ms, aspect) {
   const rx=group?(item.x-50)*aspect*sx:0, ry=group?(item.y-50)*sy:0
   const cos=Math.cos(rotation*rad),sin=Math.sin(rotation*rad)
   return {x:(group?50:item.x)+x+(rx*cos-ry*sin)/aspect+drift+cameraX,
-    y:(group?50:item.y)+y+rx*sin+ry*cos+drift*.42+cameraY,sx:sx*cameraZoom,sy:sy*cameraZoom,rotation,shear}
+    y:(group?50:item.y)+y+rx*sin+ry*cos+drift*.42+cameraY,sx:sx*cameraZoom*motionScale,sy:sy*cameraZoom*motionScale,rotation:rotation+motionRotation,shear,opacity}
 }
 
 export function overlayPositionAt(item,ms) {
@@ -51,5 +52,6 @@ export function overlayPositionAt(item,ms) {
   const t=(ms-before.ms)/(after.ms-before.ms)
   const easing=item.motionEase??'ease-in-out'
   const eased=easing==='linear'?t:easing==='ease-in'?t*t:easing==='ease-out'?1-(1-t)**2:t*t*(3-2*t)
-  return {x:before.x+(after.x-before.x)*eased,y:before.y+(after.y-before.y)*eased}
+  const mix=(key,fallback)=> (before[key]??fallback)+((after[key]??fallback)-(before[key]??fallback))*eased
+  return {x:mix('x',item.x),y:mix('y',item.y),scale:mix('scale',100),rotation:mix('rotation',0),opacity:mix('opacity',100)}
 }

@@ -135,7 +135,7 @@ export const documentSchema = z.object({
       templateColor:color.optional(),templateAccent:color.optional(),countMs:z.number().int().min(1000).max(2000).optional(),
       depth:overlayDepth.optional(),groupId:z.string().uuid().optional(),
       behindPerson:z.boolean().optional(),
-      motionPositions:z.array(z.object({ms:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100)})).max(120).optional(),
+      motionPositions:z.array(z.object({ms:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100),scale:z.number().min(10).max(250).optional(),rotation:z.number().min(-180).max(180).optional(),opacity:z.number().min(0).max(100).optional()})).max(120).optional(),
       motionEase:z.enum(['linear','ease-in','ease-out','ease-in-out']).optional(),
       imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),
       in:z.enum(entrances.map(([id])=>id)),out:z.enum(exits.map(([id])=>id)),

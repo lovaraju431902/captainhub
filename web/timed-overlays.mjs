@@ -202,7 +202,9 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
           '<button type="button" class="button secondary" data-behind-overlay aria-pressed="'+Boolean(item.behindPerson)+'">'+icon('layers')+' Behind person</button>'+
           '<label>Count up<select data-overlay-field="countMs">'+options([['','Off'],['1000','1 second'],['2000','2 seconds']],String(item.countMs??''))+'</select></label>' :
           '<label>Path easing<select data-overlay-field="motionEase">'+options([['linear','Linear'],['ease-in','Ease in'],['ease-out','Ease out'],['ease-in-out','Smooth']],item.motionEase??'ease-in-out')+'</select></label>'+
-          '<p>Drag the PNG at different playhead times to animate its position.</p>'+
+          '<p>Move the playhead, then drag or adjust a motion control.</p>'+
+          [['scale','Motion scale',10,250,100],['rotation','Motion rotation',-180,180,0],['opacity','Motion opacity',0,100,100]].map(([key,label,min,max,fallback])=>
+            '<label>'+label+'<input type="range" data-motion-value="'+key+'" min="'+min+'" max="'+max+'" value="'+(overlayPositionAt(item,time())[key]??fallback)+'"></label>').join('')+
           (item.motionPositions?.length?'<button type="button" class="button secondary" data-clear-motion>Clear motion path</button>':'')+
           '<label>PNG effect<select data-overlay-field="imageEffect">'+options([['','None'],...imageEffects],item.imageEffect??'')+'</select></label>'+
           '<button type="button" class="button secondary" data-remove-png-background>Remove solid background</button>'+
@@ -373,6 +375,17 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       } catch (error) {notice(error.message)}
       return
     }
+    const motionKey=control.dataset.motionValue
+    if(motionKey && selected()?.kind==='image'){
+      const item=selected()
+      const ms=Math.round(clamp(time(),item.start,item.end))
+      const points=(item.motionPositions??[{ms:item.start,x:item.x,y:item.y}]).filter(point=>point.ms!==ms)
+      if(points.length>=120)return notice('This layer has reached its motion point limit.')
+      const position=overlayPositionAt(item,ms)
+      item.motionPositions=[...points,{...position,ms,[motionKey]:Number(control.value)}].sort((a,b)=>a.ms-b.ms)
+      commit()
+      return
+    }
     const field=control.dataset.overlayField
     const item=field && selected()
     if (!item) return
@@ -506,7 +519,7 @@ export function setupTimedOverlays({panel,lane,frame,video,project,time,duration
       if(drag.item.kind==='image'){
         const points=(drag.motion??[{ms:drag.item.start,x:drag.item.x,y:drag.item.y}]).filter(point=>point.ms!==drag.ms)
         if(points.length>=120)return
-        drag.item.motionPositions=[...points,{ms:drag.ms,x,y}].sort((a,b)=>a.ms-b.ms)
+        drag.item.motionPositions=[...points,{...overlayPositionAt({...drag.item,motionPositions:drag.motion},drag.ms),ms:drag.ms,x,y}].sort((a,b)=>a.ms-b.ms)
       } else Object.assign(drag.item,{x,y})
     }
     setEntries([...entries()])
