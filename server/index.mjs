@@ -275,6 +275,19 @@ app.get('/api/exports', async (req, res) => {
     next: jobs.length > 20 ? jobs[19].id : null,
   })
 })
+app.delete('/api/projects/:id',async(req,res)=>{
+  const now=new Date()
+  const result=await db.project.updateMany({
+    where:{id:req.params.id,userId:req.user.id,jobs:{none:{state:{in:['queued','running']}}}},
+    data:{expiresAt:now},
+  })
+  if(!result.count){
+    const project=await db.project.findFirst({where:{id:req.params.id,userId:req.user.id},select:{id:true}})
+    if(!project)throw new AppError(404,'Project not found.')
+    throw new AppError(409,'Wait for the active job before deleting this project.')
+  }
+  res.status(202).json({accepted:true})
+})
 app.post('/api/projects', async (req, res) => {
   const { title, preset } = projectSchema.parse(req.body)
   const style = catalog.find(item => item.id === preset)?.style ?? defaultStyle

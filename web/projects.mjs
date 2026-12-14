@@ -72,7 +72,34 @@ function createCard(project,name) {
     meta.append(expiry,deadline)
   }
   card.append(poster,meta)
-  return card
+  const wrapper=document.createElement('article')
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='project-delete'
+  button.textContent='Delete project'
+  button.setAttribute('aria-label','Delete '+project.title)
+  button.onclick=async()=>{
+    if(!window.confirm('Delete “'+project.title+'” and its uploaded media?'))return
+    button.disabled=true
+    try {
+      const response=await fetch('/api/projects/'+encodeURIComponent(project.id),{method:'DELETE'})
+      const result=await response.json()
+      if(!response.ok)throw new Error(result.error||'Could not delete this project.')
+      const video=card.querySelector('video')
+      if(video)visible.unobserve(video)
+      wrapper.remove()
+      if(!cards.children.length){
+        status.textContent='Your saved reels will appear here.'
+        status.hidden=false
+      }
+    } catch(error){
+      status.hidden=false
+      status.textContent=error.message
+      button.disabled=false
+    }
+  }
+  wrapper.append(card,button)
+  return wrapper
 }
 async function load() {
   const [sessionResponse, projectsResponse]=await Promise.all([fetch('/api/auth/get-session'),fetch('/api/projects')])

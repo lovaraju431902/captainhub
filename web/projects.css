@@ -23,3 +23,6 @@ a:focus-visible{outline:2px solid #6d47de;outline-offset:4px}
 .library-retention{max-width:64ch;margin:0 0 20px;color:#665e76;font-size:14px;line-height:1.5}
 .project-expiry{display:table;margin:6px 0 2px;padding:4px 8px;color:#5940a5;background:#f0eaff;border-radius:7px;font-size:12px;font-weight:650}
 .project-card[aria-disabled="true"]{cursor:default}
+
+.project-delete {margin-top:8px;padding:7px 12px;border:1px solid var(--line,#e5dce8);border-radius:8px;background:#fff;color:#9c2438;cursor:pointer}
+.project-delete:disabled {opacity:.55;cursor:wait}
