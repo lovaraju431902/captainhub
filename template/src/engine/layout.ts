@@ -125,7 +125,7 @@ export function layoutPage(page: CPage, st: Style, f: Frame, o: LayoutOpts = {})
       text: row.caseMode ? modes[row.caseMode] : base.text};
   });
   const texts = page.words.map((w, i) => specs[i].text ?? applyCase(w.text, st.case));
-  const fonts = specs.map((s, i) => fontWithGlyphs(s.font ?? st.font, texts[i]));
+  const fonts = specs.map((s, i) => fontWithGlyphs(page.words[i].font ?? s.font ?? st.font, texts[i]));
   const muls = specs.map((s) => s.size ?? 1);
   const lss = specs.map((s) => s.ls ?? ls0);
   const avail = f.W * (1 - (2 * st.position.marginX) / 100) - 2 * (o.padX ?? 0);

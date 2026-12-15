@@ -70,8 +70,8 @@ export const HookFrame: React.FC<{mode:'marketing'|'formula'; layout:PageProps['
   </>;
 };
 
-export const CurvedWord: React.FC<{box:WordBox; fill:string; id:string}> = ({box,fill,id}) => {
-  const color = useWordPaint(box,fill);
+export const CurvedWord: React.FC<{box:WordBox; fill:string; id:string;preservePaint?:boolean}> = ({box,fill,id,preservePaint}) => {
+  const color = useWordPaint(box,fill,preservePaint);
   const y = box.baseline;
   const x = box.left;
   const width = Math.max(box.w*1.23,box.fs*1.2);

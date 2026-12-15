@@ -1,5 +1,5 @@
 type Offset = {x: number; y: number};
-export type CWord = {text: string; startMs: number; endMs: number; line?: number; emphasis?: boolean; color?: string};
+export type CWord = {text: string; startMs: number; endMs: number; line?: number; emphasis?: boolean; color?: string; font?:FontSpec};
 /** `y`: where this page sits, % of the frame height (set by scripts/placement.py); absent = the style's `position.y`. */
 export type CueTransitions = {in:string; out:string; word:boolean; wordEffect?:string};
 export type CPage = {startMs: number; endMs: number; words: CWord[]; y?: number; offset?: Offset; transitions?: CueTransitions};

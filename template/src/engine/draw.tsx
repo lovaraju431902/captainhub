@@ -55,18 +55,20 @@ export type WordProps = {
   filter?: string;
   mask?: string; // url(#id) from <FeatherMask>
   italic?: boolean;
+  preservePaint?:boolean;
 };
 
 /** One word as SVG text, placed by its baseline. */
 export const WordPaint = React.createContext<readonly {text: string; color?: string}[]>([]);
-export function useWordPaint(box: WordBox, fill: string) {
+export function useWordPaint(box: WordBox, fill: string,preservePaint=false) {
   const words = React.useContext(WordPaint);
+  if(preservePaint)return fill;
   const text = box.text.toLowerCase();
   const atIndex = words[box.i];
   if (atIndex?.text.toLowerCase() === text) return atIndex.color ?? fill;
   return words.find(word => word.text.toLowerCase() === text)?.color ?? fill;
 }
-export const Word: React.FC<WordProps> = ({box, fill, text, opacity = 1, dx = 0, dy = 0, scale = 1, filter, mask}) => (
+export const Word: React.FC<WordProps> = ({box, fill, text, opacity = 1, dx = 0, dy = 0, scale = 1, filter, mask,preservePaint=false}) => (
   <MotionWord index={box.i} size={box.fs} text={text ?? box.text}>
   <Xf ox={box.left} oy={box.baseline} scale={scale} dx={dx} dy={dy} opacity={opacity} filter={filter} mask={mask}>
     <text
@@ -76,7 +78,7 @@ export const Word: React.FC<WordProps> = ({box, fill, text, opacity = 1, dx = 0,
       fontWeight={box.font.weight}
       fontSize={box.fs}
       letterSpacing={box.ls * box.fs}
-      fill={useWordPaint(box, fill)}
+      fill={useWordPaint(box, fill,preservePaint)}
       style={{fontSynthesis: 'none', textRendering: 'geometricPrecision', whiteSpace: 'pre'}}
     >
       {text ?? box.text}

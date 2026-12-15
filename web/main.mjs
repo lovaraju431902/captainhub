@@ -1383,6 +1383,8 @@ function renderEditTools(panel, cue, style) {
       '</div></div><div class="field"><label for="word-color-choice">Individual word color</label><div class="pair word-color-row"><select id="word-color-choice">' +
       cue.words.map((word,index) => word.text === '\n' ? '' : '<option value="' + index + '">' + esc(word.text) + '</option>').join('') +
       '</select><input id="word-color" type="color" aria-label="Individual word color"></div><button class="link-button" id="reset-word-color">Reset word color</button></div>' +
+      '<label class="field">Individual word font<select id="word-font"><option value="">Use caption font</option>'+
+      typefaces.map(name=>'<option value="'+esc(name)+'">'+esc(name)+'</option>').join('')+'</select></label>'+
       '<div class="pair"><div class="field"><label for="cue-start">Start (seconds)</label><input type="number" id="cue-start" min="0" step=".01" value="' + cue.start / 1000 +
       '"></div><div class="field"><label for="cue-end">End (seconds)</label><input type="number" id="cue-end" min="0" step=".01" value="' + cue.end / 1000 + '"></div></div>' +
       '<div class="text-actions"><button class="button secondary" id="replace">' + icon('search') + ' Find &amp; replace</button><button class="icon danger" id="delete-cue" title="Delete caption" aria-label="Delete caption">' + icon('trash-2') + '</button></div></details>' : '',
@@ -1584,7 +1586,10 @@ function updateWordColor() {
   const cue = selected()
   const style = captionStyleFor(state.project.document.style,cue)
   const word = cue?.words[Number($('word-color-choice')?.value)]
-  if (word) $('word-color').value = word.color || (word.marked ? style.highlight : style.color)
+  if (word) {
+    $('word-color').value = word.color || (word.marked ? style.highlight : style.color)
+    $('word-font').value = word.font || ''
+  }
 }
 one('.workspace-tabs').onclick = event => {
   const button = event.target.closest('[data-view]')
@@ -1725,6 +1730,11 @@ $('inspector-content').addEventListener('change', event => {
   } else if (control.id === 'word-color-choice') {
     updateWordColor()
     return
+  } else if (control.id === 'word-font') {
+    const word=cue.words[Number($('word-color-choice').value)]
+    if(!word)return
+    if(typefaces.includes(control.value))word.font=control.value
+    else delete word.font
   } else if (control.id === 'word-color') {
     cue.words[Number($('word-color-choice').value)].color = control.value
   } else return

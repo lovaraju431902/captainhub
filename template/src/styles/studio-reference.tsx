@@ -1,3 +1,4 @@
+import {recolorTemplatePaint} from '../../../shared/template-colors.mjs';
 import React, {useContext, useId} from 'react';
 import {captionBox, boxFill} from '../engine/caption-box';
 import {captionBoxOpacity, WordClockContext} from '../engine/cue-motion';
@@ -50,7 +51,16 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
       const depth = Math.max(1, first.fs * (row.depthScale ?? .092));
       const depthSteps = row.depthScale ? [1,.85,.7,.55,.4,.25,.1] : [1,.66,.33];
       const fringeOffset = first.fs * (.026 + .11 * (1 - enter));
+      const paintFor=(index:number)=>page.words[index].color?recolorTemplatePaint(row,page.words[index].color!):null;
+      const fillFor=(index:number)=>{const custom=paintFor(index);return custom?.gradient?`url(#${gradient}-word-${index})`:custom?.color??color};
       return <g key={i} transform={transform}>
+        {line.idx.map(index=>{
+          const custom=paintFor(index);
+          return custom?.gradient ? <defs key={index}><linearGradient id={gradient+'-word-'+index} gradientUnits="userSpaceOnUse" x1={line.left} y1={y}
+            x2={row.gradientAcross?line.left+line.w:line.left} y2={row.gradientAcross?y:y+height}>
+            <Stops colors={custom.gradient}/>
+          </linearGradient></defs> : null;
+        })}
         {row.gradient && <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1={line.left} y1={y}
           x2={row.gradientAcross ? line.left+line.w : line.left} y2={row.gradientAcross ? y : y+height}>
           <Stops colors={row.gradient}/>
@@ -78,21 +88,21 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
         {reveal < 1 && <defs><clipPath id={gradient+'-wipe'}><rect x={bx} y={y-L.fs*.25} width={wide*reveal} height={height+L.fs*.5}/></clipPath></defs>}
         <g clipPath={reveal < 1 ? `url(#${gradient}-wipe)` : undefined}>
         {row.depth && depthSteps.map(step => <g key={step}>
-          {line.idx.map(index => <Word key={index} box={L.words[index]} dx={depth*step} dy={depth*step} fill={row.depth!}/>)}
+          {line.idx.map(index => <Word key={index} box={L.words[index]} dx={depth*step} dy={depth*step} preservePaint fill={paintFor(index)?.depth??row.depth!}/>)}
         </g>)}
         {row.fringe && row.fringe.map((fringe, i) => <g key={fringe}
           style={{filter:`drop-shadow(${(i ? 1 : -1)*fringeOffset}px 0 ${first.fs*.075}px ${fringe})`}} opacity={.78}>
           {line.idx.map(index => <Word key={index} box={L.words[index]} dx={(i ? 1 : -1)*fringeOffset}
-            dy={(i ? -1 : 1)*first.fs*.03} fill={fringe}/>)}
+            dy={(i ? -1 : 1)*first.fs*.03} preservePaint fill={fringe}/>)}
         </g>)}
-        {row.echo && <g opacity={.68}>{line.idx.map(index => <Word key={index} box={L.words[index]} dx={L.fs*.07} dy={L.fs*.088} fill={row.echo!}/>)}</g>}
+        {row.echo && <g opacity={.68}>{line.idx.map(index => <Word key={index} box={L.words[index]} dx={L.fs*.07} dy={L.fs*.088} preservePaint fill={paintFor(index)?.echo??row.echo!}/>)}</g>}
         <g style={{filter: row.glow ? `drop-shadow(0 0 ${L.fs * .28}px ${row.glow})`
           : row.hardShadow ? `drop-shadow(${L.fs*.10}px ${L.fs*.10}px 0 #251703)` : undefined,
           stroke:row.stroke,strokeWidth:row.strokeWidth ? L.fs*row.strokeWidth : undefined,paintOrder:row.stroke ? 'stroke fill' : undefined}}>
           {line.idx.map((index,j) => {
             const box = L.words[index];
             if (row.curve && line.idx.length === 1 && /^[\p{Script=Latin}\p{Punctuation}]+$/u.test(box.text)) {
-              return <CurvedWord key={index} box={box} id={gradient+'-curve'} fill={color}/>;
+              return <CurvedWord key={index} box={box} id={gradient+'-curve'} fill={fillFor(index)} preservePaint/>;
             }
             const gap = row.justify && line.idx.length > 1 ? (L.blockW-line.w)/(line.idx.length-1) : 0;
             const dx = gap*(j-(line.idx.length-1)/2);
@@ -100,13 +110,13 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
               opacity={st.reference!.karaoke ? (ws[index].state === 'upcoming' ? .46 : 1)
                 : st.reference!.build && !page.transitions?.word && (page.transitions?.in ?? 'default') === 'default'
                   ? (ws[index].state === 'upcoming' ? .12 : 1) : 1}
-              fill={color}/>;
+              fill={fillFor(index)} preservePaint/>;
           })}
         </g>
         {row.distressed && <>
           <defs>
             <mask id={gradient+'-surface'} x={bx} y={y-first.fs*.2} width={wide} height={height+first.fs*.4} maskUnits="userSpaceOnUse" style={{maskType:'alpha'}}>
-              {line.idx.map(index => <Word key={index} box={L.words[index]} fill="#fff"/>)}
+              {line.idx.map(index => <Word key={index} box={L.words[index]} preservePaint fill="#fff"/>)}
             </mask>
             <pattern id={gradient+'-wear'} width={first.fs*.78} height={first.fs*.67} patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
               <path d="M.04 .31L.22 .25 .28 .33 .39 .31 M.48 .04L.52 .11 .49 .18 M.3 .61L.41 .57 .53 .63 .64 .56 M.69 .22L.71 .31" transform={`scale(${first.fs})`} fill="none" stroke="#1e1b20" strokeOpacity=".45" strokeWidth=".005"/>
@@ -123,7 +133,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
         {row.sheen && sheen <= 1 && <>
           <defs>
             <mask id={gradient+'-letters'} x={bx} y={y-first.fs*.28} width={wide} height={height+first.fs*.56} maskUnits="userSpaceOnUse" style={{maskType:'alpha'}}>
-              {line.idx.map(index => <Word key={index} box={L.words[index]} fill="#fff"/>)}
+              {line.idx.map(index => <Word key={index} box={L.words[index]} preservePaint fill="#fff"/>)}
             </mask>
             <linearGradient id={gradient+'-gleam'} x1={gleamX-gleamWidth} x2={gleamX+gleamWidth} y1={y+height} y2={y} gradientUnits="userSpaceOnUse">
               <stop offset="0" stopColor="#fff" stopOpacity="0"/><stop offset=".5" stopColor="#fff" stopOpacity=".65"/><stop offset="1" stopColor="#fff" stopOpacity="0"/>

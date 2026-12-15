@@ -98,7 +98,7 @@ export const cueSchema = z.object({
     word: z.boolean(),
     wordEffect: z.enum([...wordAnimations,...letterAnimations].map(([id]) => id)).optional(),
   }).optional(),
-  words: z.array(z.object({ text: z.string().min(1).max(300), marked: z.boolean(), color: color.optional(), start: time.optional(), end: time.optional() })).min(1).max(120),
+  words: z.array(z.object({ text: z.string().min(1).max(300), marked: z.boolean(), color: color.optional(), font:z.enum(typefaces).optional(), start: time.optional(), end: time.optional() })).min(1).max(120),
 }).refine(cue => cue.end > cue.start, 'End must be after start')
 export const documentSchema = z.object({
   style: styleSchema,

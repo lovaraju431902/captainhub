@@ -245,7 +245,7 @@ export function timedWords(cue) {
   const sourceTimed = tokens.every((word, index) => Number.isInteger(word.start) && Number.isInteger(word.end) &&
     word.start >= cue.start && word.start < cue.end && word.end > word.start && (!index || word.start >= tokens[index - 1].start))
   return tokens.map((word, index) => ({
-    text: word.text, line: word.line, emphasis: word.marked, color: word.color,
+    text: word.text, line: word.line, emphasis: word.marked, color: word.color, font:word.font?fontChoice(word.font):undefined,
     startMs: sourceTimed ? word.start : Math.round(cue.start + span * index / tokens.length),
     endMs: sourceTimed ? Math.min(cue.end, word.end) : Math.round(cue.start + span * (index + 1) / tokens.length),
   }))
