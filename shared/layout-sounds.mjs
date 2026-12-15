@@ -1,3 +1,4 @@
+import {reelTransitionFor} from './reel-transitions.mjs'
 const entrances = {
   'video-boxed':'soft-tap','framed-card':'paper-tick','face-bubble':'bubble-pop','mobile-phone':'glass-click',
   'motivation-box':'warm-hit','cinema-window':'satin-sweep','polaroid':'silk-click','offset-editorial':'soft-glide',
@@ -6,7 +7,7 @@ const entrances = {
   'velvet-portal':'low-thump','film-postcard':'tiny-chime','aurora-window':'crystal-ding',
 }
 const noSounds=[]
-export const layoutEntranceSound=type=>entrances[type]
+export const layoutEntranceSound=type=>(entrances[type]??reelTransitionFor(type)?.[4])
 
 export function syncLayoutSounds(doc){
   const current=doc.soundEffects??noSounds
@@ -15,7 +16,7 @@ export function syncLayoutSounds(doc){
   const next=[]
   let changed=false
   for(const effect of doc.videoEffects??[]){
-    const sound=layoutEntranceSound(effect.type)
+    const sound=effect.entranceSound??layoutEntranceSound(effect.type)
     if(!sound||effect.layoutSoundOff)continue
     const previous=byLayout.get(effect.id)
     if(previous&&previous.start===effect.start&&previous.sound===sound)next.push(previous)

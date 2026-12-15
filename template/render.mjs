@@ -158,6 +158,9 @@ if (videoEffects) {
       layoutFrames[id]=fs.readdirSync(target).filter(name=>name.endsWith('.jpg')).length;
     }
   }
+  if(videoEffects.some(clip=>clip.type.startsWith('reel-'))){
+    fs.cpSync(path.resolve(here,'../public/reel-transitions'),path.join(bundleDir,'public','reel-transitions'),{recursive:true});
+  }
   if (videoEffects.some(clip => usesFilmGrain(clip.type))) {
     fs.copyFileSync(path.resolve(here, '../public/film-grain.png'), path.join(bundleDir, 'public', 'film-grain.png'));
   }

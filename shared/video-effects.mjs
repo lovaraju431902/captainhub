@@ -1,3 +1,4 @@
+import {reelTransitions} from './reel-transitions.mjs'
 import { gradeIds, longEffectGroups, longEffectLook } from './long-video-effects.mjs'
 import {cueMotion} from './caption-transitions.mjs'
 import {referenceGrade} from './reference-grades.mjs'
@@ -48,7 +49,7 @@ const flashDefinitions = [
 ]
 export const flashEffects = flashDefinitions.map(([id,label]) => ['flash-'+id,label])
 const flashes = new Map(flashDefinitions.map(([id,,...settings]) => ['flash-'+id,settings]))
-export const videoEffects = [...shortVideoEffects,...flashEffects,...longEffectGroups.flatMap(group=>group.items)]
+export const videoEffects = [...shortVideoEffects,...flashEffects,...reelTransitions.map(([id,label])=>[id,label]),...longEffectGroups.flatMap(group=>group.items)]
 export const effectIds = [...layouts, ...videoEffects].map(([id]) => id)
 export const layoutIds = new Set(layouts.map(([id]) => id))
 export const chromaKeys = new Set(['chroma-green','chroma-blue','chroma-custom'])

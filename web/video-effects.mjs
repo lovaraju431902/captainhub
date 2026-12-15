@@ -1,4 +1,6 @@
-import { chromaFilters, chromaKeys, effectEnter, effectExit, effectFilter, collageTiles, flashEffects, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
+import {reelTransitions,reelTransitionFor,activeReelTransition} from '../shared/reel-transitions.mjs'
+import {soundPresets} from '../shared/caption-sounds.mjs'
+import { chromaFilters, chromaKeys, effectEnter, effectExit, effectFilter, collageTiles, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import {bindChroma, chromaControls, editChroma, changeChromaCount} from './chroma-key.mjs'
 import { gradeIds, longEffectGroups, longEffectIds } from '../shared/long-video-effects.mjs'
 import { textBackgroundArtwork } from '../shared/overlay-styles.mjs'
@@ -83,12 +85,37 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   backingVideo.preload='auto'
   backingVideo.hidden=true
   frame.prepend(backingVideo)
+  const transitionVideo=document.createElement('video')
+  transitionVideo.muted=true
+  transitionVideo.playsInline=true
+  transitionVideo.hidden=true
+  transitionVideo.setAttribute('aria-hidden','true')
+  Object.assign(transitionVideo.style,{position:'absolute',inset:'0',width:'100%',height:'100%',objectFit:'cover',mixBlendMode:'screen',pointerEvents:'none',zIndex:'2'})
+  frame.append(transitionVideo)
+  for(const event of ['pause','waiting','seeking','ended','emptied'])video.addEventListener(event,()=>transitionVideo.pause())
+  function paintTransition(clips,ms){
+    const active=original()?null:activeReelTransition(clips,ms)
+    if(!active){transitionVideo.hidden=true;transitionVideo.pause();return}
+    const {clip,preset}=active
+    const src='/reel-transitions/'+encodeURIComponent(preset[2])
+    if(transitionVideo.getAttribute('src')!==src)transitionVideo.src=src
+    transitionVideo.hidden=transitionVideo.readyState<2
+    if(transitionVideo.hidden)return
+    const rate=preset[3]/(clip.end-clip.start)
+    const target=(ms-clip.start)*rate/1000
+    if(Math.abs(transitionVideo.currentTime-target)>(video.paused?.025:.08))transitionVideo.currentTime=target
+    if(rate>=.0625&&rate<=8&&!video.paused&&!video.seeking){
+      transitionVideo.playbackRate=rate
+      if(transitionVideo.paused)void transitionVideo.play().catch(()=>{})
+    } else transitionVideo.pause()
+  }
+  transitionVideo.addEventListener('loadeddata',()=>paint(time()))
   let library=[], assetRequest, libraryOwner, uploading=false
   let selectedId
   let drag
   let painted = false
   let category = 'quick'
-  const categories = [['quick','Layouts & effects'],['flash','Flashes'],['long','Long effects']]
+  const categories = [['quick','Layouts & effects'],['flash','MP4 Transitions'],['long','Long effects']]
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const isLayout = item => item && layoutIds.has(item.type) && item.type!=='film-grain'
@@ -179,9 +206,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     const groups = category==='long'
       ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
         longEffectGroups.map(({label,items})=>'<h3>'+label+'</h3><div class="video-effect-grid">'+cards(items)+'</div>').join('')
-      : category==='flash' ? '<div class="video-effect-grid">'+cards(flashEffects,2)+'</div>' :
+      : category==='flash' ? '<div class="video-effect-grid">'+cards(reelTransitions.map(([id,label])=>[id,label]),.6)+'</div>' :
         '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'&&id!=='film-grain'))+
-        '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards([...shortVideoEffects,layouts.find(([id])=>id==='film-grain')],2)+'</div>'
+        '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards([...shortVideoEffects.filter(([id])=>!id.includes('flash')),layouts.find(([id])=>id==='film-grain')],2)+'</div>'
     panel.innerHTML = '<div class="video-effects-panel"><div class="effect-shortcuts"><button type="button" class="button secondary" data-main-key>Remove green screen</button><button type="button" class="button secondary" data-add-effect="color-wash">Color overlay</button></div><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
       (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
       item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
@@ -195,6 +222,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         library.map(asset=>'<option value="'+asset.id+'"'+(asset.id===item.backgroundAssetId?' selected':'')+'>'+escapeLabel(asset.name)+'</option>').join('')+'</select></label>'+
         '<label class="button secondary timed-upload">'+(uploading?'Uploading video…':'Upload background video')+
         '<input type="file" data-layout-upload accept="video/*,.mkv,.m4v"'+(uploading?' disabled':'')+'></label></div>':'')+
+      (reelTransitionFor(item.type)?'<label>Transition sound<select data-transition-sound><option value="off"'+(item.layoutSoundOff?' selected':'')+'>None</option>'+
+        soundPresets.map(({id,label})=>'<option value="'+id+'"'+(!item.layoutSoundOff&&(item.entranceSound??reelTransitionFor(item.type)[4])===id?' selected':'')+'>'+escapeLabel(label)+'</option>').join('')+'</select></label>':'')+
       (item.type==='color-wash'?'<label>Overlay color<input type="color" data-layout-paint="tintColor" value="'+(item.tintColor||'#ff2618')+'"></label><label>Opacity<input type="range" min="0" max="100" data-layout-paint="tintOpacity" value="'+(item.tintOpacity??35)+'"></label>':'')+
       (item.type==='bottom-vignette'?'<label>Vignette color<input type="color" data-layout-paint="vignetteColor" value="'+(item.vignetteColor||'#10091c')+'"></label>':'')+
       (chromaKeys.has(item.type)?'<label>Key type<select data-main-key-kind>'+[['chroma-green','Green screen'],['chroma-blue','Blue screen'],['chroma-custom','Custom colors']].map(([id,label])=>'<option value="'+id+'"'+(item.type===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
@@ -220,6 +249,11 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   })
   panel.addEventListener('change',async event=>{
     const target=event.target,item=selected(),owner=project()
+    if(!locked()&&item&&reelTransitionFor(item.type)&&target.matches('[data-transition-sound]')){
+      item.layoutSoundOff=target.value==='off'
+      item.entranceSound=item.layoutSoundOff?undefined:target.value
+      return commit()
+    }
     if(!locked()&&isLayout(item)&&target.matches('[data-layout-background]')){
       item.backgroundAssetId=target.value||undefined
       return commit()
@@ -294,7 +328,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       const grade=gradeIds.has(type)
       const full=grade || chromaKeys.has(type)
       const start = full ? 0 : bound(time(),0,Math.max(0,endOfVideo-100))
-      const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : 1500))
+      const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : (reelTransitionFor(type)?.[3]??1500)))
       const clip = {id:crypto.randomUUID(),type,start,end,...(type==='chroma-custom'?{chromaColors:[{color:'#00ff00',tolerance:20,softness:18}]}:{})}
       selectedId = clip.id
       const existing=grade ? entries().filter(item=>!gradeIds.has(item.type) || item.start!==0 || item.end!==endOfVideo) : entries()
@@ -372,6 +406,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     painted = Boolean(clips.length)
     const look = videoLook(clips,ms,frame.clientWidth || 540,frame.clientHeight || 960)
     paintBacking(look.layoutClip,ms)
+    paintTransition(clips,ms)
     frame.style.background = look.background
     Object.assign(source.style,look.viewport)
     Object.assign(foreground.style,look.viewport,{boxShadow:''})

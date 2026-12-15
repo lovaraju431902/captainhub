@@ -1,5 +1,6 @@
+import {activeReelTransition} from '../../shared/reel-transitions.mjs';
 import React from 'react';
-import {AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Freeze, Img, OffthreadVideo, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {customChromaFilter} from '../../shared/chroma-key.mjs';
 import {chromaFilters, collageTiles, effectFilter, videoLook} from '../../shared/video-effects.mjs';
 import {textBackgroundArtwork} from '../../shared/overlay-styles.mjs';
@@ -12,6 +13,7 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const frame = originalFrame(useCurrentFrame(), ranges);
   const {width,height,fps} = useVideoConfig();
   const look = videoLook(clips,frame*1000/fps,width,height,mask);
+  const transition=mask?null:activeReelTransition(clips,frame*1000/fps);
   const picture = Math.floor(frame * sourceFps / fps);
   const file = 'effects-frames/' + String(picture).padStart(6, '0') + (mask ? '.png' : '.jpg');
   const image = staticFile(file);
@@ -42,6 +44,10 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
       {floating && treatment}
     </div>
     {!floating && treatment}
+    {transition && <Freeze frame={Math.floor((frame*1000/fps-transition.clip.start)*transition.preset[3]/(transition.clip.end-transition.clip.start)*fps/1000)}>
+      <OffthreadVideo src={staticFile('reel-transitions/'+transition.preset[2])} muted
+        style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',mixBlendMode:'screen'}}/>
+    </Freeze>}
     {decor?.kind === 'quote' && <div style={{position:'absolute',left:'8%',top:'14%',width:'12%',height:'1%',background:'#e7d995',borderRadius:10,boxShadow:'0 0 8px #f5ef9b7d',opacity:decor.opacity}}/>}
     {decor?.kind === 'torn' && <svg viewBox="0 0 120 28" preserveAspectRatio="none"
       style={{position:'absolute',left:0,top:'42%',width:'100%',height:'16%',opacity:decor.opacity}}
