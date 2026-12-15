@@ -56,7 +56,9 @@ async function commons(params){
       iiprop:'url|mime|size|extmetadata',iiextmetadatafilter:'License',...params})
     const response=await fetch(url,{headers:{'User-Agent':'CaptainHubStock/1.0 (https://earningblgs.xyz)'},redirect:'error',signal:AbortSignal.timeout(6500)})
     if(!response.ok)throw new AppError(502,'Wikimedia Commons is temporarily unavailable.')
-    return (await response.json()).query?.pages??[]
+    const data=await response.json()
+    if(data.error)throw new AppError(502,'Wikimedia Commons search is busy.')
+    return data.query?.pages??[]
   })
 }
 function commonsItem(row,kind){
@@ -72,7 +74,7 @@ async function searchCommons(query,kind,perPage,start){
   const safeQuery=query.replace(/[^\p{L}\p{N} -]/gu,' ').trim()
   if(!safeQuery)return []
   const rows=await commons({generator:'search',gsrnamespace:'6',
-    gsrsearch:safeQuery+' filetype:'+(kind==='video'?'video':'bitmap')+' (incategory:"CC-Zero" OR incategory:"Public domain")',
+    gsrsearch:safeQuery+' filetype:'+(kind==='video'?'video':'bitmap'),
     gsrlimit:Math.min(50,perPage*2),gsroffset:start*2})
   return rows.sort((a,b)=>a.index-b.index).map(row=>commonsItem(row,kind)).filter(Boolean).slice(0,perPage)
 }
