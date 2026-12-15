@@ -221,13 +221,14 @@ function stitchRenderFrames({ranges,frames,fps,base,paint,label}) {
     `concat=n=${pieces.length}:v=1:a=0,setpts=N/(${fps}*TB)[${label}]`)
   return graph.join(';')+';'
 }
-async function container(file) {
+async function container(file, {allowOgg=false}={}) {
   const reader = await open(file, 'r')
   try {
     const header = Buffer.alloc(16)
     const { bytesRead } = await reader.read(header)
     if (bytesRead >= 12 && ['ftyp', 'moov', 'mdat', 'wide', 'free'].includes(header.toString('ascii', 4, 8))) return 'mov'
     if (bytesRead >= 4 && header.readUInt32BE(0) === 0x1a45dfa3) return 'matroska'
+    if (allowOgg && bytesRead >= 4 && header.toString('ascii',0,4)==='OggS') return 'ogg'
     throw new AppError(422, 'Use an MP4, MOV, M4V, WebM or MKV video.')
   } finally {
     await reader.close()
@@ -278,7 +279,7 @@ async function musicContainer(file) {
 }
 export async function normalizeTimelineAsset(input,output,kind,limit,{loop=false}={}) {
   const video = kind==='video'
-  const format = await (video ? container(input) : musicContainer(input))
+  const format = await (video ? container(input,{allowOgg:true}) : musicContainer(input))
   const source = await probe(input,format).catch(()=>{throw new AppError(422,'This media file could not be read.')})
   if (!Number.isFinite(source.durationMs) || source.durationMs < 100 || (video
     ? !source.video || source.video.width*source.video.height>35_000_000 : !source.hasAudio)) {
