@@ -2,6 +2,7 @@ import 'dotenv/config'
 import {AsyncLocalStorage} from 'node:async_hooks'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
+import {readFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import Groq from 'groq-sdk'
 import OpenAI from 'openai'
@@ -10,7 +11,10 @@ import {cachedRead} from './read-cache.mjs'
 
 const toggle=z.enum(['true','false']).transform(value=>value==='true')
 const config=z.object({
-  AI_TRANSCRIPTION_PROVIDER:z.enum(['groq','openai','local']).optional(),
+  AI_TRANSCRIPTION_PROVIDER:z.enum(['groq','openai','openrouter','local']).optional(),
+  AI_CHAT_PROVIDER:z.enum(['openai','openrouter']).optional(),
+  OPENROUTER_CHAT_MODEL:z.string().trim().min(1).default('openai/gpt-4.1-mini'),
+  OPENROUTER_TRANSCRIPTION_MODEL:z.string().trim().min(1).default('openai/whisper-1'),
   AI_TRANSLATION_PROVIDER:z.literal('openai').default('openai'),
   AI_REFERENCE_PROVIDER:z.literal('openai').default('openai'),
   AI_ENABLE_FALLBACK:toggle.default(false),
@@ -25,21 +29,23 @@ const config=z.object({
   AI_OPENAI_TRANSCRIPTION_USD_PER_MINUTE:z.coerce.number().nonnegative().optional(),
 }).parse(Object.fromEntries(Object.entries(process.env).filter(([,value])=>value?.trim())))
 
-const keys={groq:process.env.GROQ_API_KEY?.trim(),openai:process.env.OPENAI_API_KEY?.trim()}
+const keys={groq:process.env.GROQ_API_KEY?.trim(),openai:process.env.OPENAI_API_KEY?.trim(),openrouter:process.env.OPENROUTER_API_KEY?.trim()}
+const chatProvider=config.AI_CHAT_PROVIDER??(keys.openai?'openai':keys.openrouter?'openrouter':'openai')
 export const aiOptions={
-  provider:config.AI_TRANSCRIPTION_PROVIDER||(keys.groq?'groq':keys.openai?'openai':'local'),
+  provider:config.AI_TRANSCRIPTION_PROVIDER||(keys.groq?'groq':keys.openai?'openai':keys.openrouter?'openrouter':'local'),
   translation:config.OPENAI_TRANSLATION_MODEL,
   reference:config.OPENAI_REFERENCE_MODEL,
-  openai:Boolean(keys.openai),
+  openai:Boolean(keys[chatProvider]),
+  directOpenAI:Boolean(keys.openai),
   fallback:config.AI_ENABLE_FALLBACK,
 }
 export const cloudSpeech=Boolean(keys[aiOptions.provider])
 const clients={}
-const modelOf=provider=>provider==='groq'?config.GROQ_TRANSCRIPTION_MODEL:config.OPENAI_TRANSCRIPTION_MODEL
+const modelOf=provider=>provider==='groq'?config.GROQ_TRANSCRIPTION_MODEL:provider==='openrouter'?config.OPENROUTER_TRANSCRIPTION_MODEL:config.OPENAI_TRANSCRIPTION_MODEL
 const clientOptions=apiKey=>({apiKey,timeout:config.AI_REQUEST_TIMEOUT_MS,maxRetries:0})
 function client(provider){
-  if(!keys[provider])throw new AIError(503,'Configure '+(provider==='groq'?'GROQ_API_KEY':'OPENAI_API_KEY')+' on the server.')
-  return clients[provider]??=(provider==='groq'?new Groq(clientOptions(keys.groq)):new OpenAI(clientOptions(keys.openai)))
+  if(!keys[provider])throw new AIError(503,'Configure '+(provider==='groq'?'GROQ_API_KEY':provider==='openrouter'?'OPENROUTER_API_KEY':'OPENAI_API_KEY')+' on the server.')
+  return clients[provider]??=(provider==='groq'?new Groq(clientOptions(keys.groq)):new OpenAI({...clientOptions(keys[provider]),...(provider==='openrouter'?{baseURL:'https://openrouter.ai/api/v1'}:{})}))
 }
 
 export class AIError extends Error {
@@ -167,9 +173,12 @@ export function audioWindows(duration,silences=[],maxSeconds=600){
 
 export async function timedSpeech(provider,audio,{audioSeconds,language,owner,projectId,signal}){
   const model=modelOf(provider)
+  const settings={model,response_format:'verbose_json',timestamp_granularities:['word','segment'],temperature:0,
+    ...(/^[a-z]{2}$/.test(language??'')?{language}:{})}
+  const inputAudio=provider==='openrouter'?{data:(await readFile(audio)).toString('base64'),format:'mp3'}:null
   const raw=await providerRequest({provider,model,operation:'transcription',owner,projectId,audioSeconds},()=>
-    client(provider).audio.transcriptions.create({file:createReadStream(audio),model,response_format:'verbose_json',
-      timestamp_granularities:['word','segment'],temperature:0,...(/^[a-z]{2}$/.test(language??'')?{language}:{})},{signal}),signal)
+    inputAudio?client(provider).post('/audio/transcriptions',{body:{...settings,input_audio:inputAudio},signal}):
+      client(provider).audio.transcriptions.create({...settings,file:createReadStream(audio)},{signal}),signal)
   return normalizeTranscript(raw,provider,model,audioSeconds)
 }
 
@@ -178,7 +187,8 @@ export async function cachedSpeech(provider,owner,parts,run,projectId,signal){
 }
 
 export function openAIChat(body,{operation='prompt',owner,projectId,signal}={}){
-  const options=body.model.startsWith('gpt-6')?{reasoning_effort:'none'}:{}
-  return providerRequest({provider:'openai',model:body.model,operation,owner,projectId},
-    ()=>client('openai').chat.completions.create({...body,...options},{signal}),signal)
+  const model=chatProvider==='openrouter'?config.OPENROUTER_CHAT_MODEL:body.model
+  const options=chatProvider==='openai'&&model.startsWith('gpt-6')?{reasoning_effort:'none'}:{}
+  return providerRequest({provider:chatProvider,model,operation,owner,projectId},
+    ()=>client(chatProvider).chat.completions.create({...body,model,...options},{signal}),signal)
 }

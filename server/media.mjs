@@ -315,13 +315,13 @@ async function cloudTranscript(file,folder,language,project,signal){
   async function generate(provider){
     return cachedSpeech(provider,project.userId,[hash,language,seconds,'mp3-v1'],async()=>{
       const windows=[]
-      if((await stat(audio)).size<=24_000_000)windows.push({file:audio,start:0,end:seconds})
+      if((await stat(audio)).size<=24_000_000&&(provider!=='openrouter'||seconds<=45))windows.push({file:audio,start:0,end:seconds})
       else {
         const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=.25','-f','null','-'],
           {timeout:120000,maxBuffer:4*1024*1024,signal}).catch(()=>null)
         const silences=[...(scan?.stderr??'').matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
           .map(([,end,length])=>Number(end)-Number(length)/2)
-        for(const window of audioWindows(seconds,silences)){
+        for(const window of audioWindows(seconds,silences,provider==='openrouter'?45:600)){
           signal?.throwIfAborted()
           const part=path.join(folder,'audio-'+windows.length+'.mp3')
           await exec(ffmpeg,[...inputFlags,'-ss',String(window.start),'-i',audio,'-t',String(window.end-window.start),
@@ -349,7 +349,7 @@ async function cloudTranscript(file,folder,language,project,signal){
   let transcript
   try{transcript=await generate(aiOptions.provider)}
   catch(error){
-    if(aiOptions.provider!=='groq'||!aiOptions.openai||!aiOptions.fallback||!(error instanceof AIError)||!error.transient)throw error
+    if(aiOptions.provider!=='groq'||!aiOptions.directOpenAI||!aiOptions.fallback||!(error instanceof AIError)||!error.transient)throw error
     transcript=await generate('openai')
   }
   const words=transcript.words.flatMap(word=>{
