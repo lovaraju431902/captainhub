@@ -216,8 +216,8 @@ export function videoLook(clips, ms, width, height, mask = false) {
       }
       if (design.tilt) viewportTransform = `rotate(${(design.tilt * p).toFixed(2)}deg)`
       if (!mask && p > 0 && design.background) shadow = [
-        design.border && `0 0 0 ${unit * (design.trim ?? .008)}px ${design.border}`,
-        design.glow && `0 0 ${unit * .055}px ${design.glow}`,
+        (layout.layoutBorder||design.border) && `0 0 0 ${unit * (design.trim ?? .008)}px ${layout.layoutBorder??design.border}`,
+        design.glow && `0 0 ${unit * .055}px ${layout.layoutBorder??design.glow}`,
         `0 ${unit * .026}px ${unit * .075}px #0009`,
       ].filter(Boolean).join(', ')
       if (design.spotlight) tint('radial-gradient(ellipse at 50% 43%,transparent 32%,#1b1010)', p * .28)
@@ -233,6 +233,13 @@ export function videoLook(clips, ms, width, height, mask = false) {
       }
       case 'mobile-phone': target=width>height?{x:.345,y:.08,w:.31,h:.84}:{x:.145,y:.06,w:.71,h:.88}; background='#262033'; border='#11101a'; break
     }
+    if(target){
+      const w=layout.layoutWidth==null?target.w:layout.layoutWidth/100
+      const h=layout.layoutHeight==null?target.h:layout.layoutHeight/100
+      const centerX=layout.x==null?target.x+target.w/2:layout.x/100
+      const centerY=layout.y==null?target.y+target.h/2:layout.y/100
+      target={x:Math.max(0,Math.min(1-w,centerX-w/2)),y:Math.max(0,Math.min(1-h,centerY-h/2)),w,h}
+    }
     box={x:target.x*p,y:target.y*p,w:1+(target.w-1)*p,h:1+(target.h-1)*p}
     if(motion){
       box.x+=motion.x*.12;box.y+=motion.y*.10
@@ -242,7 +249,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
     if (!design) {
       if (layout.type === 'face-bubble') objectPosition = '50% ' + percent(.5 - p * .20)
       radius = layout.type==='face-bubble' ? percent(p/2) : percent(p * (layout.type==='mobile-phone' ? .06 : .035))
-      if (!mask && p > 0) shadow = (border ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${border}, ` : '') + `0 ${12*p}px ${36*p}px #0007`
+      if (!mask && p > 0) shadow = ((layout.layoutBorder??border) ? `0 0 0 ${Math.min(width,height)*p*(layout.type==='mobile-phone'?.023:.009)}px ${layout.layoutBorder??border}, ` : '') + `0 ${12*p}px ${36*p}px #0007`
     }
     if (layout.backgroundColor) background = layout.backgroundColor
     if (layout.radius != null) radius = percent(layout.radius * p / 100)

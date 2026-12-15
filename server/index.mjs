@@ -678,6 +678,5 @@ if (process.env.RABBITMQ_URL) {
 }
 const port = Number(process.env.PORT || 3000)
 startProjectRetention()
-app.listen(port, process.env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), () => console.log(`Caption Studio listening on port ${port}`))
-
-
+const server=app.listen(port, process.env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), () => console.log(`Caption Studio listening on port ${port}`))
+server.requestTimeout=20*60*1000

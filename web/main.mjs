@@ -160,6 +160,26 @@ async function api(url, method = 'GET', data, {keepalive = false, signal} = {}) 
   }
   return result
 }
+function uploadReelMedia(url,body){
+  return new Promise((resolve,reject)=>{
+    const request=new XMLHttpRequest()
+    request.open('POST',url)
+    request.responseType='json'
+    request.timeout=20*60*1000
+    request.upload.onprogress=event=>{
+      if(event.lengthComputable)status('Uploading video · '+Math.round(event.loaded/event.total*100)+'%','clock')
+    }
+    request.upload.onload=()=>status('Preparing video…','clock')
+    request.onload=()=>{
+      if(request.status>=200&&request.status<300&&request.response)return resolve(request.response)
+      reject(Object.assign(new Error(request.response?.error||'Upload failed (HTTP '+request.status+').'),{status:request.status}))
+    }
+    request.onerror=()=>reject(new Error('The upload connection was interrupted. Keep this tab open and retry.'))
+    request.ontimeout=()=>reject(new Error('The upload took too long. Try a smaller file or a faster connection.'))
+    request.onabort=()=>reject(new Error('Upload cancelled.'))
+    request.send(body)
+  })
+}
 function notice(message) {
   $('toast').textContent = message
   $('toast').classList.add('visible')
@@ -2133,7 +2153,7 @@ async function showReel(draft = {}) {
           const body = new FormData()
           body.set('video', draft.file)
           if (options) body.set('captions', JSON.stringify(options))
-          const { captionJob: job, ...uploaded } = await api('/api/projects/' + draft.projectId + '/media','POST',body)
+          const { captionJob: job, ...uploaded } = await uploadReelMedia('/api/projects/' + draft.projectId + '/media',body)
           draft.uploaded = uploaded
           captionJob = job
         }

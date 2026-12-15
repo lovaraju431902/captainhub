@@ -67,7 +67,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   bubbleHandle.type='button'
   bubbleHandle.className='bubble-handle'
   bubbleHandle.textContent='✥'
-  bubbleHandle.setAttribute('aria-label','Drag the face bubble')
+  bubbleHandle.setAttribute('aria-label','Move layout box')
   bubbleHandle.hidden=true
   frame.append(bubbleHandle)
   let bubbleDrag, previousDecor, collageFrame
@@ -199,7 +199,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       (item.type==='bottom-vignette'?'<label>Vignette color<input type="color" data-layout-paint="vignetteColor" value="'+(item.vignetteColor||'#10091c')+'"></label>':'')+
       (chromaKeys.has(item.type)?'<label>Key type<select data-main-key-kind>'+[['chroma-green','Green screen'],['chroma-blue','Blue screen'],['chroma-custom','Custom colors']].map(([id,label])=>'<option value="'+id+'"'+(item.type===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
       (item.type==='chroma-custom'?chromaControls(item):'')+
-      (item.type==='face-bubble'?'<p>Drag the handle on the bubble to move it.</p>':'')+
+      (isLayout(item)?'<div class="layout-background-controls"><label>Border color<input type="color" data-layout-paint="layoutBorder" value="'+(item.layoutBorder??(item.type==='neon-frame'?'#36f5df':'#ffffff'))+'"></label>'+
+        [['layoutWidth','Box width'],['layoutHeight','Box height']].map(([key,label])=>'<label>'+label+'<input type="range" min="15" max="100" data-layout-paint="'+key+'" value="'+(item[key]??Math.round(parseFloat(videoLook([item],(item.start+item.end)/2,frame.clientWidth||360,frame.clientHeight||640).viewport[key==='layoutWidth'?'width':'height'])))+'"></label>').join('')+
+        '<p>Pause within the selected layout and drag the move handle.</p></div>':'')+
       '<button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
       (recipe ? '<details class="reference-recipe"><summary>Reference recipe</summary><p>'+recipe.filters.join(' → ')+'</p><dl>'+
         recipe.adjustments.map(([name,value])=>'<div><dt>'+name+'</dt><dd>'+(value>0?'+':'')+value+'</dd></div>').join('')+'</dl></details>' : '')+
@@ -271,6 +273,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     if (event.target.closest('[data-reset-layout-paint]') && selected()){
       delete selected().backgroundColor
       delete selected().radius
+      delete selected().layoutBorder
+      delete selected().layoutWidth
+      delete selected().layoutHeight
       return commit()
     }
     if (event.target.closest('[data-full-effect]') && selected()) {
@@ -386,7 +391,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     treatment.style.setProperty('--vignette-color',look.bottomColor)
     const active=entries().filter(item=>layoutIds.has(item.type)&&item.type!=='film-grain'&&ms>=item.start&&ms<item.end)
       .reduce((latest,item)=>!latest||item.start>=latest.start?item:latest,undefined)
-    bubbleHandle.hidden=video.paused===false || !panel.querySelector('.video-effects-panel') || active?.type!=='face-bubble' || active!==selected()
+    bubbleHandle.hidden=video.paused===false || !panel.querySelector('.video-effects-panel') || !isLayout(active) || active!==selected()
     if(!bubbleHandle.hidden){
       bubbleHandle.style.left='calc('+look.viewport.left+' + '+look.viewport.width+' / 2)'
       bubbleHandle.style.top='calc('+look.viewport.top+' + '+look.viewport.height+' / 2)'
@@ -405,10 +410,15 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       collageFrame=Math.floor(ms/66)
     }
   }
+  function layoutCenter(item,rect){
+    const look=videoLook([item],(item.start+item.end)/2,rect.width||360,rect.height||640)
+    return {x:item.x??parseFloat(look.viewport.left)+parseFloat(look.viewport.width)/2,
+      y:item.y??parseFloat(look.viewport.top)+parseFloat(look.viewport.height)/2}
+  }
   bubbleHandle.addEventListener('pointerdown',event=>{
     const item=selected(), rect=frame.getBoundingClientRect()
-    if(event.button!==0 || item?.type!=='face-bubble' || !rect.width || !rect.height || locked())return
-    bubbleDrag={item,pointer:event.pointerId,x:event.clientX,y:event.clientY,baseX:item.x??50,baseY:item.y??50,rect}
+    if(event.button!==0 || !isLayout(item) || !rect.width || !rect.height || locked())return
+    bubbleDrag={item,pointer:event.pointerId,x:event.clientX,y:event.clientY,baseX:layoutCenter(item,rect).x,baseY:layoutCenter(item,rect).y,rect}
     event.preventDefault()
   })
   window.addEventListener('pointermove',event=>{
@@ -425,10 +435,11 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   })
   bubbleHandle.addEventListener('keydown',event=>{
     const delta={ArrowLeft:[-3,0],ArrowRight:[3,0],ArrowUp:[0,-3],ArrowDown:[0,3]}[event.key],item=selected()
-    if(!delta || item?.type!=='face-bubble' || locked())return
+    if(!delta || !isLayout(item) || locked())return
     event.preventDefault()
-    item.x=bound((item.x??50)+delta[0],0,100)
-    item.y=bound((item.y??50)+delta[1],0,100)
+    const center=layoutCenter(item,frame.getBoundingClientRect())
+    item.x=bound(center.x+delta[0],0,100)
+    item.y=bound(center.y+delta[1],0,100)
     change()
     repaint()
   })
