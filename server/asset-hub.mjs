@@ -1,3 +1,4 @@
+import {cachedRead} from './read-cache.mjs'
 import path from 'node:path'
 import {createWriteStream} from 'node:fs'
 import {copyFile} from 'node:fs/promises'
@@ -8,6 +9,27 @@ import {root,maxUpload} from './config.mjs'
 import {AppError} from './media.mjs'
 
 const apiKey=process.env.PEXELS_API_KEY?.trim()
+const pixabayKey=process.env.PIXABAY_API_KEY?.trim()
+function pixabay(kind,params){
+  return cachedRead('pixabay-stock',[kind,params],86400,async()=>{
+    const url=new URL(kind==='video'?'/api/videos/':'/api/','https://pixabay.com')
+    url.search=new URLSearchParams({key:pixabayKey,safesearch:'true',...params})
+    const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(5000)})
+    if(!response.ok)throw new AppError(502,'Pixabay stock media is temporarily unavailable.')
+    return response.json()
+  })
+}
+function pixabayItem(row,kind){
+  const video=kind==='video'
+  const rendition=video?[row.videos?.medium,row.videos?.small,row.videos?.tiny]
+    .find(file=>file?.url&&file.size<=maxUpload):null
+  const media=video?rendition?.url:row.largeImageURL||row.webformatURL
+  if(!media||!Number.isInteger(row.id))return null
+  return {id:'pixabay/'+kind+':'+row.id,category:video?'video':'png',
+    name:row.tags?.slice(0,120)||('Pixabay '+kind),format:video?'MP4':'Image',
+    durationMs:video?Math.round(row.duration*1000):undefined,source:row.pageURL,
+    creator:row.user,provider:'Pixabay',media}
+}
 async function pexels(route,params){
   const url=new URL(route,'https://api.pexels.com')
   url.search=new URLSearchParams(params)
@@ -22,19 +44,26 @@ function itemFrom(row,kind){
   if(!media)return null
   const name=row.alt||new URL(row.url).pathname.split('/').filter(Boolean).at(-1).replace(/-\d+$/,'').replaceAll('-',' ')
   return {id:'stock/'+kind+':'+row.id,category:video?'video':'png',name,format:video?'MP4':'JPEG',
-    durationMs:video?Math.round(row.duration*1000):undefined,source:row.url,creator:video?row.user?.name:row.photographer,media}
+    durationMs:video?Math.round(row.duration*1000):undefined,source:row.url,provider:'Pexels',creator:video?row.user?.name:row.photographer,media}
 }
 export async function searchHub(q,{category,limit=30,offset=0}={}){
   const query=q.trim()
   if(!query)return []
   const count=Number(limit),start=Number(offset)
-  if(!apiKey||category&&!['video','png'].includes(category))
+  if((!pixabayKey&&!apiKey)||category&&!['video','png'].includes(category))
     return rankAssets(builtinAssets,{q:query,category}).slice(start,start+count)
   const kinds=category?[category==='video'?'video':'photo']:['photo','video']
   const perPage=Math.ceil(count/kinds.length)
   const params={query:query.slice(0,180),per_page:perPage,page:Math.floor(start/count)+1}
   const results=await Promise.allSettled(kinds.map(async kind=>{
     const video=kind==='video'
+    if(pixabayKey){
+      try{
+        const data=await pixabay(kind,{q:[...query].slice(0,100).join(''),per_page:Math.max(3,perPage),page:params.page,
+          ...(video?{}:{image_type:'photo'})})
+        if(data.hits.length||!apiKey)return data.hits.slice(0,perPage).map(row=>pixabayItem(row,kind)).filter(Boolean)
+      }catch(error){if(!apiKey)throw error}
+    }
     const data=await pexels(video?'/videos/search':'/v1/search',params)
     return (video?data.videos:data.photos).map(row=>itemFrom(row,kind)).filter(Boolean)
   }))
@@ -45,6 +74,14 @@ export function hubCategories(){return assetCategories}
 export async function findHubAsset(id){
   const builtin=assetById.get(id)
   if(builtin)return builtin
+  const pixabayId=/^pixabay\/(photo|video):(\d+)$/.exec(id)
+  if(pixabayId&&pixabayKey){
+    const [,kind,number]=pixabayId
+    const data=await pixabay(kind,{id:number})
+    const row=data.hits.find(item=>String(item.id)===number)
+    const item=row&&pixabayItem(row,kind)
+    if(item)return item
+  }
   const match=/^stock\/(photo|video):(\d+)$/.exec(id)
   if(!match||!apiKey)throw new AppError(404,'This media asset is unavailable.')
   const [,kind,number]=match
@@ -60,7 +97,7 @@ export async function copyHubMedia(item,output,limit=maxUpload){
   }
   if(!item.media)throw new AppError(404,'This media asset is unavailable.')
   const url=new URL(item.media)
-  if(url.protocol!=='https:'||!['images.pexels.com','videos.pexels.com'].includes(url.hostname)||url.port||url.username||url.password)
+  if(url.protocol!=='https:'||!['images.pexels.com','videos.pexels.com','cdn.pixabay.com','pixabay.com'].includes(url.hostname)||url.port||url.username||url.password)
     throw new AppError(422,'Unexpected stock media host.')
   const signal=AbortSignal.timeout(60_000)
   const response=await fetch(url,{redirect:'error',signal})

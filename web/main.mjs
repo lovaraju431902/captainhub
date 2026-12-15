@@ -1481,7 +1481,7 @@ function renderAssetHub(panel){
           credit.href=item.source
           credit.target='_blank'
           credit.rel='noopener noreferrer'
-          credit.textContent=item.creator+' · Pexels'
+          credit.textContent=item.creator+' · '+(item.provider??'Pexels')
           row.querySelector('small').append(' · ',credit)
         }
         const button=row.querySelector('button')
