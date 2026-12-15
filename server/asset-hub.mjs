@@ -46,11 +46,41 @@ function itemFrom(row,kind){
   return {id:'stock/'+kind+':'+row.id,category:video?'video':'png',name,format:video?'MP4':'JPEG',
     durationMs:video?Math.round(row.duration*1000):undefined,source:row.url,provider:'Pexels',creator:video?row.user?.name:row.photographer,media}
 }
+const commonsVideoTypes=new Set(['video/webm','video/ogg','video/mp4','application/ogg'])
+const commonsPhotoTypes=new Set(['image/jpeg','image/png','image/webp'])
+const commonsLicenses=new Set(['cc0','pd','pdm'])
+async function commons(params){
+  return cachedRead('commons-stock',[params],86400,async()=>{
+    const url=new URL('https://commons.wikimedia.org/w/api.php')
+    url.search=new URLSearchParams({action:'query',format:'json',formatversion:'2',prop:'imageinfo',
+      iiprop:'url|mime|size|extmetadata',iiextmetadatafilter:'License',...params})
+    const response=await fetch(url,{headers:{'User-Agent':'CaptainHubStock/1.0 (https://earningblgs.xyz)'},redirect:'error',signal:AbortSignal.timeout(6500)})
+    if(!response.ok)throw new AppError(502,'Wikimedia Commons is temporarily unavailable.')
+    return (await response.json()).query?.pages??[]
+  })
+}
+function commonsItem(row,kind){
+  const file=row.imageinfo?.[0], video=kind==='video'
+  if(!file||!commonsLicenses.has(file.extmetadata?.License?.value)||file.size>maxUpload||
+    !(video?commonsVideoTypes:commonsPhotoTypes).has(file.mime))return null
+  return {id:'commons/'+kind+':'+row.pageid,category:video?'video':'png',
+    name:row.title.replace(/^File:/,'').replace(/\.[a-z0-9]+$/i,'').replaceAll('_',' ').slice(0,120),
+    format:file.mime.split('/').at(-1).toUpperCase(),source:file.descriptionurl,
+    creator:'Public domain or CC0',provider:'Wikimedia Commons',media:file.url}
+}
+async function searchCommons(query,kind,perPage,start){
+  const safeQuery=query.replace(/[^\p{L}\p{N} -]/gu,' ').trim()
+  if(!safeQuery)return []
+  const rows=await commons({generator:'search',gsrnamespace:'6',
+    gsrsearch:safeQuery+' filetype:'+(kind==='video'?'video':'bitmap')+' (incategory:"CC-Zero" OR incategory:"Public domain")',
+    gsrlimit:Math.min(50,perPage*2),gsroffset:start*2})
+  return rows.sort((a,b)=>a.index-b.index).map(row=>commonsItem(row,kind)).filter(Boolean).slice(0,perPage)
+}
 export async function searchHub(q,{category,limit=30,offset=0}={}){
   const query=q.trim()
   if(!query)return []
   const count=Number(limit),start=Number(offset)
-  if((!pixabayKey&&!apiKey)||category&&!['video','png'].includes(category))
+  if(category&&!['video','png'].includes(category))
     return rankAssets(builtinAssets,{q:query,category}).slice(start,start+count)
   const kinds=category?[category==='video'?'video':'photo']:['photo','video']
   const perPage=Math.ceil(count/kinds.length)
@@ -61,11 +91,17 @@ export async function searchHub(q,{category,limit=30,offset=0}={}){
       try{
         const data=await pixabay(kind,{q:[...query].slice(0,100).join(''),per_page:Math.max(3,perPage),page:params.page,
           ...(video?{}:{image_type:'photo'})})
-        if(data.hits.length||!apiKey)return data.hits.slice(0,perPage).map(row=>pixabayItem(row,kind)).filter(Boolean)
-      }catch(error){if(!apiKey)throw error}
+        if(data.hits.length)return data.hits.slice(0,perPage).map(row=>pixabayItem(row,kind)).filter(Boolean)
+      }catch {}
     }
-    const data=await pexels(video?'/videos/search':'/v1/search',params)
-    return (video?data.videos:data.photos).map(row=>itemFrom(row,kind)).filter(Boolean)
+    if(apiKey){
+      try {
+        const data=await pexels(video?'/videos/search':'/v1/search',params)
+        const items=(video?data.videos:data.photos).map(row=>itemFrom(row,kind)).filter(Boolean)
+        if(items.length)return items
+      } catch {}
+    }
+    return searchCommons(query,kind,perPage,Math.floor(start/count)*perPage)
   }))
   const stock=results.flatMap(result=>result.status==='fulfilled'?result.value:[])
   return stock.length?stock.map(({media,...item})=>item):rankAssets(builtinAssets,{q:query,category}).slice(start,start+count)
@@ -74,6 +110,13 @@ export function hubCategories(){return assetCategories}
 export async function findHubAsset(id){
   const builtin=assetById.get(id)
   if(builtin)return builtin
+  const commonsId=/^commons\/(photo|video):(\d+)$/.exec(id)
+  if(commonsId){
+    const [,kind,number]=commonsId
+    const [row]=await commons({pageids:number})
+    const item=row&&commonsItem(row,kind)
+    if(item)return item
+  }
   const pixabayId=/^pixabay\/(photo|video):(\d+)$/.exec(id)
   if(pixabayId&&pixabayKey){
     const [,kind,number]=pixabayId
@@ -97,7 +140,7 @@ export async function copyHubMedia(item,output,limit=maxUpload){
   }
   if(!item.media)throw new AppError(404,'This media asset is unavailable.')
   const url=new URL(item.media)
-  if(url.protocol!=='https:'||!['images.pexels.com','videos.pexels.com','cdn.pixabay.com','pixabay.com'].includes(url.hostname)||url.port||url.username||url.password)
+  if(url.protocol!=='https:'||!['images.pexels.com','videos.pexels.com','cdn.pixabay.com','pixabay.com','upload.wikimedia.org'].includes(url.hostname)||url.port||url.username||url.password)
     throw new AppError(422,'Unexpected stock media host.')
   const signal=AbortSignal.timeout(60_000)
   const response=await fetch(url,{redirect:'error',signal})
