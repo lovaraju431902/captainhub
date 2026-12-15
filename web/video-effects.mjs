@@ -167,7 +167,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       node.textContent = labels.get(clip.type)
       node.toggleAttribute('data-active', clip.id === selectedId)
       node.title = labels.get(clip.type) + ' · ' + (clip.start/1000).toFixed(2) + '–' + (clip.end/1000).toFixed(2) + 's'
-      for (const side of ['start','end']) {
+      for (const side of reelTransitionFor(clip.type)?[]:['start','end']) {
         const handle = document.createElement('span')
         handle.dataset.trim = side
         handle.className = 'effect-handle ' + side
@@ -211,8 +211,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards([...shortVideoEffects.filter(([id])=>!id.includes('flash')),layouts.find(([id])=>id==='film-grain')],2)+'</div>'
     panel.innerHTML = '<div class="video-effects-panel"><div class="effect-shortcuts"><button type="button" class="button secondary" data-main-key>Remove green screen</button><button type="button" class="button secondary" data-add-effect="color-wash">Color overlay</button></div><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
       (item ? '<div class="selected-effect"><strong>' + labels.get(item.type) + '</strong><label>Start (s)<input min="0" step=".01" type="number" data-effect-time="start" value="' +
-      item.start / 1000 + '"></label><label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="' + item.end / 1000 +
-      '"></label>'+(layoutIds.has(item.type) && item.type!=='film-grain' ? '<label>Layout background<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#171320')+'"></label>'+
+      item.start / 1000 + '"></label>'+(reelTransitionFor(item.type)?'<span>Fixed duration · '+reelTransitionFor(item.type)[3]/1000+' s</span>':
+        '<label>End (s)<input min="0.1" step=".01" type="number" data-effect-time="end" value="'+item.end/1000+'"></label>')+(layoutIds.has(item.type) && item.type!=='film-grain' ? '<label>Layout background<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#171320')+'"></label>'+
         '<label>Corner radius<input type="range" min="0" max="45" step="1" data-layout-paint="radius" value="'+(item.radius??7)+'"></label>'+
         '<button class="button secondary" type="button" data-reset-layout-paint>Reset colors and corners</button>':'')+
       (layoutIds.has(item.type)||longEffectIds.has(item.type)?[['enter','Entrance',effectEnter],['exit','Exit',effectExit]].map(([key,label,choices])=>
@@ -231,7 +231,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       (isLayout(item)?'<div class="layout-background-controls"><label>Border color<input type="color" data-layout-paint="layoutBorder" value="'+(item.layoutBorder??(item.type==='neon-frame'?'#36f5df':'#ffffff'))+'"></label>'+
         [['layoutWidth','Box width'],['layoutHeight','Box height']].map(([key,label])=>'<label>'+label+'<input type="range" min="15" max="100" data-layout-paint="'+key+'" value="'+(item[key]??Math.round(parseFloat(videoLook([item],(item.start+item.end)/2,frame.clientWidth||360,frame.clientHeight||640).viewport[key==='layoutWidth'?'width':'height'])))+'"></label>').join('')+
         '<p>Pause within the selected layout and drag the move handle.</p></div>':'')+
-      '<button type="button" class="button secondary" data-full-effect>Full video</button><button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
+      (reelTransitionFor(item.type)?'':'<button type="button" class="button secondary" data-full-effect>Full video</button>')+'<button type="button" class="button secondary" data-remove-effect>Remove</button></div>' : '') +
       (recipe ? '<details class="reference-recipe"><summary>Reference recipe</summary><p>'+recipe.filters.join(' → ')+'</p><dl>'+
         recipe.adjustments.map(([name,value])=>'<div><dt>'+name+'</dt><dd>'+(value>0?'+':'')+value+'</dd></div>').join('')+'</dl></details>' : '')+
       '<p>Drag the effect clip to move it or drag an edge to trim it.</p>'+groups+'</div>'
@@ -312,7 +312,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       delete selected().layoutHeight
       return commit()
     }
-    if (event.target.closest('[data-full-effect]') && selected()) {
+    if (event.target.closest('[data-full-effect]') && selected() && !reelTransitionFor(selected().type)) {
       Object.assign(selected(),{start:0,end:project().durationMs || duration()})
       commit()
       return
@@ -327,7 +327,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       if (endOfVideo < 100) return
       const grade=gradeIds.has(type)
       const full=grade || chromaKeys.has(type)
-      const start = full ? 0 : bound(time(),0,Math.max(0,endOfVideo-100))
+      const fixed=reelTransitionFor(type)?.[3]
+      if(fixed&&endOfVideo<fixed)return notice('The video is too short for this transition.')
+      const start = full ? 0 : bound(Math.round(time()),0,Math.max(0,endOfVideo-(fixed??100)))
       const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : (reelTransitionFor(type)?.[3]??1500)))
       const clip = {id:crypto.randomUUID(),type,start,end,...(type==='chroma-custom'?{chromaColors:[{color:'#00ff00',tolerance:20,softness:18}]}:{})}
       selectedId = clip.id
@@ -346,7 +348,12 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     if (!property || !clip || locked()) return
     const ms = Math.round(event.target.valueAsNumber * 1000)
     if (!Number.isFinite(ms)) return
-    if (property === 'start') clip.start = bound(ms,0,clip.end-100)
+    const fixed=reelTransitionFor(clip.type)?.[3]
+    if(fixed){
+      if(property!=='start')return
+      clip.start=bound(ms,0,Math.max(0,(project().durationMs||duration())-fixed))
+      clip.end=clip.start+fixed
+    } else if (property === 'start') clip.start = bound(ms,0,clip.end-100)
     else clip.end = bound(ms,clip.start+100,project().durationMs || duration())
     change()
     renderLane()
@@ -363,7 +370,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     selectedId = node.dataset.effectClip
     const clip = selected()
     drag = {clip,node,pointer:event.pointerId,start:clip.start,end:clip.end,
-      edge:event.target.dataset.trim,x:event.clientX,scale:duration()/timeline.getBoundingClientRect().width}
+      edge:reelTransitionFor(clip.type)?undefined:event.target.dataset.trim,x:event.clientX,scale:duration()/timeline.getBoundingClientRect().width}
     timeline.setPointerCapture(event.pointerId)
   })
   timeline.addEventListener('pointermove', event => {

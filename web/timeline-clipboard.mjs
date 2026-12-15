@@ -1,3 +1,4 @@
+import {reelTransitionFor} from '../shared/reel-transitions.mjs'
 import {documentSchema} from '../shared/captions.mjs'
 
 const choices = [
@@ -52,7 +53,11 @@ export function setupTimelineClipboard({lane,copy,paste,project,track,time,locke
     item.id=id
     if(key==='soundEffects')delete item.layoutEffectId
     item.start=start
-    if(item.end!=null){
+    const fixed=key==='videoEffects'?reelTransitionFor(item.type)?.[3]:undefined
+    if(fixed){
+      if(hasMedia&&start+fixed>durationMs)return notice('Move the playhead earlier to fit the full transition.')
+      item.end=start+fixed
+    } else if(item.end!=null){
       item.end=Math.min(start+item.end-originalStart,hasMedia?durationMs:86_400_000)
       if(item.end<=start)return notice('There is no room to paste at this point.')
     }

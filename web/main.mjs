@@ -1,3 +1,4 @@
+import {reelTransitionFor} from '../shared/reel-transitions.mjs'
 import '../landing/theme.css'
 import './style.css'
 import './workspace.css'
@@ -237,6 +238,12 @@ window.addEventListener('beforeunload', event => {
 const linkedProjectId = () => projectIdFromLocation(location)
 
 function setProject(project, trackId, { preserveMedia = false, preserveUrl = false } = {}) {
+  for(const effect of project.document?.videoEffects??[]){
+    const fixed=reelTransitionFor(effect.type)?.[3]
+    if(!fixed)continue
+    effect.start=Math.min(effect.start,Math.max(0,(project.durationMs||effect.end)-fixed))
+    effect.end=effect.start+fixed
+  }
   if (state.project?.id!==project.id) state.perCaption=true
   animationInput = undefined
   captionSounds.invalidate()
