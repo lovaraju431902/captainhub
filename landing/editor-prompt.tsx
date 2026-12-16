@@ -1,80 +1,74 @@
-import {useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {CornerDownLeft, Sparkles, Undo2} from 'lucide-react'
+import {CornerDownLeft, Sparkles, Undo2, LoaderCircle, Check} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
 import {MetalPromptBar} from '@/components/spectrumui/metal-prompt-bar'
+import {ChainOfThought,ChainOfThoughtStep,ChainOfThoughtTrigger} from '@/components/ui/chain-of-thought'
 import {Separator} from '@/components/ui/separator'
-import {describePromptEdit} from '../shared/prompt-edits.mjs'
+
 
 type Edit = Parameters<typeof describePromptEdit>[0]
 type Plan = {edits:Edit[];unsupported:string[];target:string}
 type Result = {applied:number;skipped:string[];generate:boolean;generated?:boolean}
-type Bridge = {attach:(file:File)=>Promise<string>; plan:(prompt:string)=>Promise<Plan>; apply:(plan:Plan)=>Promise<Result>; undo:()=>void}
+type Bridge = {attach:(file:File)=>Promise<string>; plan:(prompt:string,automatic?:boolean)=>Promise<Plan>; apply:(plan:Plan)=>Promise<Result>; undo:()=>void}
 const examples = [
   'Auto edit this reel with captions, graphics and music',
   'Add a hen PNG at 1.2 seconds',
   'Add Bottom Vignette for 4 seconds',
   'Set background music to 25%',
 ]
-function EditorPrompt({attach,plan,apply,undo}:Bridge){
+function EditorPrompt({attach,plan,apply,undo,bind}:Bridge & {bind:(submit:(prompt:string)=>void)=>void}){
   const fileInput=useRef<HTMLInputElement>(null)
   const [input,setInput]=useState('')
-  const [proposal,setProposal]=useState<Plan>()
   const [working,setWorking]=useState(false)
+  const [stage,setStage]=useState(0)
   const [summary,setSummary]=useState('')
   const [error,setError]=useState('')
   const [canUndo,setCanUndo]=useState(false)
-  async function submit(){
-    const prompt=input.trim()
-    if(!prompt||working)return
+  const busy=useRef(false)
+  async function submit(value=input,automatic=false){
+    const prompt=value.trim()
+    if(!prompt||busy.current)return
+    busy.current=true
     setWorking(true)
-    setProposal(undefined)
+    setStage(0)
     setError('')
     setSummary('')
-    try {setProposal(await plan(prompt))}
-    catch(error){setError(error instanceof Error?error.message:'Could not prepare edits.')}
-    finally{setWorking(false)}
-  }
-  async function applyPlan(){
-    if(!proposal||working)return
-    setWorking(true)
-    setError('')
     try {
+      const proposal=await plan(prompt,automatic)
+      if(!proposal.edits.length){setSummary('No edits were applied. '+proposal.unsupported.join(' '));return}
+      setStage(1)
       const result=await apply(proposal)
-      setSummary([
-        result.applied ? `Applied ${result.applied} ${result.applied===1?'edit':'edits'}.` : '',
-        result.generated ? 'Captions generated.' : '',
-        result.skipped.length ? 'Skipped because the required media or timeline space was unavailable: '+result.skipped.join(', ') : '',
-      ].filter(Boolean).join(' '))
+      setStage(2)
+      setSummary([result.applied?`Applied ${result.applied} edits.`:'No edits were applied.',
+        result.generated?'Captions generated.':'',...result.skipped,...proposal.unsupported].filter(Boolean).join(' '))
       if(result.applied||result.generated)setCanUndo(true)
-      setProposal(undefined)
       setInput('')
-    } catch(error){setError(error instanceof Error?error.message:'Could not apply edits.')}
-    finally{setWorking(false)}
+    }catch(error){setError(error instanceof TypeError?'Connection interrupted. Try sending the prompt again.':error instanceof Error?error.message:'Could not apply edits.')}
+    finally{busy.current=false;setWorking(false)}
   }
+  useEffect(()=>{bind(prompt=>void submit(prompt,true))},[plan,apply,bind])
   return <Card className="prompt-card">
     <CardHeader className="prompt-heading">
       <CardTitle><Sparkles size={17} aria-hidden="true"/> Edit with a prompt</CardTitle>
-      <CardDescription>Describe a change and review it before applying. Generating missing captions uses transcription credits.</CardDescription>
+      <CardDescription>Send a prompt to apply edits directly. Generating missing captions uses transcription credits.</CardDescription>
     </CardHeader>
     <Separator/>
     <CardContent className="prompt-content">
-      {!proposal&&!working&&!summary&&!error&&<div className="prompt-examples">
+      {!working&&!summary&&!error&&<div className="prompt-examples">
         {examples.map(example=><Button key={example} type="button" variant="outline" onClick={()=>setInput(example)}><span>{example}</span><CornerDownLeft data-icon="inline-end" aria-hidden="true"/></Button>)}
       </div>}
-      {working&&<p role="status" className="prompt-status">Preparing edit plan…</p>}
+      {(working||stage===2)&&<div aria-live="polite"><ChainOfThought>
+        {['Analyze captions and video','Match media and apply timeline edits'].map((label,index)=><ChainOfThoughtStep key={label}>
+          <ChainOfThoughtTrigger disabled swapIconOnHover={false}
+            leftIcon={stage>index?<Check size={16}/>:stage===index&&working?<LoaderCircle size={16} className="animate-spin"/>:undefined}>
+            {label}
+          </ChainOfThoughtTrigger>
+        </ChainOfThoughtStep>)}
+      </ChainOfThought></div>}
       {error&&<p role="alert" className="prompt-error">{error}</p>}
       {summary&&<p role="status" className="prompt-status">{summary}</p>}
-      {proposal&&<section className="prompt-plan" aria-label="Proposed edits">
-        <p className="prompt-target">{proposal.target}</p>
-        {proposal.edits.length>0&&<ul>{proposal.edits.map((edit,index)=><li key={index}>{describePromptEdit(edit)}</li>)}</ul>}
-        {proposal.unsupported.length>0&&<p className="prompt-status">Couldn’t plan: {proposal.unsupported.join('; ')}.</p>}
-        <div className="prompt-plan-actions">
-          {proposal.edits.length>0&&<Button size="sm" type="button" disabled={working} onClick={()=>void applyPlan()}>Apply edits</Button>}
-          <Button size="sm" type="button" variant="ghost" onClick={()=>setProposal(undefined)}>Dismiss</Button>
-        </div>
-      </section>}
       {canUndo&&<Button size="sm" type="button" variant="ghost" onClick={()=>{
         setError('')
         try {undo();setSummary('Prompt edits undone.');setCanUndo(false)}
@@ -88,7 +82,7 @@ function EditorPrompt({attach,plan,apply,undo}:Bridge){
         if(!file)return
         setWorking(true)
         setError('')
-        setProposal(undefined)
+
         try {setSummary(await attach(file))}
         catch(error){setError(error instanceof Error?error.message:'Could not attach media.')}
         finally {setWorking(false)}
@@ -99,5 +93,7 @@ function EditorPrompt({attach,plan,apply,undo}:Bridge){
   </Card>
 }
 export function mountEditorPrompt(element:HTMLElement,bridge:Bridge){
-  createRoot(element).render(<EditorPrompt {...bridge}/>)
+  return new Promise<(prompt:string)=>void>(resolve=>{
+    createRoot(element).render(<EditorPrompt {...bridge} bind={resolve}/>)
+  })
 }

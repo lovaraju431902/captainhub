@@ -1,3 +1,4 @@
+import {defaultTransition} from '../shared/caption-transitions.mjs'
 import {activeBackgroundEffects} from '../shared/background-effects.mjs'
 import {reelTransitionFor} from '../shared/reel-transitions.mjs'
 import '../landing/theme.css'
@@ -2014,7 +2015,7 @@ function showAccount(_create = false, _after, { projectLink = false, draft, auth
     if (draft?.file) {
       const key=await stageReel(draft.file)
       const {title,language,target,custom,preset}=draft
-      sessionStorage.setItem('captainhub-reel-'+key,JSON.stringify({title,language,target,custom,preset}))
+      sessionStorage.setItem('captainhub-reel-'+key,JSON.stringify({title,language,target,custom,preset,editPrompt:draft.editPrompt}))
       callback='/studio?reel='+encodeURIComponent(key)
     }
     await googleSignIn(callback)
@@ -2150,6 +2151,7 @@ async function showReel(draft = {}) {
     '<div class="reel-drop" id="reel-drop"><video class="reel-video" id="reel-video" controls playsinline preload="metadata" hidden></video><button class="icon reel-remove" id="reel-remove" type="button" aria-label="Remove selected video" hidden>' + icon('x') +
     '</button><div class="reel-drop-actions" id="reel-choose-panel"><button class="button secondary" type="button" id="reel-choose">' + icon('upload') + ' Choose or drop a video</button><small>MP4, MOV, WebM or MKV · Up to ' + (state.config?.maxUploadMb || 150) + ' MB</small></div></div>' +
     '<div id="reel-file-name" class="reel-file-name"></div>' + field('Project name','title','text','maxlength="100" value="' + esc(title) + '" placeholder="Use the video filename"') +
+    '<label class="field">AI editing instructions (optional)<textarea name="editPrompt" maxlength="1200" rows="3" placeholder="Analyze this video and add suitable caption styles, images and clips">'+esc(draft.editPrompt??'')+'</textarea></label>'+
     languageFields(draft) + (preset ? '<p class="reel-help">Template · <strong>' + esc(preset.label) + '</strong></p>' : '') +
     '<p class="reel-help" id="reel-caption-help">' + (state.config ? captionHelp() : 'Checking caption availability…') + '</p><p class="credit-warning">'+creditNote('Generation uses 2 credits per video minute, or 3 with translation. Minutes round up.')+'</p>', 'Upload & generate captions', async (form, button) => {
       if (!draft.file && !draft.uploaded) throw new Error('Choose a video first.')
@@ -2159,6 +2161,7 @@ async function showReel(draft = {}) {
       draft.language = form.get('language')
       draft.target = form.get('target')
       draft.custom = form.get('custom')
+      draft.editPrompt=String(form.get('editPrompt')??'').trim()
       if (!state.user) {
         showAccount(false, undefined, {draft})
         return false
@@ -2189,8 +2192,12 @@ async function showReel(draft = {}) {
         $('job-status').textContent = ''
         state.view = 'templates'
         setProject(draft.uploaded)
-        if (captionJob) void monitor(captionJob)
-        else if (generate) await startJob('transcribe', options)
+        const editPrompt=draft.editPrompt, projectId=draft.projectId
+        if (captionJob) void monitor(captionJob).then(done=>{if(done&&editPrompt)void runInitialEdit(editPrompt,projectId)})
+        else if (generate) {
+          const done=await startJob('transcribe', options,true)
+          if(done&&editPrompt) setTimeout(()=>void runInitialEdit(editPrompt,projectId),0)
+        }
         else notice('Video ready to edit.')
         return true
       } finally {
@@ -2552,13 +2559,14 @@ function loadConfig() {
 void loadConfig()
 const promptContexts=new WeakMap()
 let promptUndo
-async function promptMaterials(edits,projectId){
+async function promptMaterials(edits,projectId,allowUnavailable=false){
   const materials=new Map()
   for(const id of new Set(edits.filter(edit=>edit.kind==='asset').map(edit=>edit.id))){
     const builtin=assetById.get(id)
     if(builtin?.category==='sfx'){materials.set(id,builtin);continue}
     if(!projectId)throw new Error('Open a saved video project before adding library assets.')
-    const item=await api('/api/projects/'+projectId+'/library-asset','POST',{id})
+    const item=await api('/api/projects/'+projectId+'/library-asset','POST',{id}).catch(error=>{if(!allowUnavailable)throw error;return null})
+    if(!item)continue
     if(item.data){
       const blob=await (await fetch(item.data)).blob()
       item.image=await localImage(new File([blob],item.name,{type:blob.type}),960,true)
@@ -2580,7 +2588,7 @@ $('prompt-panel').addEventListener('keydown',event=>{
     $('toggle-prompt-panel').focus()
   }
 })
-void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEditorPrompt($('prompt-panel'),{
+const editorPromptBridge={
   async attach(file){
     if(locked())throw new Error('Wait for the current task to finish.')
     if(!file.type.startsWith('image/')){
@@ -2594,18 +2602,19 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     if(!overlays.addImage(image))throw new Error('Could not add the image to this timeline.')
     return 'Image added at the playhead.'
   },
-  async plan(prompt){
+  async plan(prompt,automatic=false){
     if(locked())throw new Error('Wait for the current task to finish.')
     const context={project:state.project,trackId:state.trackId,time:state.playingMs,version:state.editVersion}
-    const local=planLocalPrompt(prompt)
+    automatic=automatic||/\b(?:analyze this video|auto edit|edit this reel)\b/i.test(prompt)
+    const local=automatic?{edits:[],unsupported:[prompt]}:planLocalPrompt(prompt)
     const config=local.unsupported.length?(state.config??await loadConfig()):state.config
     let plan=local
     if(local.unsupported.length&&state.user&&context.project.id){
       try {
         await save()
         const request=local.unsupported.join('; ')
-        const visual=/\b(?:reel|screen|chroma|b.roll|match|suggest|suitable)\b/i.test(request)?await samplePromptVideo(video.currentSrc||video.src,Boolean(config?.promptPlanning)):{}
-        context.request={prompt:request,trackId:context.trackId,...visual}
+        const visual=(automatic||/\b(?:reel|screen|chroma|b.roll|match|suggest|suitable)\b/i.test(request))?await samplePromptVideo(video.currentSrc||video.src,Boolean(config?.promptPlanning)):{}
+        context.request={prompt:request,trackId:context.trackId,automatic,...visual}
         context.requestAt=Date.now()
         const response=await api('/api/projects/'+context.project.id+'/prompt-plan','POST',context.request)
         const ai=promptPlanSchema.parse(response)
@@ -2622,7 +2631,7 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     const context=promptContexts.get(plan)
     if(locked()||!context||state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
       throw new Error('The editor has changed. Prepare a new plan first.')
-    const materials=await promptMaterials(plan.edits,context.project.id)
+    const materials=await promptMaterials(plan.edits,context.project.id,true)
     if(state.project!==context.project||state.trackId!==context.trackId||state.editVersion!==context.version)
       throw new Error('The editor changed while loading assets. Prepare a new plan.')
     const before=state.project.document
@@ -2632,6 +2641,21 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     const delayed=generate&&captionsMissing?plan.edits.filter(edit=>['animation','entrance','exit','position','captionColor'].includes(edit.kind)):[]
     const result=applyPromptEdits(doc,state.trackId,context.time,state.project.durationMs,plan.edits.filter(edit=>!delayed.includes(edit)),
       id=>setDefaultPreset(doc,state.trackId,id),materials)
+    if(context.request?.automatic){
+      const cues=doc.tracks.find(row=>row.id===state.trackId)?.cues??[]
+      const telugu=cues.filter(cue=>{
+        const letters=(cueText(cue).match(/\p{L}/gu)??[])
+        return letters.length>0&&letters.filter(letter=>/\p{Script=Telugu}/u.test(letter)).length/letters.length>=.8
+      })
+      if(telugu.length){
+        for(const [index,cue] of telugu.entries()){
+          cue.template='shine-cinematic-gold'
+          cue.appearance={...cue.appearance,useUploadedFont:false,font:index%2?'Suguna':'Ponnala'}
+          cue.transitions={...defaultTransition,...cue.transitions,word:true,wordEffect:'letter-focus'}
+        }
+        result.applied++
+      }
+    }
     if(result.applied){
       state.project.document=doc
       change({immediate:true})
@@ -2695,7 +2719,17 @@ void import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEdi
     render()
     advanceAnimation()
   },
-})).catch(()=>{$('prompt-panel').textContent='Prompt editing could not load. Refresh the editor to try again.'})
+}
+const editorPromptReady=import('../landing/editor-prompt.tsx').then(({mountEditorPrompt})=>mountEditorPrompt($('prompt-panel'),editorPromptBridge))
+editorPromptReady.catch(()=>{$('prompt-panel').textContent='Prompt editing could not load. Refresh the editor to try again.'})
+async function runInitialEdit(prompt,projectId){
+  if(state.project.id!==projectId)return
+  if($('prompt-panel').hidden)$('toggle-prompt-panel').click()
+  try {
+    const submit=await editorPromptReady
+    if(state.project.id===projectId)submit(prompt)
+  }catch{notice('Could not start AI editing. Reopen the prompt panel and retry.')}
+}
 const initialRequest = initialProject ? loadProject(initialProject) : undefined
 initialRequest?.catch(() => {})
 api('/api/auth/get-session', 'GET', undefined, {signal: AbortSignal.timeout(30_000)}).then(async session => {
