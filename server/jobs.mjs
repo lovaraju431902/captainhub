@@ -247,7 +247,7 @@ export async function runJob(id, types) {
   const aiUsage=[]
   try {
     const job = await db.job.findFirst({ where: owned(), include: { project:{include:{user:{select:{name:true}}}} } })
-    if (job) {
+    if (job && cancellation) {
       let checking = false
       let checkAfter = 0
       cancellationCheck = setInterval(async () => {
@@ -263,7 +263,7 @@ export async function runJob(id, types) {
         }
       }, 2000).unref()
     }
-    if (job) await withAIUsage(aiUsage,()=>execute(job,finish,publish,cancellation.signal,aiUsage))
+    if (job) await withAIUsage(aiUsage,()=>execute(job,finish,publish,cancellation?.signal,aiUsage))
   } catch (error) {
     if (error instanceof LostLease || cancellation?.signal.aborted) return
     if (!(error instanceof AppError || error instanceof AIError)) console.error('Caption job failed:', error.stderr || error.message)
