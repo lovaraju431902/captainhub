@@ -78,7 +78,25 @@ async function searchCommons(query,kind,perPage,start){
     gsrlimit:Math.min(50,perPage*2),gsroffset:start*2})
   return rows.sort((a,b)=>a.index-b.index).map(row=>commonsItem(row,kind)).filter(Boolean).slice(0,perPage)
 }
-export async function searchHub(q,{category,limit=30,offset=0}={}){
+const shutterstockToken=process.env.SHUTTERSTOCK_API_TOKEN?.trim()
+async function searchShutterstock(kind,params){
+  const video=kind==='video'
+  const url=new URL(video?'/v2/videos/search':'/v2/images/search','https://api.shutterstock.com')
+  url.search=new URLSearchParams({...params,safe:'true',...(video?{}:{image_type:'photo'})})
+  const response=await fetch(url,{headers:{Authorization:'Bearer '+shutterstockToken},
+    redirect:'error',signal:AbortSignal.timeout(5000)})
+  if(!response.ok)throw new AppError(502,'Shutterstock search is unavailable.')
+  const {data}=await response.json()
+  return (data??[]).flatMap(item=>{
+    const id=String(item.id)
+    if(!/^\d+$/.test(id))return []
+    const source='https://www.shutterstock.com/'+(video?'video/clip-':'image-photo/stock-photo-')+id
+    return [{id:'shutterstock/'+kind+':'+id,category:video?'video':'png',format:video?'Video':'Photo',
+      name:item.description?.slice(0,140)||'Shutterstock '+kind,provider:'Shutterstock',
+      creator:'License required',source,requiresLicense:true}]
+  })
+}
+export async function searchHub(q,{category,limit=30,offset=0,browseLicensed=false}={}){
   const query=q.trim()
   if(!query)return []
   const count=Number(limit),start=Number(offset)
@@ -89,6 +107,12 @@ export async function searchHub(q,{category,limit=30,offset=0}={}){
   const params={query:query.slice(0,180),per_page:perPage,page:Math.floor(start/count)+1}
   const results=await Promise.allSettled(kinds.map(async kind=>{
     const video=kind==='video'
+    if(browseLicensed&&shutterstockToken){
+      try{
+        const licensed=await searchShutterstock(kind,params)
+        if(licensed.length)return licensed
+      } catch {}
+    }
     if(pixabayKey){
       try{
         const data=await pixabay(kind,{q:[...query].slice(0,100).join(''),per_page:Math.max(3,perPage),page:params.page,

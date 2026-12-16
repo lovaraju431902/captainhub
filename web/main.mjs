@@ -1485,6 +1485,17 @@ function renderAssetHub(panel){
           row.querySelector('small').append(' · ',credit)
         }
         const button=row.querySelector('button')
+        if(item.requiresLicense){
+          const link=document.createElement('a')
+          link.href=item.source
+          link.target='_blank'
+          link.rel='noopener noreferrer'
+          link.className='button secondary'
+          link.textContent='View license'
+          button.replaceWith(link)
+          result.append(row)
+          continue
+        }
         const action=['template','font','transition'].includes(item.category)?'Apply ':'Add to timeline '
         button.setAttribute('aria-label',action+item.name)
         button.title=action+item.name

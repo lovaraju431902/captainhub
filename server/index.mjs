@@ -345,7 +345,7 @@ app.get('/api/library-assets',async(req,res)=>{
   const {q,category,offset}=z.object({q:z.string().max(220).optional(),category:z.string().regex(/^[a-z-]+$/).max(48).optional(),
     offset:z.coerce.number().int().min(0).max(10000).optional()}).parse(req.query)
   const options={...(category?{category}:{}),limit:'24',offset:String(offset??0)}
-  const [items,categories]=await Promise.all([searchHub(q||'',options),offset?[]:hubCategories()])
+  const [items,categories]=await Promise.all([searchHub(q||'',{...options,browseLicensed:true}),offset?[]:hubCategories()])
   res.json({items,categories,next:items.length===24?(offset??0)+24:null})
 })
 app.post('/api/projects/:id/library-asset',async(req,res)=>{
