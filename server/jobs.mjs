@@ -1,3 +1,4 @@
+import {isBackgroundEffect} from '../shared/background-effects.mjs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {AIError, cloudSpeech, withAIUsage} from './ai.mjs'
@@ -118,7 +119,7 @@ async function execute(job, finish, publish, signal, aiUsage) {
       const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain)) || hasVoiceEffects(document.voiceEffects)
       const rendered = hasMix ? path.join(folder, 'rendered.mp4') : main
       const fast = job.input.renderMode === 'fast'
-      const foregroundNeeded = usesVideoMatte(inserts) || !fast && (hasBehindOverlays(document.canvas) || trackUsesForeground(document.style,active.cues))
+      const foregroundNeeded = effects.some(isBackgroundEffect) || usesVideoMatte(inserts) || !fast && (hasBehindOverlays(document.canvas) || trackUsesForeground(document.style,active.cues))
       const captionsNeeded = !fast && (hasCanvasArtwork(document.canvas) || (active.cues.length && usesAnimatedStyle(document.style, active.cues)))
       const effectsStart = foregroundNeeded ? 17 : 6
       const captionStart = effects.length || inserts.length ? (captionsNeeded ? 47 : 65) : effectsStart

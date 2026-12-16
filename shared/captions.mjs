@@ -150,7 +150,7 @@ export const documentSchema = z.object({
     id: z.string().uuid(), type: z.enum(effectIds), start: time, end: time,
     backgroundColor:color.optional(), backgroundAssetId:z.string().uuid().optional(), tintColor:color.optional(),tintOpacity:percent.optional(),
     layoutWidth:z.number().min(15).max(100).optional(),layoutHeight:z.number().min(15).max(100).optional(),layoutBorder:color.optional(),
-    entranceSound:z.enum(effectSoundIds).optional(),layoutSoundOff:z.boolean().optional(),radius:z.number().min(0).max(45).optional(),
+    blurStrength:percent.optional(),entranceSound:z.enum(effectSoundIds).optional(),layoutSoundOff:z.boolean().optional(),radius:z.number().min(0).max(45).optional(),
     chromaColors:chromaColors.optional(),vignetteColor:color.optional(),x:percent.optional(),y:percent.optional(),
     enter:z.enum(effectEnter.map(([id])=>id)).optional(),exit:z.enum(effectExit.map(([id])=>id)).optional(),
   }).refine(clip => clip.end > clip.start, 'End must be after start')).optional(),

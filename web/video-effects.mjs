@@ -1,3 +1,4 @@
+import {backgroundEffects,activeBackgroundEffects,isBackgroundEffect,isBackgroundBlur,backgroundBlurStrength} from '../shared/background-effects.mjs'
 import {reelTransitions,reelTransitionFor,activeReelTransition} from '../shared/reel-transitions.mjs'
 import {soundPresets} from '../shared/caption-sounds.mjs'
 import { chromaFilters, chromaKeys, effectEnter, effectExit, effectFilter, collageTiles, layouts, layoutIds, shortVideoEffects, videoEffects, videoLook } from '../shared/video-effects.mjs'
@@ -52,6 +53,42 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const source = document.getElementById('video-viewport')
   const foreground = document.getElementById('foreground-viewport')
   const subject = document.getElementById('foreground-video')
+  const backgroundTint=document.createElement('div')
+  Object.assign(backgroundTint.style,{position:'absolute',inset:'0',pointerEvents:'none'})
+  source.append(backgroundTint)
+  const blurSvg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  blurSvg.setAttribute('width','0')
+  blurSvg.setAttribute('height','0')
+  blurSvg.style.position='absolute'
+  blurSvg.innerHTML='<filter id="background-directional-blur"><feGaussianBlur stdDeviation="0 0"/></filter>'
+  frame.append(blurSvg)
+  const directional=blurSvg.querySelector('feGaussianBlur')
+  function backgroundPreview(clips,ms){
+    const ready=!original()&&!subject.hidden
+    const pending=ready?activeBackgroundEffects(clips,ms):[]
+    const filters=[]
+    backgroundTint.style.background=''
+    backgroundTint.style.mixBlendMode='normal'
+    backgroundTint.style.opacity='0'
+    for(const clip of pending){
+      const blur=backgroundBlurStrength(clip)*Math.min(frame.clientWidth,frame.clientHeight)/540
+      if(clip.type==='bg-soft-blur')filters.push('blur('+blur+'px)')
+      if(clip.type==='bg-box-blur')filters.push('blur('+blur*.65+'px) saturate(.85)')
+      if(clip.type==='bg-motion-blur'){
+        directional.setAttribute('stdDeviation',blur+' 0')
+        filters.push('url(#background-directional-blur)')
+      }
+      if(clip.type==='bg-vintage')filters.push('sepia(.8) saturate(.65) contrast(1.12)')
+      if(clip.type==='bg-rainbow')filters.push('hue-rotate('+((ms-clip.start)*.09)+'deg) saturate(1.7)')
+      if(clip.type==='bg-grain'||clip.type==='bg-color'){
+        backgroundTint.style.background=clip.type==='bg-grain'?'url(/film-grain.png)':(clip.tintColor??'#8058dc')
+        backgroundTint.style.mixBlendMode=clip.type==='bg-grain'?'soft-light':'normal'
+        backgroundTint.style.opacity=clip.type==='bg-grain'?'.55':'.38'
+      }
+    }
+    return filters.join(' ')
+  }
+
   const treatment = document.getElementById('video-treatment')
   const tint = treatment.querySelector('.effect-tint')
   const grain = treatment.querySelector('.effect-grain')
@@ -115,7 +152,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   let drag
   let painted = false
   let category = 'quick'
-  const categories = [['quick','Layouts & effects'],['flash','MP4 Transitions'],['long','Long effects']]
+  const categories = [['quick','Layouts & effects'],['flash','MP4 Transitions'],['background','Background only'],['long','Long effects']]
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const isLayout = item => item && layoutIds.has(item.type) && item.type!=='film-grain'
@@ -206,7 +243,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     const groups = category==='long'
       ? '<p>Grades apply to the full video. Film and nature looks start at the playhead for up to 15 seconds.</p>'+
         longEffectGroups.map(({label,items})=>'<h3>'+label+'</h3><div class="video-effect-grid">'+cards(items)+'</div>').join('')
-      : category==='flash' ? '<div class="video-effect-grid">'+cards(reelTransitions.map(([id,label])=>[id,label]),.6)+'</div>' :
+      : category==='background' ? '<p>Detect the foreground to keep the person in their original colors.</p><div class="video-effect-grid">'+cards(backgroundEffects)+'</div>' : category==='flash' ? '<div class="video-effect-grid">'+cards(reelTransitions.map(([id,label])=>[id,label]),.6)+'</div>' :
         '<h3>Layouts</h3><div class="video-effect-grid">'+cards(layouts.filter(([id])=>id!=='torn-headline'&&id!=='film-grain'))+
         '</div><h3>Short video effects</h3><div class="video-effect-grid">'+cards([...shortVideoEffects.filter(([id])=>!id.includes('flash')),layouts.find(([id])=>id==='film-grain')],2)+'</div>'
     panel.innerHTML = '<div class="video-effects-panel"><div class="effect-shortcuts"><button type="button" class="button secondary" data-main-key>Remove green screen</button><button type="button" class="button secondary" data-add-effect="color-wash">Color overlay</button></div><div class="effect-category" role="group" aria-label="Effect duration">'+tabs+'</div>' +
@@ -224,6 +261,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         '<input type="file" data-layout-upload accept="video/*,.mkv,.m4v"'+(uploading?' disabled':'')+'></label></div>':'')+
       (reelTransitionFor(item.type)?'<label>Transition sound<select data-transition-sound><option value="off"'+(item.layoutSoundOff?' selected':'')+'>None</option>'+
         soundPresets.map(({id,label})=>'<option value="'+id+'"'+(!item.layoutSoundOff&&(item.entranceSound??reelTransitionFor(item.type)[4])===id?' selected':'')+'>'+escapeLabel(label)+'</option>').join('')+'</select></label>':'')+
+      (isBackgroundBlur(item)?'<label>Blur strength<input type="range" min="0" max="100" data-layout-paint="blurStrength" value="'+(item.blurStrength??50)+'"></label>':'')+
+      (item.type==='bg-color'?'<label>Background tint<input type="color" data-layout-paint="tintColor" value="'+(item.tintColor??'#8058dc')+'"></label>':'')+
       (item.type==='color-wash'?'<label>Overlay color<input type="color" data-layout-paint="tintColor" value="'+(item.tintColor||'#ff2618')+'"></label><label>Opacity<input type="range" min="0" max="100" data-layout-paint="tintOpacity" value="'+(item.tintOpacity??35)+'"></label>':'')+
       (item.type==='bottom-vignette'?'<label>Vignette color<input type="color" data-layout-paint="vignetteColor" value="'+(item.vignetteColor||'#10091c')+'"></label>':'')+
       (chromaKeys.has(item.type)?'<label>Key type<select data-main-key-kind>'+[['chroma-green','Green screen'],['chroma-blue','Blue screen'],['chroma-custom','Custom colors']].map(([id,label])=>'<option value="'+id+'"'+(item.type===id?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Replacement color<input type="color" data-layout-paint="backgroundColor" value="'+(item.backgroundColor||'#000000')+'"></label>':'')+
@@ -330,7 +369,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       const fixed=reelTransitionFor(type)?.[3]
       if(fixed&&endOfVideo<fixed)return notice('The video is too short for this transition.')
       const start = full ? 0 : bound(Math.round(time()),0,Math.max(0,endOfVideo-(fixed??100)))
-      const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : longEffectIds.has(type) ? 15000 : (reelTransitionFor(type)?.[3]??1500)))
+      const end = full ? endOfVideo : Math.min(endOfVideo,start + (layoutIds.has(type) ? 5000 : (longEffectIds.has(type)||isBackgroundEffect({type})) ? 15000 : (reelTransitionFor(type)?.[3]??1500)))
       const clip = {id:crypto.randomUUID(),type,start,end,...(type==='chroma-custom'?{chromaColors:[{color:'#00ff00',tolerance:20,softness:18}]}:{})}
       selectedId = clip.id
       const existing=grade ? entries().filter(item=>!gradeIds.has(item.type) || item.start!==0 || item.end!==endOfVideo) : entries()
@@ -420,7 +459,8 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     paintGrade(look)
     paintChroma(look.chroma==='custom'?look.chromaColors:[])
     const visualFilter=effectFilter(look,'preview-chroma','preview-reference-grade','preview-main-key')
-    Object.assign(video.style,look.media,{filter:visualFilter})
+    const backdrop=backgroundPreview(clips,ms)
+    Object.assign(video.style,look.media,{filter:[visualFilter==='none'?'':visualFilter,backdrop].filter(Boolean).join(' ')||'none'})
     Object.assign(subject.style,look.media,{filter:visualFilter})
     treatment.hidden = !(look.opacity || look.washOpacity || look.bars || look.bottom || look.grain?.opacity)
     grain.hidden = !look.grain?.opacity

@@ -1,3 +1,4 @@
+import {isBackgroundEffect,backgroundBlurStrength} from '../shared/background-effects.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
@@ -642,7 +643,44 @@ export async function burn(input, output, folder, project, style, cues, foregrou
   await encodeExport([...source, '-vf', `${scale},ass=filename=captions.ass:fontsdir=../../fonts`], output, width, height, project.durationMs, report, signal, folder,fast)
 }
 
+async function renderBackgroundEffects(input,foreground,folder,clips,project,signal){
+  if(!foreground)throw new AppError(409,'Run foreground detection before exporting background effects.')
+  const output=path.join(folder,'background-effects.mp4')
+  const graph=['[0:v]setsar=1,split[original][background]']
+  let source='background'
+  for(const [index,clip] of clips.entries()){
+    const strength=backgroundBlurStrength(clip)
+    const enabled=":enable='gte(t,"+clip.start/1000+")*lt(t,"+clip.end/1000+")'"
+    const color=clip.tintColor??'#8058dc'
+    const filters={
+      'bg-soft-blur':'gblur=sigma='+strength,
+      'bg-box-blur':'boxblur=luma_radius='+Math.min(20,strength)+':luma_power=1',
+      'bg-motion-blur':'gblur=sigma='+strength+':sigmaV=0',
+      'bg-vintage':'colorbalance=rs=.15:bs=-.16,eq=saturation=.55:contrast=1.12',
+      'bg-grain':'noise=alls=20:allf=t+u',
+      'bg-rainbow':"hue=h='90*(t-"+clip.start/1000+")':s=1.7",
+      'bg-color':'drawbox=x=0:y=0:w=iw:h=ih:color=0x'+color.slice(1)+'@0.38:t=fill',
+    }[clip.type]
+    const next='background'+index
+    graph.push('['+source+']'+filters.split(',').map(filter=>filter+enabled).join(',')+'['+next+']')
+    source=next
+  }
+  graph.push('['+source+']format=gbrp[treated]','[original]format=gbrp[person]',
+    '[1:v]fps='+project.fps+',scale='+project.width+':'+project.height+',format=gray,format=gbrp[matte]',
+    '[treated][person][matte]maskedmerge,format=yuv420p[out]')
+  await exec(ffmpeg,[...inputFlags,'-i',input,'-i',foreground,'-filter_complex_threads',String(filterThreads),
+    '-filter_complex',graph.join(';'),'-map','[out]','-map','0:a:0?','-c:v','libx264','-threads',String(cpuThreads),
+    '-preset','veryfast','-crf','17','-c:a','copy','-movflags','+faststart',output],{timeout:exportTimeout,signal})
+  return output
+}
+
 export async function renderVideoEffects(input, folder, project, clips, foreground, report = () => {}, signal, resolution = defaultExportResolution, layoutFiles=new Map()) {
+  const background=clips?.filter(isBackgroundEffect)??[]
+  if(background.length){
+    report('effects',0)
+    input=await renderBackgroundEffects(input,foreground,folder,background,project,signal)
+    clips=clips.filter(clip=>!isBackgroundEffect(clip))
+  }
   if (!clips?.length) return {input,foreground}
   const infoFile = path.join(folder,'effects-video.json')
   const styleFile = path.join(folder,'effects-style.json')

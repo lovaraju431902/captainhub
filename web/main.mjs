@@ -1,3 +1,4 @@
+import {activeBackgroundEffects} from '../shared/background-effects.mjs'
 import {reelTransitionFor} from '../shared/reel-transitions.mjs'
 import '../landing/theme.css'
 import './style.css'
@@ -502,7 +503,7 @@ function paintCaption(total = duration()) {
   const depth = Boolean(active && !style.hidden && usesForeground(style))
   const subject = backdropAt(state.project.document.timelineMedia,ms)?.backdropMode==='subject'
   const overlayDepth=state.project.document.canvas?.overlays?.some(item=>item.kind==='text' && item.behindPerson && ms>=item.start && ms<item.end)
-  const wantsMatte=depth||subject||overlayDepth
+  const wantsMatte=depth||subject||overlayDepth||(!state.originalPreview&&activeBackgroundEffects(state.project.document.videoEffects,ms).length>0)
   const maskUrl = foregroundSource(wantsMatte) || (foregroundState?.id === state.project.id && foregroundState?.url)
   const showBehind = foreground.update(maskUrl, ms, wantsMatte)
   $('behind-overlay-preview').hidden=!showBehind || !overlayDepth

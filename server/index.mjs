@@ -1,3 +1,4 @@
+import {isBackgroundEffect} from '../shared/background-effects.mjs'
 import express from 'express'
 import multer from 'multer'
 import path from 'node:path'
@@ -592,7 +593,7 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
   if (input.type !== 'translate' && !project.mediaKey) throw new AppError(422, 'Upload a video first.')
   if (input.type === 'translate' && !cloudCaptions) throw new AppError(503, 'Translation between languages requires OpenAI to be configured.')
   if (input.type === 'transcribe') checkCaptionProvider(input)
-  if(input.type==='export'&&(usesVideoMatte(project.document.timelineMedia) || input.renderMode!=='fast'&&trackUsesForeground(project.document.style,track.cues))&&!await foregroundJob(project.id)) {
+  if(input.type==='export'&&(project.document.videoEffects?.some(isBackgroundEffect) || usesVideoMatte(project.document.timelineMedia) || input.renderMode!=='fast'&&trackUsesForeground(project.document.style,track.cues))&&!await foregroundJob(project.id)) {
     throw new AppError(409,'Run foreground detection in the preview before exporting this style.')
   }
   let target
