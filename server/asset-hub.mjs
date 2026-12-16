@@ -79,11 +79,16 @@ async function searchCommons(query,kind,perPage,start){
   return rows.sort((a,b)=>a.index-b.index).map(row=>commonsItem(row,kind)).filter(Boolean).slice(0,perPage)
 }
 const shutterstockToken=process.env.SHUTTERSTOCK_API_TOKEN?.trim()
+const shutterstockKey=process.env.SHUTTERSTOCK_CONSUMER_KEY?.trim()||process.env.CONSUMER_KEY?.trim()
+const shutterstockSecret=process.env.SHUTTERSTOCK_CONSUMER_SECRET?.trim()||process.env.CONSUMER_SECRET?.trim()
+const shutterstockAuthorization=shutterstockKey&&shutterstockSecret
+  ? 'Basic '+Buffer.from(shutterstockKey+':'+shutterstockSecret).toString('base64')
+  : shutterstockToken ? 'Bearer '+shutterstockToken : undefined
 async function searchShutterstock(kind,params){
   const video=kind==='video'
   const url=new URL(video?'/v2/videos/search':'/v2/images/search','https://api.shutterstock.com')
   url.search=new URLSearchParams({...params,safe:'true',...(video?{}:{image_type:'photo'})})
-  const response=await fetch(url,{headers:{Authorization:'Bearer '+shutterstockToken},
+  const response=await fetch(url,{headers:{Authorization:shutterstockAuthorization},
     redirect:'error',signal:AbortSignal.timeout(5000)})
   if(!response.ok)throw new AppError(502,'Shutterstock search is unavailable.')
   const {data}=await response.json()
@@ -107,7 +112,7 @@ export async function searchHub(q,{category,limit=30,offset=0,browseLicensed=fal
   const params={query:query.slice(0,180),per_page:perPage,page:Math.floor(start/count)+1}
   const results=await Promise.allSettled(kinds.map(async kind=>{
     const video=kind==='video'
-    if(browseLicensed&&shutterstockToken){
+    if(browseLicensed&&shutterstockAuthorization){
       try{
         const licensed=await searchShutterstock(kind,params)
         if(licensed.length)return licensed
