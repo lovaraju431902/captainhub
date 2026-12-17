@@ -15,7 +15,6 @@
       <div class="title-line"><h1 id="project-name"></h1><button class="icon rename" id="rename" aria-label="Rename project"><span data-icon="pencil"></span></button></div>
       <div class="header-actions">
         <a class="button secondary" href="/dashboard">Dashboard</a>
-        <button id="toggle-prompt-panel" class="button secondary" type="button" aria-controls="prompt-panel" aria-expanded="false"><span data-icon="sparkles"></span> Edit with a prompt</button>
         <span id="save-state" class="save-state"></span>
         <button class="button quiet" id="your-exports" aria-label="Your exports" title="Your exports"><span data-icon="film"></span><span>Your exports</span></button>
         <button class="button primary" id="export"><span data-icon="download"></span> Export</button>
@@ -28,7 +27,6 @@
         <aside class="tool-rail" aria-label="Editor tools">
           <div class="rail-heading"><h2>Tools</h2><button id="toggle-tools" class="icon" type="button" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="tool-options"><span data-icon="chevron-right"></span></button></div>
           <div id="tool-options" class="tabs workspace-tabs" role="group" aria-label="Caption tools">
-            <button data-view="asset-library" title="Asset Hub" aria-label="Asset Hub" aria-pressed="false"><span data-icon="search"></span><span>Asset Hub</span></button>
             <button id="library-tab" data-view="library" title="Project library" aria-label="Project library" aria-pressed="false"><span data-icon="folder-open"></span><span>Library</span></button>
             <span class="tools-group">Words</span>
             <button id="transcript-tab" data-view="transcript" title="Transcript" aria-label="Transcript" aria-pressed="false"><span data-icon="captions"></span><span>Transcript</span></button>
@@ -145,7 +143,6 @@
         </section>
       </section>
     </main>
-    <aside id="prompt-panel" class="prompt-dock" aria-label="Prompt editor" hidden></aside>
     <input type="file" id="file" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden>
     <input type="file" id="srt-file" accept=".srt,.txt,text/plain" hidden>
     <dialog id="dialog" aria-labelledby="dialog-title"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button type="button" id="close-dialog" class="icon" aria-label="Close"><span data-icon="x"></span></button></header><div id="dialog-content"></div><p id="dialog-error" role="alert"></p><footer id="dialog-actions"></footer></form></dialog>

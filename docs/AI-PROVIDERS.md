@@ -9,7 +9,7 @@ Install the locked dependencies in the editor repository with `npm ci`. Set the 
 | `AI_TRANSCRIPTION_PROVIDER` | `groq` in the example setup. `openai` selects OpenAI for speech. `local` selects the already configured local recognizer. |
 | `GROQ_API_KEY` | A server key from [GroqCloud API Keys](https://console.groq.com/keys). |
 | `GROQ_TRANSCRIPTION_MODEL` | Defaults to `whisper-large-v3-turbo`. |
-| `OPENAI_API_KEY` | A project key from [OpenAI API Keys](https://platform.openai.com/api-keys). Used for translation, transliteration, reference images, and prompt planning. |
+| `OPENAI_API_KEY` | A project key from [OpenAI API Keys](https://platform.openai.com/api-keys). Used for translation, transliteration, and reference images. |
 | `OPENAI_TRANSCRIPTION_MODEL` | Defaults to `gpt-transcribe`, the model used when OpenAI speech is selected. |
 | `OPENAI_TRANSLATION_MODEL` and `OPENAI_REFERENCE_MODEL` | Both default to `gpt-6-luna`. Existing environment overrides still apply. |
 | `AI_ENABLE_FALLBACK` | Defaults to `false`. Setting it to `true` allows an OpenAI speech request after a temporary Groq failure when the OpenAI key is configured. |
@@ -20,7 +20,6 @@ When upgrading a checkout without `AI_TRANSCRIPTION_PROVIDER`, the server picks 
 
 ## Verify locally
 
-Set PEXELS_API_KEY in the server environment to enable stock photo and video search.
 
 The tests mock provider responses. To review a real video after you configure keys, start the app and generate same-language captions on an existing short Telugu-English project. Play through the caption transitions, then use Translate for Tenglish or another language. In **Track tools → Regroup captions**, build a new track from existing word timings. Both SRT and VTT are available under Export.
 
@@ -28,9 +27,8 @@ The tests mock provider responses. To review a real video after you configure ke
 
 New AI and timeline code lives in `server/ai.mjs`, `shared/caption-grouping.mjs`, `shared/chroma-key.mjs`, and `web/chroma-key.mjs`. The pure word alignment helper moved from `server/caption-alignment.mjs` to `shared/caption-alignment.mjs` so the editor can reuse it. AI tests live in `tests/ai-providers.test.mjs`.
 
-Updated server files are `server/index.mjs`, `server/jobs.mjs`, `server/media.mjs`, `server/read-cache.mjs`, and `server/asset-hub.mjs`. Editor and renderer changes are in `studio.html`, `web/main.mjs`, `web/timeline-media.mjs`, `web/video-effects.mjs`, `web/workspace.css`, `shared/captions.mjs`, `shared/prompt-edits.mjs`, `shared/video-effects.mjs`, and `template/src/VideoEffects.tsx`. The official `groq-sdk` and `openai` packages are in the root package manifest and lockfile.
+Updated server files are `server/index.mjs`, `server/jobs.mjs`, `server/media.mjs`, `server/read-cache.mjs`. Editor and renderer changes are in `studio.html`, `web/main.mjs`, `web/timeline-media.mjs`, `web/video-effects.mjs`, `web/workspace.css`, `shared/captions.mjs`, `shared/video-effects.mjs`, and `template/src/VideoEffects.tsx`. The official `groq-sdk` and `openai` packages are in the root package manifest and lockfile.
 
-Asset Hub changed `app/globals.css`, `app/api/media/route.js`, `components/asset-library.js`, `lib/catalog.mjs`, and its Next.js configuration. It added `app/api/manage/route.js`, `components/asset-manager.js`, `lib/uploads.mjs`, and `tests/catalog.test.mjs`.
 
 ## Usage and pricing
 

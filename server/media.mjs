@@ -308,7 +308,11 @@ async function captionAudio(file, audio, format, signal) {
 }
 const regionalName = code => regionalLanguages.find(([language]) => language === code)?.[1]
 async function teluguTranscript(audio,folder,seconds,context,hash) {
-  return aiCached('transcription',context.owner,[hash,seconds,'telugu-windows-v1'],async()=>{
+  const title=(context.title??'').replace(/\.(?:mp4|mov|webm|mkv)$/i,'').slice(0,240)
+  const keywords=/\bkajal\s+(?:aggarwal|agarwal|inspired)\b/i.test(title)
+    ? ['Kajal Aggarwal','కాజల్ అగర్వాల్']
+    : []
+  return aiCached('transcription',context.owner,[hash,seconds,title,keywords,'telugu-title-v2'],async()=>{
     const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=0.2','-f','null','-'],
       {timeout:120000,maxBuffer:4*1024*1024,signal:context.signal})
     const silences=[...scan.stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
@@ -319,7 +323,7 @@ async function teluguTranscript(audio,folder,seconds,context,hash) {
       const file=path.join(folder,'telugu-window.mp3')
       await exec(ffmpeg,[...inputFlags,'-y','-ss',String(start),'-i',audio,'-t',String(end-start),'-ac','1','-ar','16000','-b:a','48k',file],
         {timeout:30000,signal:context.signal})
-      const result=await transcribeTelugu(file,{...context,audioSeconds:end-start})
+      const result=await transcribeTelugu(file,{...context,title,keywords,audioSeconds:end-start})
       if (typeof result.text!=='string') throw new AppError(502,'The speech provider returned an invalid Telugu transcript.')
       const texts=result.text.trim().split(/\s+/u).filter(Boolean)
       if (!texts.length) continue
@@ -345,7 +349,7 @@ async function cloudTranscript(file,folder,language,project,signal){
   await captionAudio(file,audio,['-b:a','48k'],signal)
   const seconds=project.durationMs/1000
   const hash=await mediaDigest(audio)
-  const context={language,owner:project.userId,projectId:project.id,signal}
+  const context={language,title:project.title,owner:project.userId,projectId:project.id,signal}
   async function generate(provider,maxWindow){
     return cachedSpeech(provider,project.userId,[hash,language,seconds,'mp3-quality-v2',maxWindow],async()=>{
       const windows=[]

@@ -193,11 +193,12 @@ export async function timedSpeech(provider,audio,{audioSeconds,language,owner,pr
 }
 
 export const teluguSpeechModel = 'gpt-transcribe'
-export function transcribeTelugu(audio,{audioSeconds,owner,projectId,signal}) {
+export function transcribeTelugu(audio,{audioSeconds,owner,projectId,signal,title,keywords}) {
   return providerRequest({provider:'openai',model:teluguSpeechModel,operation:'transcription',owner,projectId,audioSeconds},
     ()=>client('openai').audio.transcriptions.create({
       file:createReadStream(audio),model:teluguSpeechModel,languages:['te','en'],
-      prompt:'Transcribe Telugu dialogue in Telugu script. Preserve spoken English words in Latin script. Do not translate. Return empty text for silence or music without speech.',
+      keywords,
+      prompt:'Transcribe Telugu dialogue in Telugu script. Preserve spoken English words in Latin script. Do not translate. Return empty text for silence or music without speech. Use the following title only as a spelling reference for names or terms actually spoken. Never copy the title into the transcript. Title: '+JSON.stringify(title),
     },{signal}),signal)
 }
 
