@@ -347,11 +347,16 @@ async function cloudTranscript(file,folder,language,project,signal){
         parts.push({...result,words,segments:result.segments.filter(segment=>(segment.start+segment.end)/2+part.start>=(part.after??0)&&
           (segment.start+segment.end)/2+part.start<(part.before??Infinity)).map(segment=>({...absolute(segment),words:segment.words.map(absolute)}))})
       }
-      const words=parts.flatMap(part=>part.words)
-      if (!usableSpeech(words.map(word=>word.word))) throw new RepeatedSpeechError()
-      return {provider,model:parts[0]?.model,duration:seconds,text:parts.map(part=>part.text).join(' ').trim(),
+      let words=parts.flatMap(part=>part.words)
+      const repeated=!usableSpeech(words.map(word=>word.word))
+      if (repeated) {
+        if (maxWindow!==18) throw new RepeatedSpeechError()
+        words=removeSpeechLoops(words)
+        if (!words.length||!usableSpeech(words.map(word=>word.word))) throw new RepeatedSpeechError()
+      }
+      return {provider,model:parts[0]?.model,duration:seconds,text:repeated?words.map(word=>word.word).join(' '):parts.map(part=>part.text).join(' ').trim(),
         language:language||parts.find(part=>part.language)?.language,
-        words,segments:parts.flatMap(part=>part.segments).map((segment,id)=>({...segment,id}))}
+        words,segments:repeated?[]:parts.flatMap(part=>part.segments).map((segment,id)=>({...segment,id}))}
     },project.id,signal)
   }
   async function generateChecked(provider) {
@@ -410,6 +415,28 @@ async function localTranscript(file, folder, language) {
     console.error('Local Whisper failed:', error.stderr || error.message)
     throw new AppError(502, 'Local Whisper could not process this video. Check the configured executable and multilingual model.')
   }
+}
+function removeSpeechLoops(words) {
+  const normalize = word => word.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'')
+  const clean = words.filter(word => usableSpeech([word.word]))
+  const tokens = clean.map(word=>normalize(word.word))
+  const kept=[]
+  for (let start=0;start<clean.length;) {
+    let next=start+1
+    for (let size=1;size<=5;size++) {
+      if (!tokens.slice(start,start+size).every(Boolean)) continue
+      let end=start+size
+      while (end<tokens.length&&tokens[end]===tokens[start+(end-start)%size]) end++
+      const count=size===1?8:5
+      if (end-start<size*count) continue
+      kept.push(...clean.slice(start,start+size))
+      next=end
+      break
+    }
+    if (next===start+1) kept.push(clean[start])
+    start=next
+  }
+  return kept
 }
 export function usableSpeech(texts) {
   const tokens = texts.join(' ').normalize('NFC').toLowerCase().split(/\s+/u)
