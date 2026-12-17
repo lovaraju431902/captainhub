@@ -176,9 +176,19 @@ export async function timedSpeech(provider,audio,{audioSeconds,language,owner,pr
   const settings={model,response_format:'verbose_json',timestamp_granularities:['word','segment'],temperature:0,
     ...(/^[a-z]{2}$/.test(language??'')?{language}:{})}
   const inputAudio=provider==='openrouter'?{data:(await readFile(audio)).toString('base64'),format:'mp3'}:null
-  const raw=await providerRequest({provider,model,operation:'transcription',owner,projectId,audioSeconds},()=>
-    inputAudio?client(provider).post('/audio/transcriptions',{body:{...settings,input_audio:inputAudio},signal}):
-      client(provider).audio.transcriptions.create({...settings,file:createReadStream(audio)},{signal}),signal)
+  const send = settings => inputAudio
+    ? client(provider).post('/audio/transcriptions',{body:{...settings,input_audio:inputAudio},signal})
+    : client(provider).audio.transcriptions.create({...settings,file:createReadStream(audio)},{signal})
+  const raw=await providerRequest({provider,model,operation:'transcription',owner,projectId,audioSeconds},async()=>{
+    try {
+      return await send(settings)
+    } catch (error) {
+      if (provider!=='openai'||!settings.language||error.status!==400||error.code!=='unsupported_language') throw error
+      signal?.throwIfAborted()
+      const {language: ignoredLanguage,...autoDetectSettings}=settings
+      return send(autoDetectSettings)
+    }
+  },signal)
   return normalizeTranscript(raw,provider,model,audioSeconds)
 }
 
