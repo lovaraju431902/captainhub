@@ -167,7 +167,7 @@ async function execute(job, finish, publish, signal, aiUsage) {
       data: { document: validated.data, revision: { increment: 1 } },
     })
     if (!saved.count) throw new AppError(409, 'Edits were saved while this job ran. Run it again to apply the result.')
-  })
+  }, { maxWait: 10000, timeout: 20000 })
 }
 export async function runJob(id, types) {
   const where = { id, type: { in: types }, ...availableJob() }
@@ -183,7 +183,7 @@ export async function runJob(id, types) {
       data: { state: 'failed', error: 'Processing was interrupted repeatedly. Run this action again.', leaseToken: null, leaseUntil: null },
     })
     if (failed.count) await refundJobCredits(tx,id)
-    })
+    }, { maxWait: 10000, timeout: 20000 })
     return
   }
   const owned = () => ({ id, state: 'running', leaseToken, leaseUntil: { gt: new Date() } })
@@ -284,7 +284,7 @@ export async function runJob(id, types) {
         error: error instanceof AppError || error instanceof AIError ? error.message : exportErrors[progress?.stage] || 'Processing failed. Check that the file format and service configuration are supported.' },
     })
     if (failed.count) await refundJobCredits(tx,id)
-    })
+    }, { maxWait: 10000, timeout: 20000 })
   } finally {
     clearInterval(cancellationCheck)
     clearInterval(heartbeat)

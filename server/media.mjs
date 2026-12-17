@@ -307,22 +307,27 @@ async function captionAudio(file, audio, format, signal) {
   }
 }
 const regionalName = code => regionalLanguages.find(([language]) => language === code)?.[1]
+class RepeatedSpeechError extends AppError {
+  constructor() {
+    super(502,'Speech recognition returned repeated text. Try regenerating or check the spoken language.')
+  }
+}
 async function cloudTranscript(file,folder,language,project,signal){
   const audio=path.join(folder,'audio.mp3')
   await captionAudio(file,audio,['-b:a','48k'],signal)
   const seconds=project.durationMs/1000
   const hash=await mediaDigest(audio)
   const context={language,owner:project.userId,projectId:project.id,signal}
-  async function generate(provider){
-    return cachedSpeech(provider,project.userId,[hash,language,seconds,'mp3-v1'],async()=>{
+  async function generate(provider,maxWindow){
+    return cachedSpeech(provider,project.userId,[hash,language,seconds,'mp3-quality-v2',maxWindow],async()=>{
       const windows=[]
-      if((await stat(audio)).size<=24_000_000&&(provider!=='openrouter'||seconds<=45))windows.push({file:audio,start:0,end:seconds})
+      if((await stat(audio)).size<=24_000_000&&(!maxWindow||seconds<=maxWindow))windows.push({file:audio,start:0,end:seconds})
       else {
         const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=.25','-f','null','-'],
           {timeout:120000,maxBuffer:4*1024*1024,signal}).catch(()=>null)
         const silences=[...(scan?.stderr??'').matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
           .map(([,end,length])=>Number(end)-Number(length)/2)
-        for(const window of audioWindows(seconds,silences,provider==='openrouter'?45:600)){
+        for(const window of audioWindows(seconds,silences,maxWindow??600)){
           signal?.throwIfAborted()
           const part=path.join(folder,'audio-'+windows.length+'.mp3')
           await exec(ffmpeg,[...inputFlags,'-ss',String(window.start),'-i',audio,'-t',String(window.end-window.start),
@@ -342,16 +347,26 @@ async function cloudTranscript(file,folder,language,project,signal){
         parts.push({...result,words,segments:result.segments.filter(segment=>(segment.start+segment.end)/2+part.start>=(part.after??0)&&
           (segment.start+segment.end)/2+part.start<(part.before??Infinity)).map(segment=>({...absolute(segment),words:segment.words.map(absolute)}))})
       }
+      const words=parts.flatMap(part=>part.words)
+      if (!usableSpeech(words.map(word=>word.word))) throw new RepeatedSpeechError()
       return {provider,model:parts[0]?.model,duration:seconds,text:parts.map(part=>part.text).join(' ').trim(),
         language:language||parts.find(part=>part.language)?.language,
-        words:parts.flatMap(part=>part.words),segments:parts.flatMap(part=>part.segments).map((segment,id)=>({...segment,id}))}
+        words,segments:parts.flatMap(part=>part.segments).map((segment,id)=>({...segment,id}))}
     },project.id,signal)
   }
+  async function generateChecked(provider) {
+    try {
+      return await generate(provider,provider==='openrouter'?45:null)
+    } catch (error) {
+      if (!(error instanceof RepeatedSpeechError)||seconds<=18) throw error
+      return generate(provider,18)
+    }
+  }
   let transcript
-  try{transcript=await generate(aiOptions.provider)}
+  try{transcript=await generateChecked(aiOptions.provider)}
   catch(error){
     if(aiOptions.provider!=='groq'||!aiOptions.directOpenAI||!aiOptions.fallback||!(error instanceof AIError)||!error.transient)throw error
-    transcript=await generate('openai')
+    transcript=await generateChecked('openai')
   }
   const words=transcript.words.flatMap(word=>{
     const startMs=Math.round(word.start*1000),endMs=Math.min(project.durationMs,Math.round(word.end*1000))
