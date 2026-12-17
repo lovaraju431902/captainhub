@@ -156,12 +156,12 @@ export function normalizeTranscript(result,provider,model,duration){
   return {text:result.text.trim(),language:typeof result.language==='string'?result.language:undefined,duration,words,segments,provider,model}
 }
 
-export function audioWindows(duration,silences=[],maxSeconds=600){
+export function audioWindows(duration,silences=[],maxSeconds=600,tolerance=8){
   const windows=[]
   for(let start=0;start<duration;){
     let boundary=Math.min(duration,start+maxSeconds)
     if(boundary<duration){
-      const quiet=silences.filter(point=>point>start+1&&point<duration&&point>=boundary-8&&point<=boundary+8)
+      const quiet=silences.filter(point=>point>start+1&&point<duration&&point>=boundary-tolerance&&point<=boundary+tolerance)
         .sort((a,b)=>Math.abs(a-boundary)-Math.abs(b-boundary))
       if(quiet.length)boundary=quiet[0]
     }
@@ -190,6 +190,15 @@ export async function timedSpeech(provider,audio,{audioSeconds,language,owner,pr
     }
   },signal)
   return normalizeTranscript(raw,provider,model,audioSeconds)
+}
+
+export const teluguSpeechModel = 'gpt-transcribe'
+export function transcribeTelugu(audio,{audioSeconds,owner,projectId,signal}) {
+  return providerRequest({provider:'openai',model:teluguSpeechModel,operation:'transcription',owner,projectId,audioSeconds},
+    ()=>client('openai').audio.transcriptions.create({
+      file:createReadStream(audio),model:teluguSpeechModel,languages:['te','en'],
+      prompt:'Transcribe Telugu dialogue in Telugu script. Preserve spoken English words in Latin script. Do not translate. Return empty text for silence or music without speech.',
+    },{signal}),signal)
 }
 
 export async function cachedSpeech(provider,owner,parts,run,projectId,signal){

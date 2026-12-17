@@ -307,6 +307,34 @@ async function captionAudio(file, audio, format, signal) {
   }
 }
 const regionalName = code => regionalLanguages.find(([language]) => language === code)?.[1]
+async function teluguTranscript(audio,folder,seconds,context,hash) {
+  return aiCached('transcription',context.owner,[hash,seconds,'telugu-windows-v1'],async()=>{
+    const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=.2','-f','null','-'],
+      {timeout:120000,maxBuffer:4*1024*1024,signal:context.signal})
+    const silences=[...scan.stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
+      .map(([,end,length])=>Number(end)-Number(length)/2)
+    const words=[]
+    for (const {after:start,before:end} of audioWindows(seconds,silences,8,1.5)) {
+      context.signal?.throwIfAborted()
+      const file=path.join(folder,'telugu-window.mp3')
+      await exec(ffmpeg,[...inputFlags,'-y','-ss',String(start),'-i',audio,'-t',String(end-start),'-ac','1','-ar','16000','-b:a','48k',file],
+        {timeout:30000,signal:context.signal})
+      const result=await transcribeTelugu(file,{...context,audioSeconds:end-start})
+      if (typeof result.text!=='string') throw new AppError(502,'The speech provider returned an invalid Telugu transcript.')
+      const texts=result.text.trim().split(/\s+/u).filter(Boolean)
+      if (!texts.length) continue
+      if(texts.some(text=>/[^\p{Script=Telugu}\p{Script=Latin}]/u.test(text.replace(/[^\p{L}]/gu,'')))||
+        result.languages?.length && !result.languages.some(item=>['te','en'].includes(item.code)))
+        throw new AppError(422,'The audio did not match Telugu or English. Check the spoken language setting.')
+      if (!usableSpeech(texts)) throw new RepeatedSpeechError()
+      words.push(...alignCaptionWords(texts,[],Math.round(start*1000),Math.round(end*1000)).map(word=>({
+        word:word.text,start:word.startMs/1000,end:word.endMs/1000,
+      })))
+    }
+    return {provider:'openai',model:teluguSpeechModel,duration:seconds,language:'te',text:words.map(word=>word.word).join(' '),words,segments:[]}
+  },{provider:'openai',model:teluguSpeechModel,projectId:context.projectId,signal:context.signal})
+}
+
 class RepeatedSpeechError extends AppError {
   constructor() {
     super(502,'Speech recognition returned repeated text. Try regenerating or check the spoken language.')
@@ -368,7 +396,9 @@ async function cloudTranscript(file,folder,language,project,signal){
     }
   }
   let transcript
-  try{transcript=await generateChecked(aiOptions.provider)}
+  try{transcript=language==='te'&&aiOptions.provider==='openai'
+    ? await teluguTranscript(audio,folder,seconds,context,hash)
+    : await generateChecked(aiOptions.provider)}
   catch(error){
     if(aiOptions.provider!=='groq'||!aiOptions.directOpenAI||!aiOptions.fallback||!(error instanceof AIError)||!error.transient)throw error
     transcript=await generateChecked('openai')
