@@ -1,3 +1,4 @@
+import { featherGradients } from '../shared/layer-artwork.mjs'
 import {isBackgroundEffect,backgroundBlurStrength} from '../shared/background-effects.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -836,6 +837,20 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
     const distance=`hypot(max(0,1-min(X,W-1-X)/${rx}),max(0,1-min(Y,H-1-Y)/${ry}))`
     return `,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip((1.01-${distance})*100,0,1)'`
   }
+  const featherFilter=settings=>{
+    const edges=featherGradients(settings)
+    if(!edges.length)return ''
+    const extent={top:['Y','H'],bottom:['H-1-Y','H'],left:['X','W'],right:['W-1-X','W']}
+    const strength=settings.intensity/100
+    const distance=settings.distance/100
+    const alpha=edges.map(({key})=>{
+      const [pixel,size]=extent[key]
+      return '(1-'+strength+'*(1-clip(('+pixel+')/('+size+'*'+distance+'),0,1)))'
+    }).join('*')
+    const color=(settings.color??'#000000').slice(1)
+    const channels=['r','g','b'].map((channel,index)=>channel+"='"+channel+"(X,Y)*("+alpha+")+"+parseInt(color.slice(index*2,index*2+2),16)+"*(1-("+alpha+"))'")
+    return ",format=rgba,geq="+channels.join(':')+":a='alpha(X,Y)*("+alpha+")'"
+  }
   const orderedClips=[...clips.filter(isSceneBackdrop),...clips.filter(clip=>!isSceneBackdrop(clip))]
   const inputs = [], filters = [`[0:v]fps=${fps},scale=${width}:${height},setsar=1[v0]`], maskSteps=[]
   const subjectCount=clips.filter(clip=>clip.backdropMode==='subject').length
@@ -848,10 +863,13 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
   for (const [index,clip] of orderedClips.entries()) {
     const mode=isSceneBackdrop(clip)?clip.backdropMode:undefined
     const opacity=clip.backdropMode==='overlay'?(clip.opacity??50)/100:1
-    const w=mode?width:Math.max(2,even(width*clip.width*clip.scale/10000))
-    const h=mode?height:Math.max(2,even(height*clip.height*clip.scale/10000))
-    const x=mode?0:even(width*clip.x/100-w/2)
-    const y=mode?0:even(height*clip.y/100-h/2)
+    const fixed=mode&&mode!=='subject'
+    const w=fixed?width:Math.max(2,even(width*clip.width*clip.scale/10000))
+    const h=fixed?height:Math.max(2,even(height*clip.height*clip.scale/10000))
+    const x=even(width*clip.x/100-w/2), y=even(height*clip.y/100-h/2)
+    const angle=fixed?0:(clip.rotation??0)*Math.PI/180
+    const position=angle?'x='+width*clip.x/100+'-overlay_w/2:y='+height*clip.y/100+'-overlay_h/2':'x='+x+':y='+y
+    const rotate=angle?",format=rgba,rotate="+angle+":ow=ceil(rotw("+angle+")/2)*2:oh=ceil(roth("+angle+")/2)*2:c=none":''
     const start=clip.start/1000, end=clip.end/1000
     const length=(clip.end-clip.start)/1000
     const overlaps=mode?orderedClips.slice(index+1).filter(item=>isSceneBackdrop(item)&&item.start<clip.end&&item.end>clip.start):[]
@@ -881,22 +899,23 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
       fit='setsar=1'
     }
     inputs.push(...decoder,'-threads',filterThreads,'-i',source)
-    filters.push(`[${index+1}:v]trim=start=${from}:duration=${length},${fit}${mode?'':rounded(w,h,clip.radius)}${opacity<1?',format=rgba,colorchannelmixer=aa='+opacity:''},fps=${fps},setpts=PTS-STARTPTS+${start}/TB[c${index}]`)
+    filters.push(`[${index+1}:v]trim=start=${from}:duration=${length},${fit}${fixed?'':rounded(w,h,clip.radius)}${featherFilter(clip.feather)}${rotate}${opacity<1?',format=rgba,colorchannelmixer=aa='+opacity:''},fps=${fps},setpts=PTS-STARTPTS+${start}/TB[c${index}]`)
     if(mode){
       const box = backdropBox(mode)
       const bx=even(box.x*width),by=even(box.y*height),bw=even(box.width*width),bh=even(box.height*height)
-      filters.push(`[v${index}]split[base${index}][main${index}]`)
+      filters.push(mode==='subject'?`[v${index}]split=3[base${index}][main${index}][under${index}]`:`[v${index}]split[base${index}][main${index}]`)
       if(mode==='subject'){
         filters.push(`[main${index}][person${subjectIndex++}]alphamerge[portrait${index}]`)
+        filters.push(`[under${index}][c${index}]overlay=${position}:enable='${enabled}':eof_action=pass:repeatlast=0[background${index}]`)
       }else{
         filters.push(`[main${index}]${scaleBox(bw,bh,'cover')}${rounded(bw,bh,mode==='card'?clip.radius??box.radius:0)}[portrait${index}]`)
         maskSteps.push({enabled,box:{bx,by,bw,bh}})
       }
-      filters.push(`[c${index}][portrait${index}]overlay=x=${mode==='subject'?0:bx}:y=${mode==='subject'?0:by}:shortest=1[layout${index}]`)
+      filters.push(`[${mode==='subject'?'background':'c'}${index}][portrait${index}]overlay=x=${mode==='subject'?0:bx}:y=${mode==='subject'?0:by}:shortest=1[layout${index}]`)
       filters.push(`[base${index}][layout${index}]overlay=enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
     }else{
-      filters.push(`[v${index}][c${index}]overlay=x=${x}:y=${y}:enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
-      if(opacity===1)maskSteps.push({enabled,rect:{x,y,w,h}})
+      filters.push(`[v${index}][c${index}]overlay=${position}:enable='${enabled}':eof_action=pass:repeatlast=0[v${index+1}]`)
+      if(opacity===1&&!angle&&!featherGradients(clip.feather).length)maskSteps.push({enabled,rect:{x,y,w,h}})
     }
   }
   if(subjectCount)inputs.push('-threads',filterThreads,'-i',foreground)

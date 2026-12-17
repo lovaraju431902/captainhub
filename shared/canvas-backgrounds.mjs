@@ -1,3 +1,4 @@
+import { featherGradients, shapeArtwork } from './layer-artwork.mjs'
 import { cueMotion } from './caption-transitions.mjs'
 import { fontChoice, projectFont, typefaces, uploadedFontChoice } from './fonts.mjs'
 import { imageTreatment, textBackgroundArtwork } from './overlay-styles.mjs'
@@ -183,13 +184,34 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
     const size = item.size
     const color = /^#[0-9a-f]{6}$/i.test(item.color || '') ? item.color : '#ffffff'
     let content = ''
-    if (item.kind==='image' && isRaster(item.image?.data)) {
+    if (item.kind==='shape') {
+      const width=item.shape==='rectangle'?size*1.5:size
+      content=shapeArtwork(item.shape,width,size,color)
+    } else if (item.kind==='image' && isRaster(item.image?.data)) {
       const measured = imageRatio(item.image)
       const ratio = Number.isFinite(measured) && measured>0 ? measured : null
       const width = ratio ? Math.min(size*aspect,size*ratio) : size*aspect
       const height = ratio ? width/ratio : size
       const effect = imageTreatment(item.imageEffect,ms-item.start)
       content = `<g transform="${effect.transform ?? ''}"><image href="${item.image.data}" x="${-width/2}" y="${-height/2}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" style="filter:${effect.filter ?? 'none'}"/></g>`
+      const feather=item.feather
+      const edges=featherGradients(feather)
+      if(edges.length){
+        const alpha=uid+'-alpha'
+        const image=content
+        const definitions='<mask id="'+alpha+'" mask-type="alpha">'+image+'</mask>'
+        let tinted=image
+        for(const {key} of edges){
+          const edge=uid+'-'+key
+          const axis=['top','bottom'].includes(key)?'y':'x'
+          const reverse=['bottom','right'].includes(key)
+          const start=reverse?'100%':'0%',end=reverse?(100-feather.distance)+'%':feather.distance+'%'
+          const coordinates=axis==='x'?'x1="'+start+'" x2="'+end+'"':'x1="0%" x2="0%" y1="'+start+'" y2="'+end+'"'
+          const rect='x="'+(-width/2)+'" y="'+(-height/2)+'" width="'+width+'" height="'+height+'"'
+          tinted='<defs><linearGradient id="'+edge+'-tint" '+coordinates+'><stop stop-color="'+(feather.color??'#000000')+'" stop-opacity="'+feather.intensity/100+'"/><stop offset="1" stop-color="'+(feather.color??'#000000')+'" stop-opacity="0"/></linearGradient><linearGradient id="'+edge+'-fade" '+coordinates+'><stop stop-color="white" stop-opacity="'+(1-feather.intensity/100)+'"/><stop offset="1" stop-color="white"/></linearGradient><mask id="'+edge+'"><rect '+rect+' fill="url(#'+edge+'-fade)"/></mask></defs><g mask="url(#'+edge+')">'+tinted+'<rect '+rect+' mask="url(#'+alpha+')" fill="url(#'+edge+'-tint)"/></g>'
+        }
+        content='<defs>'+definitions+'</defs>'+tinted
+      }
     } else if (typeof item.text==='string') {
       const face = overlayFontFor(item,fontStyle)
       const family = [face?.family,'Noto Sans Telugu','sans-serif'].filter(Boolean).map(name=>name==='sans-serif'?name:`'${name}'`).join(',')
@@ -205,7 +227,7 @@ export function canvasArtwork(canvas, serial, ms, aspect = 1, fontStyle = undefi
       content += `<text text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="${weight}" font-size="${size}" fill="${color}">${lines.map((line,i)=>`<tspan x="0" y="${top+i*step}">${escape(line)}</tspan>`).join('')}</text>`
     }
     const clip = pose.reveal<1 ? `<defs><clipPath id="${uid}"><rect x="${-50*aspect}" y="-100" width="${100*aspect*pose.reveal}" height="200"/></clipPath></defs>` : ''
-    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity*place.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${place.y+pose.y*size*.35}) rotate(${pose.rotation+place.rotation}) skewX(${place.shear}) scale(${pose.sx*place.sx} ${pose.sy*place.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
+    parts.push(`<g data-timed-overlay="${index}" opacity="${pose.opacity*place.opacity}" transform="scale(${1/aspect} 1) translate(${x+pose.x*size*.35} ${place.y+pose.y*size*.35}) rotate(${pose.rotation+place.rotation+(item.rotation??0)}) skewX(${place.shear}) scale(${pose.sx*place.sx} ${pose.sy*place.sy})" ${pose.blur ? `style="filter:blur(${pose.blur*size*.15}px)"` : ''}>${clip}<g ${clip?`clip-path="url(#${uid})"`:''}><g data-overlay-content="" transform="scale(${(item.widthScale??100)/100} ${(item.heightScale??100)/100})">${content}</g></g></g>`)
   }
   return parts.join('')
 }

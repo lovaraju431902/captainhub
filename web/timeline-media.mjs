@@ -1,3 +1,4 @@
+import { featherControls, featherGradients } from '../shared/layer-artwork.mjs'
 import { chromaKeys, effectFilter, layoutIds, layouts, videoEffects, videoLook } from '../shared/video-effects.mjs'
 import { clipSlot } from './timeline-clips.mjs'
 import {bindChroma, chromaControls, editChroma, changeChromaCount} from './chroma-key.mjs'
@@ -32,6 +33,31 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   const frame=layer.parentElement
   const under=frame.querySelector('#video-backdrop-under')
   const subject=frame.querySelector('#video-backdrop-subject')
+  const placement=document.createElement('div')
+  placement.className='insert-placement'
+  placement.hidden=true
+  placement.innerHTML=['width','height','both'].map(edge=>'<span data-insert-size="'+edge+'"></span>').join('')
+  layer.append(placement)
+  const canPlace=clip=>!isSceneBackdrop(clip)||clip.backdropMode==='subject'
+  const ratioLocked=clip=>clip.lockAspect??clip.backdropMode==='subject'
+  function resizeClip(clip, width, height, edge, ratio) {
+    const locked=ratioLocked(clip)&&Number.isFinite(ratio)&&ratio>0
+    if(locked){
+      if(edge==='height')width=height*ratio
+      const lower=Math.max(5,5*ratio)
+      const upper=Math.min(100,100*ratio)
+      width=bound(width,Math.min(lower,upper),upper)
+      height=width/ratio
+    }
+    clip.width=bound(width,5,100)
+    clip.height=bound(height,5,100)
+  }
+  function sourceRatio(clip) {
+    const source=playing.get(clip.id)?.media
+    return source?.videoWidth&&source.videoHeight
+      ? source.videoWidth*project().height/(source.videoHeight*project().width)
+      : clip.width/clip.height
+  }
 
   function syncProject() {
     if (owner===project()?.id) return
@@ -98,7 +124,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       (clip?controls(clip):'')+'</div>'
   }
   const number = (property,label,value,min,max) => '<label>'+label+'<input type="number" step=".01" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
-  const range = (property,label,value,min,max) => '<label class="media-range"><span>'+label+'<output>'+Math.round(value)+'%</output></span><input type="range" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
+  const range = (property,label,value,min,max) => '<label class="media-range"><span>'+label+'<output>'+Math.round(value)+(property==='rotation'?'°':'%')+'</output></span><input type="range" min="'+min+'" max="'+max+'" data-media-field="'+property+'" value="'+value+'"></label>'
   function controls(clip) {
     const screen = clip.kind==='video' ? clip.effects.findLast(effect=>chromaKeys.has(effect)) ?? 'none' : 'none'
     return '<div class="media-settings"><div class="media-timing">'+number('start','Start (s)',seconds(clip.start),0,seconds(project().durationMs-span(clip)))+
@@ -113,9 +139,12 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
         screenOptions.map(([id,label])=>'<button type="button" class="button secondary" data-clip-chroma="'+id+'" aria-pressed="'+(id===screen)+'">'+
           (id==='none'||id==='chroma-custom'?'':'<span class="clip-chroma-swatch" aria-hidden="true"></span>')+label+'</button>').join('')+
         '</div></fieldset>'+(screen==='chroma-custom'?chromaControls(clip):'')+
-        (!isSceneBackdrop(clip)?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
-        range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+'</div>':'')+
-        (!isSceneBackdrop(clip)||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode==='card'?7:0),0,45):'')+
+        (canPlace(clip)?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
+        range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+range('rotation','Rotation',clip.rotation??0,-180,180)+'</div>'+
+        '<label><input type="checkbox" data-clip-aspect'+(ratioLocked(clip)?' checked':'')+'> Lock aspect ratio</label>'+
+        '<label>Fit<select data-media-fit><option value="contain"'+(clip.fit==='contain'?' selected':'')+'>Fit whole video</option><option value="cover"'+(clip.fit==='cover'?' selected':'')+'>Fill and crop</option><option value="stretch"'+(clip.fit==='stretch'?' selected':'')+'>Stretch</option></select></label>':'')+
+        featherControls(clip.feather,'data-clip-feather')+
+        (canPlace(clip)||clip.backdropMode==='card'?range('radius','Corner radius',clip.radius??(clip.backdropMode==='card'?7:0),0,45):'')+
         (!isSceneBackdrop(clip)?'<button type="button" class="button secondary" data-media-fill>Fill preview</button>':'')+
         (clip.effects.includes('color-wash')?'<label>Overlay color<input type="color" data-media-choice="tintColor" value="'+(clip.tintColor||'#ff2618')+'"></label>'+range('tintOpacity','Color opacity',clip.tintOpacity??35,0,100):'')+
         (clip.effects.includes('bottom-vignette')?'<label>Vignette color<input type="color" data-media-choice="vignetteColor" value="'+(clip.vignetteColor||'#10091c')+'"></label>':'')+
@@ -156,7 +185,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const clip=currentClip(kind)
     if (!clip) return
     if (target.dataset.audioVolume==='media') return
-    if(target.matches('[data-media-fit]')) clip.fit=target.value
+    if(target.dataset.clipFeather) return
+    if(target.hasAttribute('data-clip-aspect')){
+      clip.lockAspect=target.checked
+      if(clip.lockAspect)resizeClip(clip,clip.width,clip.height,'width',sourceRatio(clip))
+    } else if(target.matches('[data-media-fit]')) clip.fit=target.value
     else if(target.dataset.mediaChoice==='backdropMode'){
       clip.backdropMode=target.value||undefined
     }
@@ -181,6 +214,12 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const clip=currentClip(kind)
     if(!clip)return
     if(clip.kind==='video' && editChroma(target,clip)){change();paint(time());return}
+    if(target.dataset.clipFeather){
+      clip.feather={distance:20,intensity:0,...clip.feather,[target.dataset.clipFeather]:target.type==='checkbox'?target.checked:target.type==='color'?target.value:target.valueAsNumber}
+      change()
+      paint(time())
+      return
+    }
     if(target.type!=='range')return
     if(target.dataset.audioVolume==='media'){
       clip.volume=target.valueAsNumber
@@ -190,8 +229,18 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       return
     }
     if(!target.dataset.mediaField)return
-    clip[target.dataset.mediaField]=target.valueAsNumber
-    target.parentElement.querySelector('output').textContent=target.value+'%'
+    const field=target.dataset.mediaField
+    if(field==='width'||field==='height'){
+      resizeClip(clip,field==='width'?target.valueAsNumber:clip.width,field==='height'?target.valueAsNumber:clip.height,field,sourceRatio(clip))
+      for(const key of ['width','height']){
+        const input=panel.querySelector('[data-media-field="'+key+'"]')
+        if(input!==target)input.value=clip[key]
+        input.parentElement.querySelector('output').textContent=Math.round(clip[key])+'%'
+      }
+    } else {
+      clip[field]=target.valueAsNumber
+      target.parentElement.querySelector('output').textContent=target.value+(field==='rotation'?'°':'%')
+    }
     paint(time())
   })
   panel.addEventListener('click',event=>{
@@ -219,7 +268,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       chosen.backdropMode=button.dataset.clipPlacement||undefined
       if(chosen.backdropMode==='overlay'&&chosen.opacity==null)chosen.opacity=50
       chosen.backing='float'
-      if(chosen.backdropMode==='subject')chosen.fit='cover'
+      if(chosen.backdropMode==='subject'){
+        chosen.fit='contain'
+        chosen.lockAspect=true
+        resizeClip(chosen,chosen.width,chosen.height,'width',sourceRatio(chosen))
+      }
       if(!activeAt(chosen,time()))seek(chosen.start)
       return commit()
     }
@@ -342,7 +395,10 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       box.innerHTML='<div class="video-viewport"></div><div class="video-treatment"><span class="effect-tint"></span><span class="effect-wash"></span><span class="effect-grain"></span><span class="effect-bar top"></span><span class="effect-bar bottom"></span></div><div class="layout-decor"></div>'
       const [viewport,treatment,decor]=box.children
       viewport.append(media)
-      viewport.insertAdjacentHTML('beforeend','<span class="insert-size-handle" data-insert-size aria-hidden="true"></span>')
+      const feather=document.createElement('span')
+      feather.className='insert-feather-tint'
+      box.append(feather)
+      entry.feather=feather
       layer.append(box)
       const gradeId='insert-grade-'+clip.id
       const chromaId='insert-key-'+clip.id
@@ -356,6 +412,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     syncProject()
     if(suspended())return pause()
     const entries=clips()
+    placement.hidden=true
     const backdrop=backdropAt(entries,ms)
     const active=entries.filter(clip=>activeAt(clip,ms)&&(!isSceneBackdrop(clip)||clip===backdrop))
     for(const [id,entry] of playing){
@@ -389,17 +446,28 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   function paintVideo(entry,clip,elapsed,index){
     const {box,viewport,media,treatment,decor}=entry
     const scene=isSceneBackdrop(clip)
+    const fixed=scene&&clip.backdropMode!=='subject'
     const host=clip.backdropMode==='subject'?subject:scene?under:layer
     box.style.opacity=clip.backdropMode==='overlay'?(clip.opacity??50)/100:1
     if(box.parentElement!==host)host.append(box)
     box.hidden=Boolean(scene && media.readyState<2)
     box.style.zIndex=index
-    box.style.left=(scene?50:clip.x)+'%'
-    box.style.top=(scene?50:clip.y)+'%'
-    box.style.width=(scene?100:clip.width*clip.scale/100)+'%'
-    box.style.height=(scene?100:clip.height*clip.scale/100)+'%'
-    box.style.borderRadius=scene?'0':(clip.radius??0)+'%'
-    box.classList.toggle('selected-video',!scene&&selected.video===clip.id&&current()==='video'&&video.paused)
+    box.style.left=(fixed?50:clip.x)+'%'
+    box.style.top=(fixed?50:clip.y)+'%'
+    box.style.width=(fixed?100:clip.width*clip.scale/100)+'%'
+    box.style.height=(fixed?100:clip.height*clip.scale/100)+'%'
+    box.style.borderRadius=fixed?'0':(clip.radius??0)+'%'
+    box.style.rotate=(fixed?0:clip.rotation??0)+'deg'
+    const feather=clip.feather
+    const edges=featherGradients(feather)
+    box.style.maskImage=edges.map(({direction})=>'linear-gradient('+direction+',rgba(0,0,0,'+(1-feather.intensity/100)+'),black '+feather.distance+'%)').join(',')
+    box.style.maskComposite='intersect'
+    entry.feather.style.backgroundImage=edges.map(({direction})=>'linear-gradient('+direction+','+(feather.color??'#000000')+Math.round(feather.intensity*2.55).toString(16).padStart(2,'0')+',transparent '+feather.distance+'%)').join(',')
+    if(canPlace(clip)&&selected.video===clip.id&&current()==='video'&&video.paused){
+      placement.hidden=false
+      placement.dataset.insertClip=clip.id
+      for(const property of ['left','top','width','height','rotate'])placement.style[property]=box.style[property]
+    }
     const look=videoLook(clip.effects.map(type=>({type,start:0,end:span(clip),vignetteColor:clip.vignetteColor,tintColor:clip.tintColor,tintOpacity:clip.tintOpacity,chromaColors:clip.chromaColors})), elapsed,box.clientWidth,box.clientHeight)
     box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
     Object.assign(viewport.style,look.viewport)
@@ -431,10 +499,10 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   let placing
   layer.addEventListener('pointerdown',event=>{
     if(event.button!==0 || current()!=='video' || locked())return
-    const clip=clips().find(item=>item.id===event.target.closest('.selected-video')?.dataset.insertClip)
+    const clip=clips().find(item=>item.id===event.target.closest('.insert-placement')?.dataset.insertClip)
     if(!clip)return
     placing={id:event.pointerId,clip,startX:event.clientX,startY:event.clientY,x:clip.x,y:clip.y,
-      width:clip.width,height:clip.height,resize:event.target.hasAttribute('data-insert-size'),owner}
+      width:clip.width,height:clip.height,resize:event.target.dataset.insertSize,ratio:sourceRatio(clip),owner}
     layer.setPointerCapture(event.pointerId)
   })
   layer.addEventListener('pointermove',event=>{
@@ -443,8 +511,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const dx=100*(event.clientX-placing.startX)/rect.width
     const dy=100*(event.clientY-placing.startY)/rect.height
     if(placing.resize){
-      placing.clip.width=bound(Math.round(placing.width+dx*200/placing.clip.scale),5,100)
-      placing.clip.height=bound(Math.round(placing.height+dy*200/placing.clip.scale),5,100)
+      const {clip,width,height,resize,ratio}=placing
+      const newWidth=resize==='height'?width:width+dx*200/clip.scale
+      const newHeight=resize==='width'?height:height+dy*200/clip.scale
+      const axis=resize==='both'&&Math.abs(dy/height)>Math.abs(dx/width)?'height':resize
+      resizeClip(clip,newWidth,newHeight,axis,ratio)
     } else {
       placing.clip.x=bound(placing.x+dx,0,100)
       placing.clip.y=bound(placing.y+dy,0,100)

@@ -20,7 +20,7 @@ export type CaptionsFile = {
     overlayGroups?: {id:string;transform:Record<string,number>;camera?:string;cameraMs?:number}[];
     overlays?: {id?:string; kind:string; image?:{data:string;width?:number;height?:number};text?:string;font?:string;fontId?:string;start:number;end:number;x:number;y:number;size:number;color?:string;in:string;out:string;
       widthScale?:number;heightScale?:number;textBackground?:string;imageEffect?:string;template?:string;
-      templateColor?:string;templateAccent?:string;countMs?:number;depth?:Record<string,number>;groupId?:string;behindPerson?:boolean}[]};
+      templateColor?:string;templateAccent?:string;countMs?:number;depth?:Record<string,number>;groupId?:string;behindPerson?:boolean;belowVideo?:boolean;shape?:string;rotation?:number;feather?:Record<string,number|string|boolean>}[]};
   uploadedOverlayFont?: {id:string;data:string};
   uploadedOverlayFonts?: {id:string;data:string}[];
   shots?: CShot[];

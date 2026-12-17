@@ -6,7 +6,7 @@ export const depthControls = [
 ]
 export const groupCameraModes = [['zoom-in','Zoom in'],['zoom-out','Zoom out'],['side-in','Slide in'],['side-up','Slide up']]
 
-export const hasBehindOverlays = canvas => Boolean(canvas?.overlays?.some(item=>item.kind==='text' && item.behindPerson))
+export const hasBehindOverlays = canvas => Boolean(canvas?.overlays?.some(item=>item.behindPerson))
 
 export function overlayTextAt(item, ms) {
   if (!item.countMs) return item.text

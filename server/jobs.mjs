@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 import {isBackgroundEffect} from '../shared/background-effects.mjs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -140,9 +141,19 @@ async function execute(job, finish, publish, signal, aiUsage) {
       const hasBoth = effects.length && inserts.length
       const scene = await renderVideoEffects(input, folder, project, effects, foreground,
         (stage,fraction)=>report(stage,hasBoth ? fraction*.5 : fraction), signal,job.input.resolution,files)
-      const composite = await renderTimelineVideo(scene.input,scene.foreground,folder,project,inserts,job.input.resolution,
+      const lowerLayers=document.canvas?.overlays?.filter(layer=>layer.belowVideo)??[]
+      const upperCanvas=lowerLayers.length ? {...document.canvas,overlays:document.canvas.overlays.filter(layer=>!layer.belowVideo)} : document.canvas
+      let layeredInput=scene.input
+      if(lowerLayers.length&&!fast){
+        const layerFolder=path.join(folder,'lower-overlays')
+        await mkdir(layerFolder,{recursive:true})
+        layeredInput=path.join(layerFolder,'composited.mp4')
+        await burn(scene.input,layeredInput,layerFolder,project,document.style,[],undefined,()=>{},job.input.resolution,signal,
+          {overlays:lowerLayers,overlayGroups:document.canvas.overlayGroups},job.input.renderMode)
+      }
+      const composite = await renderTimelineVideo(layeredInput,scene.foreground,folder,project,inserts,job.input.resolution,
         (stage,fraction)=>report(stage,hasBoth ? .5+fraction*.5 : fraction),signal)
-      await burn(composite.input, rendered, folder, project, document.style, active.cues, composite.foreground, report, job.input.resolution, signal, document.canvas,job.input.renderMode)
+      await burn(composite.input, rendered, folder, project, document.style, active.cues, composite.foreground, report, job.input.resolution, signal, upperCanvas,job.input.renderMode)
       if (hasMix) {
         publish('audio', 97)
         await addCaptionAudio(rendered, input, main, folder, sounds, project.durationMs, signal,

@@ -1,3 +1,4 @@
+import { shapeOptions } from './layer-artwork.mjs'
 import {pngMotionPresets} from './png-motion-presets.mjs'
 import { z } from 'zod'
 import { presetIds, styleFields, typefaces } from './styles.mjs'
@@ -70,11 +71,16 @@ const overlayDepth = z.object({
   tiltX:z.number().min(-65).max(65),tiltY:z.number().min(-65).max(65),rotation:z.number().min(-180).max(180),
   zoom:z.number().min(25).max(250),parallax:percent,
 }).partial()
+const feather = z.object({
+  top:z.boolean().optional(),bottom:z.boolean().optional(),left:z.boolean().optional(),right:z.boolean().optional(),
+  color:color.optional(),intensity:percent.optional(),distance:percent.max(50).optional(),
+}).optional()
+const rotation=z.number().min(-180).max(180).optional()
 const audioLevel = z.object({volume:percent.optional(),muted:z.boolean().optional()})
 export const timelineMediaSchema = z.discriminatedUnion('kind',[
   timelineAsset.extend({...audioLevel.shape,kind:z.literal('video'),x:percent,y:percent,width:percent.min(5),height:percent.min(5),
     scale:z.number().min(25).max(200),fit:z.enum(['cover','contain','stretch']),
-    backing:z.enum(['float','color','layout']).optional(),backingColor:color.optional(),
+    rotation,lockAspect:z.boolean().optional(),feather,backing:z.enum(['float','color','layout']).optional(),backingColor:color.optional(),
     radius:z.number().min(0).max(45).optional(),backdropMode:z.enum(['card','split','subject','overlay']).optional(),opacity:percent.optional(),
     effects:z.array(z.enum(effectIds)).max(effectIds.length),tintColor:color.optional(),tintOpacity:percent.optional(),chromaColors:chromaColors.optional(),vignetteColor:color.optional()}),
   timelineAsset.extend({kind:z.literal('music'),volume:percent,muted:z.boolean().optional()}),
@@ -126,7 +132,7 @@ export const documentSchema = z.object({
     overlayGroups:z.array(z.object({id:z.string().uuid(),transform:overlayDepth,
       camera:z.enum(groupCameraModes.map(([id])=>id)).optional(),cameraMs:z.number().int().min(150).max(1200).optional()})).max(24).optional(),
     overlays:z.array(z.object({
-      id:z.string().uuid(), kind:z.enum(['image','text']), image:imageAsset.optional(), text:z.string().trim().min(1).max(300).optional(),
+      id:z.string().uuid(), kind:z.enum(['image','text','shape']),belowVideo:z.boolean().optional(),shape:z.enum(shapeOptions.map(([id])=>id)).optional(),rotation,feather,image:imageAsset.optional(), text:z.string().trim().min(1).max(300).optional(),
       start:time,end:time,x:z.number().min(0).max(100),y:z.number().min(0).max(100),size:z.number().min(3).max(100),color:color.optional(),
       font:z.enum([...typefaces,'uploaded']).optional(),
       fontId:z.string().uuid().optional(),
@@ -143,7 +149,7 @@ export const documentSchema = z.object({
       motionEase:z.enum(['linear','ease-in','ease-out','ease-in-out']).optional(),
       imageEffect:z.enum(imageEffects.map(([id])=>id)).optional(),
       in:z.enum(entrances.map(([id])=>id)),out:z.enum(exits.map(([id])=>id)),
-    }).refine(item=>item.end>item.start && (item.kind==='image' ? Boolean(item.image) : Boolean(item.text)),'Invalid overlay')).max(24)
+    }).refine(item=>item.end>item.start && (item.kind==='image' ? Boolean(item.image) : item.kind==='shape' ? Boolean(item.shape) : Boolean(item.text)),'Invalid overlay')).max(24)
       .refine(items=>items.reduce((size,item)=>size+(item.image?.data.length||0),0)<=2_000_000,'Overlay images are too large together.').optional(),
   }).optional(),
   videoEffects: z.array(z.object({

@@ -33,7 +33,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = props => {
   return <>
     {draw(artwork)}
     {(styled.length > 0 || splitArtwork) && canvas?.overlays?.map((item,index)=>{
-      if (layer!=='all' && Boolean(layer==='behind')!==Boolean(item.kind==='text' && item.behindPerson)) return null;
+      if (layer!=='all' && Boolean(layer==='behind')!==Boolean(item.behindPerson)) return null;
       if (ms < item.start || ms >= item.end) return null;
       if (!isStyledOverlay(item)) return draw(canvasArtwork({overlays:[item],overlayGroups:canvas.overlayGroups},'canvas-'+canvasId+'-'+index,ms,width/height,fontStyle,index),index);
       const section = item.countMs ? styledOverlaySections([item],captions.video,fontStyle,ms)[0]?.composition :

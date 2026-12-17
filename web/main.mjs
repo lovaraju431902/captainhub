@@ -472,7 +472,7 @@ function paintStyledOverlays(ms) {
   }
   if (overlayAnimationInput?.items !== items) {
     const input = compositionFor([],defaultStyle,{width,height,fps:captionRenderFps,durationMs:duration()})
-    input.captions.canvas = {overlays:[...items],overlayGroups:document.canvas?.overlayGroups}
+    input.captions.canvas = {overlays:items.map(item=>item.belowVideo?{...item,end:0}:item),overlayGroups:document.canvas?.overlayGroups}
     input.captions.uploadedOverlayFont = document.style.uploadedFont
     input.captions.uploadedOverlayFonts = document.style.uploadedFonts
     overlayAnimationInput = {items,input:{...input,layer:'front'},behind:{...input,layer:'behind'}}
@@ -500,7 +500,7 @@ function paintCaption(total = duration()) {
   const style = captionStyleFor(trackStyle,active)
   const depth = Boolean(active && !style.hidden && usesForeground(style))
   const subject = backdropAt(state.project.document.timelineMedia,ms)?.backdropMode==='subject'
-  const overlayDepth=state.project.document.canvas?.overlays?.some(item=>item.kind==='text' && item.behindPerson && ms>=item.start && ms<item.end)
+  const overlayDepth=state.project.document.canvas?.overlays?.some(item=>item.behindPerson && ms>=item.start && ms<item.end)
   const wantsMatte=depth||subject||overlayDepth||(!state.originalPreview&&activeBackgroundEffects(state.project.document.videoEffects,ms).length>0)
   const maskUrl = foregroundSource(wantsMatte) || (foregroundState?.id === state.project.id && foregroundState?.url)
   const showBehind = foreground.update(maskUrl, ms, wantsMatte)

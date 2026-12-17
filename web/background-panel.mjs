@@ -24,7 +24,13 @@ export function setupBackgroundPanel({panel,frame,lane,project,duration,seek,tim
     if (cache?.every((value,index)=>value===key[index])) return
     cache=key
     frame.classList.toggle('has-canvas-background',Boolean(active.id||active.image))
-    artwork.innerHTML=canvasArtwork((canvas.overlays?.some(isStyledOverlay)||hasBehindOverlays(canvas)) ? {...canvas,overlays:undefined} : canvas,'preview-canvas',ms,aspect,style)
+    const below=document.getElementById('below-video-artwork')
+    const layers=canvas.overlays??[]
+    const belowMarkup=canvasArtwork({overlays:layers.map(item=>item.belowVideo?item:{...item,end:0}),overlayGroups:canvas.overlayGroups},'below-video',ms,aspect,style)
+    below.hidden=!belowMarkup
+    if(below.innerHTML!==belowMarkup)below.innerHTML=belowMarkup
+    const front={...canvas,overlays:layers.map(item=>item.belowVideo?{...item,end:0}:item)}
+    artwork.innerHTML=canvasArtwork((front.overlays?.some(isStyledOverlay)||hasBehindOverlays(front)) ? {...front,overlays:undefined} : front,'preview-canvas',ms,aspect,style)
     artwork.toggleAttribute('hidden',!artwork.childElementCount)
   }
   function renderLane() {
