@@ -309,7 +309,7 @@ async function captionAudio(file, audio, format, signal) {
 const regionalName = code => regionalLanguages.find(([language]) => language === code)?.[1]
 async function teluguTranscript(audio,folder,seconds,context,hash) {
   return aiCached('transcription',context.owner,[hash,seconds,'telugu-windows-v1'],async()=>{
-    const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=.2','-f','null','-'],
+    const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=0.2','-f','null','-'],
       {timeout:120000,maxBuffer:4*1024*1024,signal:context.signal})
     const silences=[...scan.stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
       .map(([,end,length])=>Number(end)-Number(length)/2)
@@ -351,7 +351,7 @@ async function cloudTranscript(file,folder,language,project,signal){
       const windows=[]
       if((await stat(audio)).size<=24_000_000&&(!maxWindow||seconds<=maxWindow))windows.push({file:audio,start:0,end:seconds})
       else {
-        const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=.25','-f','null','-'],
+        const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=0.25','-f','null','-'],
           {timeout:120000,maxBuffer:4*1024*1024,signal}).catch(()=>null)
         const silences=[...(scan?.stderr??'').matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
           .map(([,end,length])=>Number(end)-Number(length)/2)
