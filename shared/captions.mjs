@@ -23,7 +23,7 @@ const imageAsset = z.object({ name:assetName, data:z.string().max(650_000).refin
 const regionalEnglishNames = { te:'Tenglish', ta:'Tamil-English', hi:'Hinglish', kn:'Kanglish', ml:'Manglish', bn:'Benglish' }
 const regionalEnglish = regionalLanguages.map(([code, language]) =>
   [regionalEnglishNames[code] || language + '-English', code, language])
-export const romanizedAudio = Object.fromEntries(regionalEnglish.map(([name, code]) => [name, code]))
+export const romanizedAudio = { ...Object.fromEntries(regionalEnglish.map(([name, code]) => [name, code])), Tanglish: 'ta' }
 export const offlineRomanization = new Set(['te','hi','ta','bn','mr','ur','gu','kn','ml','or','pa'])
 export const languages = [
   ...regionalEnglish.map(([name, , language]) => [name, language + ' in everyday Latin spelling, preserving spoken English words']),
@@ -199,12 +199,14 @@ export function fromSrt(text) {
     const [, hours, minutes, seconds, ms] = value.match(timestamp) || []
     return +hours * 3600000 + +minutes * 60000 + +seconds * 1000 + +ms
   }
-  return text.replace(/^\uFEFF/, '').trim().split(/\r?\n\s*\r?\n/).map(block => {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return []
+  return normalized.split(/\n[ \t]*\n|\n(?=\d+[ \t]*\n\d{2}:\d{2}:\d{2}[,.]\d{3}[ \t]*-->)/).map(block => {
     const lines = block.split(/\r?\n/)
     const line = lines.findIndex(value => value.includes('-->'))
     if (line < 0) throw new Error('A subtitle block is missing a timing line.')
-    const [start, end] = lines[line].trim().split(/\s+-->\s+/)
-    const cue = makeCue(lines.slice(line + 1).join('\n'), parseTime(start), parseTime(end?.split(/\s/)[0] || ''))
+    const [start, end] = lines[line].trim().split(/\s*-->\s*/)
+    const cue = makeCue(lines.slice(line + 1).join('\n').replace(/<\/?(?:b|i|u|font)(?:\s[^>]*)?>/gi, ''), parseTime(start), parseTime(end?.split(/\s/)[0] || ''))
     if (!cueSchema.safeParse(cue).success) throw new Error('An imported subtitle has invalid timing or text.')
     return cue
   })

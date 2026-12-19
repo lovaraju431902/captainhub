@@ -72,7 +72,10 @@ const publicJob = job => ({
     download: job.state === 'done' && job.result?.key ? `/api/projects/${job.projectId}/jobs/${job.id}/download` : undefined,
   } : {}),
 })
-const captionTarget = name => ({ name, label: languages.find(([label]) => label === name)?.[1] || name })
+const captionTarget = requested => {
+  const name = requested === 'Tanglish' ? 'Tamil-English' : requested
+  return { name, label: languages.find(([label]) => label === name)?.[1] || name }
+}
 function checkCaptionProvider({ language, target }) {
   if (cloudSpeech) {
     if(target&&!aiOptions.openai)throw new AppError(503,'Configure OpenAI to translate or romanize captions, or select Same as the audio.')

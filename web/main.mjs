@@ -1852,28 +1852,38 @@ function openRegroupDialog(){
 $('srt-file').onchange = async event => {
   const file = event.target.files[0]
   event.target.value = ''
-  if (!file || locked()) return
+  if (!file) return
+  if (locked()) return notice('Wait for the current job to finish before importing captions.')
   try {
     if (file.size > 1024 * 1024) throw new Error('Use a TXT or SRT file under 1 MB.')
-    if (state.project.document.tracks.length >= 12) throw new Error('Remove a track before importing another.')
     const active = state.project.document
-    const content = await file.text()
-    if (state.project.document !== active || locked()) return
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
+    const content = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    if (state.project.document !== active) return
+    if (locked()) return notice('Wait for the current job to finish before importing captions.')
+    if (state.project.document.tracks.length >= 12) throw new Error('Remove a track before importing another.')
     const plain = /\.txt$/i.test(file.name)
     const lines = plain ? content.trim().split(/\r?\n/).flatMap(line=>line.trim().match(/\S+(?:\s+\S+){0,9}/g) || []) : []
     if (lines.length > 1500 || (plain && state.project.hasMedia && lines.length > state.project.durationMs)) throw new Error('This text is too long for one subtitle track.')
     const span = state.project.hasMedia ? state.project.durationMs : lines.length * 2400
-    const cues = plain ? lines.map((line,index)=>makeCue(line,Math.floor(index*span/lines.length),Math.floor((index+1)*span/lines.length))) : fromSrt(content)
+    let cues = plain ? lines.map((line,index)=>makeCue(line,Math.floor(index*span/lines.length),Math.floor((index+1)*span/lines.length))) : fromSrt(content)
     if (!cues.length || cues.some(cue=>!cueSchema.safeParse(cue).success)) throw new Error('Choose a TXT or SRT file with valid caption text.')
     if (cues.length > 1500) throw new Error('Import up to 1,500 captions per track.')
-    if (state.project.hasMedia && cues.some(cue => cue.end > state.project.durationMs)) throw new Error('The subtitles extend beyond the end of this video.')
+    const duration = state.project.durationMs
+    const adjusted = state.project.hasMedia && cues.some(cue => cue.end > duration)
+    if (adjusted) {
+      cues = cues.filter(cue => cue.start < duration).map(cue => ({ ...cue, end: Math.min(cue.end, duration) }))
+      if (!cues.length) throw new Error('No subtitles overlap this video.')
+    }
     const item = { id: crypto.randomUUID(), label: file.name.replace(/\.(srt|txt)$/i, '').slice(0, 100) || 'Imported captions', cues }
     state.project.document.tracks.push(item)
     state.trackId = item.id
     change()
     chooseCue(ordered(item.cues)[0]?.id, true)
     render()
-    notice('Subtitle track imported.')
+    notice(adjusted ? 'Subtitle track imported. Captions were limited to the video duration.' : 'Subtitle track imported.')
   } catch (error) { notice(error.message) }
 }
 
@@ -1993,7 +2003,7 @@ function languageFields(draft = {}) {
   return '<div class="reel-languages"><div class="field"><label for="speech-language">Spoken audio</label><select id="speech-language" name="language">' +
     options(sourceLanguages.filter(([,code]) => code.length !== 3).map(([label,code]) => [code,label]), draft.language) + '</select></div><div class="field"><label for="caption-language">Caption language</label><select id="caption-language" name="target">' +
     options([['','Same as the audio'], ...languages.filter(([name]) => state.config?.translation || state.config?.captions==='local' && offlineRomanization.has(romanizedAudio[name]))
-      .map(([name]) => [name, name === 'Tenglish' ? 'Tenglish (romanized Telugu)' : name]),
+      .map(([name]) => [name, name === 'Tenglish' ? 'Tenglish (romanized Telugu)' : name === 'Tamil-English' ? 'Tanglish (romanized Tamil)' : name]),
       ...(state.config?.translation ? [['custom','Other language or style']] : [])], draft.target) +
     '</select></div></div><div id="custom-reel-language"' + (draft.target === 'custom' ? '' : ' hidden') + '>' +
     field('Language or style', 'custom', 'text', 'maxlength="80" value="' + esc(draft.custom || '') + '" placeholder="e.g. Italian with English tech terms"') + '</div>'

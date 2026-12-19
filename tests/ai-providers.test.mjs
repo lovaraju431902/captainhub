@@ -5,7 +5,7 @@ import path from 'node:path'
 import {test} from 'node:test'
 
 Object.assign(process.env,{GROQ_API_KEY:'mock-groq-key',OPENAI_API_KEY:'mock-openai-key',AI_TRANSCRIPTION_PROVIDER:'groq',
-  GROQ_TRANSCRIPTION_MODEL:'whisper-large-v3-turbo',OPENAI_TRANSLATION_MODEL:'gpt-6-luna',AI_ENABLE_CACHE:'true',AI_MAX_RETRIES:'1'})
+  GROQ_TRANSCRIPTION_MODEL:'whisper-large-v3-turbo',OPENAI_TRANSCRIPTION_MODEL:'gpt-transcribe',OPENAI_TRANSLATION_MODEL:'gpt-6-luna',AI_ENABLE_CACHE:'true',AI_MAX_RETRIES:'1'})
 delete process.env.REDIS_URL
 const requests=[]
 let rejected
@@ -17,11 +17,12 @@ globalThis.fetch=async(input,init)=>{
     rejected=undefined
     return Response.json({error:{message:'mock error'}},{status,headers:{'retry-after':'0'}})
   }
-  if(request.url.includes('api.groq.com')){
+  if(request.url.endsWith('/audio/transcriptions')){
     assert.match(request.url,/audio\/transcriptions$/)
     const form=await request.formData()
     assert.deepEqual(form.getAll('timestamp_granularities[]'),['word','segment'])
     assert.equal(form.get('response_format'),'verbose_json')
+    if (request.url.includes('api.openai.com')) assert.equal(form.get('model'),'whisper-1')
     assert.equal(form.get('temperature'),'0')
     const language=form.get('language')
     const words=language==='en'?['Hello','today.']:language==='te'?['oka','professor','తెలుసా?']:['హలో','today.']
@@ -32,6 +33,7 @@ globalThis.fetch=async(input,init)=>{
   const body=await request.json()
   assert.equal(body.model,'gpt-6-luna')
   assert.equal(body.reasoning_effort,'none')
+  if (body.response_format?.type==='json_object') assert.ok(body.messages.some(message=>/json/i.test(message.content)))
   const data=JSON.parse(body.messages.at(-1).content)
   const output=data.cues?[...data.cues].reverse().map(cue=>({id:cue.id,text:cue.text==='ఒక ప్రొఫెసర్'?'oka professor':'ela unnaru?'})):{sample:'Caption style'}
   return Response.json({choices:[{message:{content:JSON.stringify(Array.isArray(output)?{translations:output}:output)}}],
@@ -40,7 +42,7 @@ globalThis.fetch=async(input,init)=>{
 const {aiCached,audioWindows,normalizeTranscript,openAIChat,timedSpeech}=await import('../server/ai.mjs')
 const {translate}=await import('../server/media.mjs')
 const {regroupCues}=await import('../shared/caption-grouping.mjs')
-const {makeCue,toSrt,toVtt,wordsFromText}=await import('../shared/captions.mjs')
+const {cueText,fromSrt,makeCue,romanizedAudio,toSrt,toVtt,wordsFromText}=await import('../shared/captions.mjs')
 
 test('Groq timed Telugu, English and mixed speech request format',async()=>{
   const folder=await mkdtemp(path.join(tmpdir(),'captainhub-ai-test-'))
@@ -97,4 +99,19 @@ test('AI cache reuses identical successful results, deduplicates work and isolat
   assert.deepEqual(await Promise.all([aiCached('reference','owner-a',['same'],work,options),aiCached('reference','owner-a',['same'],work,options)]),[1,1])
   assert.equal(await aiCached('reference','owner-a',['same'],work,options),1)
   assert.equal(await aiCached('reference','owner-b',['same'],work,options),2)
+})
+
+
+test('OpenAI caption generation uses a timestamp-compatible model for Tamil and other languages',async()=>{
+  for (const language of ['ta','te','es']) {
+    const result=await timedSpeech('openai',new URL(import.meta.url),{audioSeconds:1,language})
+    assert.equal(result.language,language)
+    assert.equal(result.words[0].start,0)
+  }
+  assert.equal(romanizedAudio.Tanglish,'ta')
+})
+
+test('SRT imports preserve multilingual text and accept adjacent numbered cues',()=>{
+  const cues=fromSrt('\ufeff1\r00:00:00,100-->00:00:01,200\r<i>தமிழ்</i>\r2\r00:00:01.300 --> 00:00:02.400\rతెలుగు')
+  assert.deepEqual(cues.map(cue=>[cue.start,cue.end,cueText(cue)]),[[100,1200,'தமிழ்'],[1300,2400,'తెలుగు']])
 })

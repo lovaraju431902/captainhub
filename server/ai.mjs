@@ -22,7 +22,7 @@ const config=z.object({
   AI_MAX_RETRIES:z.coerce.number().int().min(0).max(5).default(3),
   AI_REQUEST_TIMEOUT_MS:z.coerce.number().int().min(1000).max(300000).default(120000),
   GROQ_TRANSCRIPTION_MODEL:z.string().trim().min(1).default('whisper-large-v3-turbo'),
-  OPENAI_TRANSCRIPTION_MODEL:z.string().trim().min(1).default('gpt-transcribe'),
+  OPENAI_TRANSCRIPTION_MODEL:z.string().trim().min(1).default('whisper-1'),
   OPENAI_TRANSLATION_MODEL:z.string().trim().min(1).default('gpt-6-luna'),
   OPENAI_REFERENCE_MODEL:z.string().trim().min(1).default('gpt-6-luna'),
   AI_GROQ_USD_PER_HOUR:z.coerce.number().nonnegative().default(.04),
@@ -41,7 +41,9 @@ export const aiOptions={
 }
 export const cloudSpeech=Boolean(keys[aiOptions.provider])
 const clients={}
-const modelOf=provider=>provider==='groq'?config.GROQ_TRANSCRIPTION_MODEL:provider==='openrouter'?config.OPENROUTER_TRANSCRIPTION_MODEL:config.OPENAI_TRANSCRIPTION_MODEL
+const openAITimedModel = /^(?:gpt-transcribe|gpt-4o(?:-mini)?-transcribe)(?:-|$)/.test(config.OPENAI_TRANSCRIPTION_MODEL)
+  ? 'whisper-1' : config.OPENAI_TRANSCRIPTION_MODEL
+const modelOf=provider=>provider==='groq'?config.GROQ_TRANSCRIPTION_MODEL:provider==='openrouter'?config.OPENROUTER_TRANSCRIPTION_MODEL:openAITimedModel
 const clientOptions=apiKey=>({apiKey,timeout:config.AI_REQUEST_TIMEOUT_MS,maxRetries:0})
 function client(provider){
   if(!keys[provider])throw new AIError(503,'Configure '+(provider==='groq'?'GROQ_API_KEY':provider==='openrouter'?'OPENROUTER_API_KEY':'OPENAI_API_KEY')+' on the server.')
@@ -126,7 +128,10 @@ async function providerRequest(context,send,signal){
         }
         if(quota)throw new AIError(503,'The AI provider account is out of credit.')
         if(error.status===401||error.status===403)throw new AIError(503,'The AI provider rejected its credentials or model permissions.')
-        if(error.status>=400&&error.status<500&&!transient)throw new AIError(422,'The AI provider rejected the input or the configured model.')
+        if(error.status>=400&&error.status<500&&!transient){
+          const action = context.operation === 'transcription' ? 'transcription' : context.operation === 'translation' ? 'translation' : 'AI request'
+          throw new AIError(422,`The AI provider rejected the ${action} (${context.model}). Check the model configuration and input.`)
+        }
         throw new AIError(502,'The AI provider is busy or unreachable. Try again shortly.',transient)
       }
     }
