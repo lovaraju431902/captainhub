@@ -2000,7 +2000,8 @@ async function showProjects() {
 $('projects').onclick = () => showProjects().catch(error => notice(error.message))
 function languageFields(draft = {}) {
   const options = (choices, current) => choices.map(([value,label]) => '<option value="' + esc(value) + '"' + (value === (current || '') ? ' selected' : '') + '>' + esc(label) + '</option>').join('')
-  return '<div class="reel-languages"><div class="field"><label for="speech-language">Spoken audio</label><select id="speech-language" name="language">' +
+  const audioType = state.config?.captions === 'cloud' ? '<div class="field"><label for="caption-mode">Audio type</label><select id="caption-mode" name="mode">' + options([['','Speech'],['lyrics','Song lyrics']], draft.mode) + '</select></div>' : ''
+  return audioType + '<div class="reel-languages"><div class="field"><label for="speech-language">Audio language</label><select id="speech-language" name="language">' +
     options(sourceLanguages.filter(([,code]) => code.length !== 3).map(([label,code]) => [code,label]), draft.language) + '</select></div><div class="field"><label for="caption-language">Caption language</label><select id="caption-language" name="target">' +
     options([['','Same as the audio'], ...languages.filter(([name]) => state.config?.translation || state.config?.captions==='local' && offlineRomanization.has(romanizedAudio[name]))
       .map(([name]) => [name, name === 'Tenglish' ? 'Tenglish (romanized Telugu)' : name === 'Tamil-English' ? 'Tanglish (romanized Tamil)' : name]),
@@ -2036,7 +2037,7 @@ function languageOptions(form) {
   if (expected === 'custom' && target.length < 2) throw new Error('Enter the caption language or style.')
   const spoken = sourceLanguages.find(([,code]) => code === language)?.[0]
   if (!matchesLocalLanguage(language, target)) throw new Error('Choose the matching spoken language for romanized captions.')
-  return { language, target: target === spoken ? undefined : target || undefined }
+  return { language, mode: form.get('mode') === 'lyrics' ? 'lyrics' : undefined, target: target === spoken ? undefined : target || undefined }
 }
 async function showReel(draft = {}) {
   const existing = draft.projectId && state.project.id === draft.projectId
@@ -2373,7 +2374,7 @@ $('generate').onclick = async () => {
       const job = jobs.find(job => job.type === 'transcribe' && job.state === 'done')
       if (job) {
         const isPreset = languages.some(([name]) => name === job.target)
-        draft = { language: job.language, target: isPreset ? job.target : job.target && 'custom', custom: isPreset ? '' : job.target }
+        draft = { mode: job.mode, language: job.language, target: isPreset ? job.target : job.target && 'custom', custom: isPreset ? '' : job.target }
       }
     } catch (error) { return notice(error.message) }
   }

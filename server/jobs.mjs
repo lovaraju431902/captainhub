@@ -78,7 +78,7 @@ async function execute(job, finish, publish, signal, aiUsage) {
       await download(project.mediaKey, input, signal)
       if (job.type === 'transcribe') {
         const {cues,romanizedCues,provider:usedProvider,snapshot,language:detected}=await transcribe(input,folder,project,language,
-          {local:!cloudSpeech,romanize:!cloudSpeech&&Boolean(romanized),signal})
+          {local:!cloudSpeech,romanize:!cloudSpeech&&Boolean(romanized),lyrics:job.input.mode==='lyrics',signal})
         provider=usedProvider
         sourceTranscript=snapshot
         const languageName=regionalLanguages.find(([code])=>code===romanized)?.[1]?.toLowerCase()

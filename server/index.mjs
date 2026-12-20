@@ -41,6 +41,7 @@ const updateSchema = z.object({ revision: z.number().int().nonnegative(), title:
 const referenceUpload = z.object({image:z.string().max(650_000).refine(isRaster,'Upload a PNG, JPG, or WebP reference image.')})
 const pendingReferences = new Set()
 const captionOptions = z.object({
+  mode: z.enum(['lyrics']).optional(),
   language: z.string().regex(/^[a-z]{2,3}$/).optional(),
   target: z.string().trim().min(2).max(80).optional(),
 }).strict()
@@ -59,7 +60,7 @@ const packed = project => {
 }
 const publicJob = job => ({
   id: job.id, state: job.state, type: job.type, error: job.error,
-  ...(job.type === 'transcribe' ? { language: job.input.language, target: job.input.target?.name, provider: job.result?.provider, regenerate: job.input.regenerate } : {}),
+  ...(job.type === 'transcribe' ? { mode: job.input.mode, language: job.input.language, target: job.input.target?.name, provider: job.result?.provider, regenerate: job.input.regenerate } : {}),
   trackId: job.result?.trackId,
   credits: job.creditCost || 0,
   ...(job.type === 'export' ? {
@@ -76,11 +77,12 @@ const captionTarget = requested => {
   const name = requested === 'Tanglish' ? 'Tamil-English' : requested
   return { name, label: languages.find(([label]) => label === name)?.[1] || name }
 }
-function checkCaptionProvider({ language, target }) {
+function checkCaptionProvider({ language, target, mode }) {
   if (cloudSpeech) {
     if(target&&!aiOptions.openai)throw new AppError(503,'Configure OpenAI to translate or romanize captions, or select Same as the audio.')
     return
   }
+  if (mode === 'lyrics') throw new AppError(503, 'Song lyrics need a configured cloud transcription provider.')
   language ||= Object.hasOwn(romanizedAudio, target) ? romanizedAudio[target] : undefined
   const supported = aiOptions.provider==='local' && (localCaptions || (language === 'te' && localTelugu))
   if (!supported) throw new AppError(503, 'Caption generation needs a configured Groq, OpenAI, or local speech provider.')
@@ -367,6 +369,7 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
           const job = captions && await tx.job.create({ data: {
             projectId: saved.id, type: 'transcribe', creditCost, input: {
               revision: saved.revision, trackId: saved.document.tracks[0].id,
+              ...(captions.mode ? { mode: captions.mode } : {}),
               ...(captions.language ? { language: captions.language } : {}),
               ...(captions.target ? { target: captionTarget(captions.target) } : {}),
             },

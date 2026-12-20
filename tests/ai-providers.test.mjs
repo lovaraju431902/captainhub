@@ -25,6 +25,7 @@ globalThis.fetch=async(input,init)=>{
     if (request.url.includes('api.openai.com')) assert.equal(form.get('model'),'whisper-1')
     assert.equal(form.get('temperature'),'0')
     const language=form.get('language')
+    if (form.has('prompt')) assert.match(form.get('prompt'), /repeated lines and choruses/)
     const words=language==='en'?['Hello','today.']:language==='te'?['oka','professor','తెలుసా?']:['హలో','today.']
     return Response.json({language:language||'te',text:words.join(' '),words:words.map((word,i)=>({word,start:i*.2,end:i*.2+.19})),
       segments:[{start:0,end:1,text:words.join(' ')}]})
@@ -40,7 +41,7 @@ globalThis.fetch=async(input,init)=>{
     usage:{prompt_tokens:40,completion_tokens:20}})
 }
 const {aiCached,audioWindows,normalizeTranscript,openAIChat,timedSpeech}=await import('../server/ai.mjs')
-const {translate}=await import('../server/media.mjs')
+const {translate,usableSpeech}=await import('../server/media.mjs')
 const {regroupCues}=await import('../shared/caption-grouping.mjs')
 const {cueText,fromSrt,makeCue,romanizedAudio,toSrt,toVtt,wordsFromText}=await import('../shared/captions.mjs')
 
@@ -115,3 +116,12 @@ test('SRT imports preserve multilingual text and accept adjacent numbered cues',
   const cues=fromSrt('\ufeff1\r00:00:00,100-->00:00:01,200\r<i>தமிழ்</i>\r2\r00:00:01.300 --> 00:00:02.400\rతెలుగు')
   assert.deepEqual(cues.map(cue=>[cue.start,cue.end,cueText(cue)]),[[100,1200,'தமிழ்'],[1300,2400,'తెలుగు']])
 })
+test('song lyrics keep choruses with word timestamps and reject character loops',async()=>{
+  const chorus=Array.from({length:5},()=>['Sing','again']).flat();
+  assert.equal(usableSpeech(chorus),false);
+  assert.equal(usableSpeech(chorus,true),true);
+  assert.equal(usableSpeech(['aaaaaaaaaaaaaaaa'],true),false);
+  const result=await timedSpeech('openai',new URL(import.meta.url),{audioSeconds:1,language:'te',lyrics:true});
+  assert.equal(result.language,'te');
+  assert.equal(result.words[1].start,.2);
+});

@@ -299,9 +299,9 @@ export function openAI(endpoint,body,context){
   if(endpoint!=='chat/completions')throw new Error('Unsupported OpenAI operation.')
   return openAIChat(body,context)
 }
-async function captionAudio(file, audio, format, signal) {
+async function captionAudio(file, audio, format, signal, lyrics = false) {
   try {
-    await exec(ffmpeg, [...inputFlags, '-i', file, '-map','0:a:0','-map_metadata','-1','-vn', '-ac', '1', '-ar', '16000', ...format, audio], { timeout: 120_000, signal })
+    await exec(ffmpeg, [...inputFlags, '-i', file, '-map','0:a:0','-map_metadata','-1','-vn', '-ac', lyrics ? '2' : '1', '-ar', lyrics ? '44100' : '16000', ...format, audio], { timeout: 120_000, signal })
   } catch {
     signal?.throwIfAborted()
     throw new AppError(422, 'This video does not have a readable audio track.')
@@ -345,14 +345,15 @@ class RepeatedSpeechError extends AppError {
     super(502,'Speech recognition returned repeated text. Try regenerating or check the spoken language.')
   }
 }
-async function cloudTranscript(file,folder,language,project,signal){
+async function cloudTranscript(file,folder,language,project,signal,lyrics){
   const audio=path.join(folder,'audio.mp3')
-  await captionAudio(file,audio,['-b:a','48k'],signal)
+  const bitrate=lyrics?'112k':'48k'
+  await captionAudio(file,audio,['-b:a',bitrate],signal,lyrics)
   const seconds=project.durationMs/1000
   const hash=await mediaDigest(audio)
-  const context={language,title:project.title,owner:project.userId,projectId:project.id,signal}
+  const context={language,title:project.title,owner:project.userId,projectId:project.id,signal,lyrics}
   async function generate(provider,maxWindow){
-    return cachedSpeech(provider,project.userId,[hash,language,seconds,'mp3-quality-v2',maxWindow],async()=>{
+    return cachedSpeech(provider,project.userId,[hash,language,seconds,lyrics?'lyrics-stereo-v1':'mp3-quality-v2',maxWindow],async()=>{
       const windows=[]
       if((await stat(audio)).size<=24_000_000&&(!maxWindow||seconds<=maxWindow))windows.push({file:audio,start:0,end:seconds})
       else {
@@ -364,7 +365,7 @@ async function cloudTranscript(file,folder,language,project,signal){
           signal?.throwIfAborted()
           const part=path.join(folder,'audio-'+windows.length+'.mp3')
           await exec(ffmpeg,[...inputFlags,'-ss',String(window.start),'-i',audio,'-t',String(window.end-window.start),
-            '-c:a','libmp3lame','-b:a','48k',part],{timeout:120000,signal})
+            '-c:a','libmp3lame','-b:a',bitrate,part],{timeout:120000,signal})
           if((await stat(part)).size>24_000_000)throw new AppError(422,'The audio clip exceeds the provider upload limit.')
           windows.push({...window,file:part})
         }
@@ -381,9 +382,9 @@ async function cloudTranscript(file,folder,language,project,signal){
           (segment.start+segment.end)/2+part.start<(part.before??Infinity)).map(segment=>({...absolute(segment),words:segment.words.map(absolute)}))})
       }
       let words=parts.flatMap(part=>part.words)
-      const repeated=!usableSpeech(words.map(word=>word.word))
+      const repeated=!usableSpeech(words.map(word=>word.word),lyrics)
       if (repeated) {
-        if (maxWindow!==18) throw new RepeatedSpeechError()
+        if (maxWindow!==18||lyrics) throw new RepeatedSpeechError()
         words=removeSpeechLoops(words)
         if (!words.length||!usableSpeech(words.map(word=>word.word))) throw new RepeatedSpeechError()
       }
@@ -394,14 +395,14 @@ async function cloudTranscript(file,folder,language,project,signal){
   }
   async function generateChecked(provider) {
     try {
-      return await generate(provider,provider==='openrouter'?45:null)
+      return await generate(provider,provider==='openrouter'?45:lyrics?90:null)
     } catch (error) {
       if (!(error instanceof RepeatedSpeechError)||seconds<=18) throw error
       return generate(provider,18)
     }
   }
   let transcript
-  try{transcript=language==='te'&&aiOptions.provider==='openai'
+  try{transcript=!lyrics&&language==='te'&&aiOptions.provider==='openai'
     ? await teluguTranscript(audio,folder,seconds,context,hash)
     : await generateChecked(aiOptions.provider)}
   catch(error){
@@ -473,7 +474,7 @@ function removeSpeechLoops(words) {
   }
   return kept
 }
-export function usableSpeech(texts) {
+export function usableSpeech(texts, allowRefrains = false) {
   const tokens = texts.join(' ').normalize('NFC').toLowerCase().split(/\s+/u)
     .map(token => token.replace(/[^\p{L}\p{M}\p{N}]/gu, '')).filter(Boolean)
   for (const token of tokens) {
@@ -487,6 +488,7 @@ export function usableSpeech(texts) {
       }
     }
   }
+  if (allowRefrains) return true
   for (let start = 0; start < tokens.length; start++) {
     for (let size = 1; size <= 5; size++) {
       const count = size === 1 ? 8 : 5
@@ -496,10 +498,10 @@ export function usableSpeech(texts) {
   }
   return true
 }
-export async function transcribe(file, folder, project, language, { local = !cloudSpeech, romanize = false, signal } = {}) {
-  const transcript = local?await localTranscript(file,folder,language):await cloudTranscript(file,folder,language,project,signal)
-  if (!transcript.words.length) throw new AppError(422, 'No speech was detected.')
-  if (!usableSpeech(transcript.words.map(word => word.text))) {
+export async function transcribe(file, folder, project, language, { local = !cloudSpeech, romanize = false, lyrics = false, signal } = {}) {
+  const transcript = local?await localTranscript(file,folder,language):await cloudTranscript(file,folder,language,project,signal,lyrics)
+  if (!transcript.words.length) throw new AppError(422, lyrics ? 'No sung lyrics were detected.' : 'No speech was detected.')
+  if (!usableSpeech(transcript.words.map(word => word.text), lyrics)) {
     throw new AppError(local ? 422 : 502, 'Speech recognition returned repeated text. Try regenerating or check the spoken language.')
   }
   const input = path.join(folder, 'words.json')
@@ -516,7 +518,7 @@ export async function transcribe(file, folder, project, language, { local = !clo
     }]
   })
   const cues = cuesFrom(grouped.pages)
-  if (!cues.length) throw new AppError(422, 'No speech was detected.')
+  if (!cues.length) throw new AppError(422, lyrics ? 'No sung lyrics were detected.' : 'No speech was detected.')
   if (!romanize) return { cues, provider:transcript.provider??'local',language:transcript.language,snapshot:transcript.snapshot }
   const romanized = path.join(folder, 'romanized.json')
   await exec(python, ['-B', '-X', 'utf8', path.join(root, 'scripts/romanize-captions.py'), output, romanized, language], { timeout: 60_000 })

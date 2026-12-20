@@ -176,10 +176,11 @@ export function audioWindows(duration,silences=[],maxSeconds=600,tolerance=8){
   return windows
 }
 
-export async function timedSpeech(provider,audio,{audioSeconds,language,owner,projectId,signal}){
+export async function timedSpeech(provider,audio,{audioSeconds,language,owner,projectId,signal,lyrics=false}){
   const model=modelOf(provider)
   const settings={model,response_format:'verbose_json',timestamp_granularities:['word','segment'],temperature:0,
     ...(/^[a-z]{2}$/.test(language??'')?{language}:{})}
+  if (lyrics) settings.prompt = 'Transcribe only audible sung lyrics in the original languages. Keep repeated lines and choruses. Leave instrumental passages blank and do not guess missing words.'
   const inputAudio=provider==='openrouter'?{data:(await readFile(audio)).toString('base64'),format:'mp3'}:null
   const send = settings => inputAudio
     ? client(provider).post('/audio/transcriptions',{body:{...settings,input_audio:inputAudio},signal})
