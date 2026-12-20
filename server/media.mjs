@@ -309,20 +309,20 @@ async function captionAudio(file, audio, format, signal, lyrics = false) {
 }
 const regionalName = code => regionalLanguages.find(([language]) => language === code)?.[1]
 async function teluguTranscript(audio,folder,seconds,context,hash) {
-  const title=(context.title??'').replace(/\.(?:mp4|mov|webm|mkv)$/i,'').slice(0,240)
+  const title=(context.lyrics?'':context.title??'').replace(/\.(?:mp4|mov|webm|mkv)$/i,'').slice(0,240)
   const keywords=/\bkajal\s+(?:aggarwal|agarwal|inspired)\b/i.test(title)
     ? ['Kajal Aggarwal','కాజల్ అగర్వాల్']
     : []
-  return aiCached('transcription',context.owner,[hash,seconds,title,keywords,'telugu-title-v2'],async()=>{
+  return aiCached('transcription',context.owner,[hash,seconds,title,keywords,context.lyrics?'telugu-song-v1':'telugu-title-v2'],async()=>{
     const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=0.2','-f','null','-'],
       {timeout:120000,maxBuffer:4*1024*1024,signal:context.signal})
     const silences=[...scan.stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
       .map(([,end,length])=>Number(end)-Number(length)/2)
     const words=[]
-    for (const {after:start,before:end} of audioWindows(seconds,silences,8,1.5)) {
+    for (const {after:start,before:end} of audioWindows(seconds,silences,context.lyrics?12:8,1.5)) {
       context.signal?.throwIfAborted()
       const file=path.join(folder,'telugu-window.mp3')
-      await exec(ffmpeg,[...inputFlags,'-y','-ss',String(start),'-i',audio,'-t',String(end-start),'-ac','1','-ar','16000','-b:a','48k',file],
+      await exec(ffmpeg,[...inputFlags,'-y','-ss',String(start),'-i',audio,'-t',String(end-start),'-ac',context.lyrics?'2':'1','-ar',context.lyrics?'44100':'16000','-b:a',context.lyrics?'112k':'48k',file],
         {timeout:30000,signal:context.signal})
       const result=await transcribeTelugu(file,{...context,title,keywords,audioSeconds:end-start})
       if (typeof result.text!=='string') throw new AppError(502,'The speech provider returned an invalid Telugu transcript.')
@@ -331,7 +331,7 @@ async function teluguTranscript(audio,folder,seconds,context,hash) {
       if(texts.some(text=>/[^\p{Script=Telugu}\p{Script=Latin}]/u.test(text.replace(/[^\p{L}]/gu,'')))||
         result.languages?.length && !result.languages.some(item=>['te','en'].includes(item.code)))
         throw new AppError(422,'The audio did not match Telugu or English. Check the spoken language setting.')
-      if (!usableSpeech(texts)) throw new RepeatedSpeechError()
+      if (!usableSpeech(texts,context.lyrics)) throw new RepeatedSpeechError()
       words.push(...alignCaptionWords(texts,[],Math.round(start*1000),Math.round(end*1000)).map(word=>({
         word:word.text,start:word.startMs/1000,end:word.endMs/1000,
       })))
@@ -353,7 +353,7 @@ async function cloudTranscript(file,folder,language,project,signal,lyrics){
   const hash=await mediaDigest(audio)
   const context={language,title:project.title,owner:project.userId,projectId:project.id,signal,lyrics}
   async function generate(provider,maxWindow){
-    return cachedSpeech(provider,project.userId,[hash,language,seconds,lyrics?'lyrics-stereo-v1':'mp3-quality-v2',maxWindow],async()=>{
+    return cachedSpeech(provider,project.userId,[hash,language,seconds,lyrics?'lyrics-stereo-v2':'mp3-quality-v2',maxWindow],async()=>{
       const windows=[]
       if((await stat(audio)).size<=24_000_000&&(!maxWindow||seconds<=maxWindow))windows.push({file:audio,start:0,end:seconds})
       else {
@@ -402,9 +402,13 @@ async function cloudTranscript(file,folder,language,project,signal,lyrics){
     }
   }
   let transcript
-  try{transcript=!lyrics&&language==='te'&&aiOptions.provider==='openai'
+  try{transcript=language==='te'&&aiOptions.provider==='openai'
     ? await teluguTranscript(audio,folder,seconds,context,hash)
-    : await generateChecked(aiOptions.provider)}
+    : await generateChecked(aiOptions.provider)
+    if (lyrics&&!language&&aiOptions.provider==='openai'&&['te','telugu'].includes(transcript.language?.toLowerCase())) {
+      transcript=await teluguTranscript(audio,folder,seconds,context,hash)
+    }
+  }
   catch(error){
     if(aiOptions.provider!=='groq'||!aiOptions.directOpenAI||!aiOptions.fallback||!(error instanceof AIError)||!error.transient)throw error
     transcript=await generateChecked('openai')

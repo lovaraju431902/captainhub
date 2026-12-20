@@ -25,7 +25,7 @@ globalThis.fetch=async(input,init)=>{
     if (request.url.includes('api.openai.com')) assert.equal(form.get('model'),'whisper-1')
     assert.equal(form.get('temperature'),'0')
     const language=form.get('language')
-    if (form.has('prompt')) assert.match(form.get('prompt'), /repeated lines and choruses/)
+    assert.equal(form.has('prompt'),false)
     const words=language==='en'?['Hello','today.']:language==='te'?['oka','professor','తెలుసా?']:['హలో','today.']
     return Response.json({language:language||'te',text:words.join(' '),words:words.map((word,i)=>({word,start:i*.2,end:i*.2+.19})),
       segments:[{start:0,end:1,text:words.join(' ')}]})
@@ -121,7 +121,7 @@ test('song lyrics keep choruses with word timestamps and reject character loops'
   assert.equal(usableSpeech(chorus),false);
   assert.equal(usableSpeech(chorus,true),true);
   assert.equal(usableSpeech(['aaaaaaaaaaaaaaaa'],true),false);
-  const result=await timedSpeech('openai',new URL(import.meta.url),{audioSeconds:1,language:'te',lyrics:true});
+  const result=await timedSpeech('openai',new URL(import.meta.url),{audioSeconds:1,language:'te'});
   assert.equal(result.language,'te');
   assert.equal(result.words[1].start,.2);
 });
