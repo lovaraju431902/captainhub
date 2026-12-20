@@ -125,3 +125,21 @@ test('song lyrics keep choruses with word timestamps and reject character loops'
   assert.equal(result.language,'te');
   assert.equal(result.words[1].start,.2);
 });
+
+test('first Telugu captions use Golden Punch, Suguna and Feather Rise',async()=>{
+  const {teluguCaptionTransitions,withTeluguCaptionDefault}=await import('../server/telugu-caption-defaults.mjs')
+  const {defaultStyle}=await import('../shared/styles.mjs')
+  const {documentSchema}=await import('../shared/captions.mjs')
+  const original={style:{...defaultStyle},tracks:[{id:'original',label:'Original',cues:[]}]}
+  assert.equal(withTeluguCaptionDefault(original,'ta'),original)
+  const custom={...original,style:{...defaultStyle,font:'Arial'}}
+  assert.equal(withTeluguCaptionDefault(custom,'te'),custom)
+  const styled=withTeluguCaptionDefault(original,'Telugu')
+  assert.equal(styled.style.preset,'golden-punch')
+  assert.equal(styled.style.font,'Suguna')
+  const [cue]=teluguCaptionTransitions([makeCue('తెలుగు',100,1200)])
+  styled.tracks=[{...original.tracks[0],cues:[cue]}]
+  assert.equal(cue.transitions.wordEffect,'letter-feather')
+  assert.ok(documentSchema.safeParse(styled).success)
+  assert.equal(withTeluguCaptionDefault(styled,'te'),styled)
+})

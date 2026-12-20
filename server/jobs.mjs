@@ -20,6 +20,7 @@ import { hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
 import { retentionMs, storagePrefixFor } from './project-storage.mjs'
 import {syncLayoutSounds} from '../shared/layout-sounds.mjs'
 import { usesVideoMatte } from '../shared/video-backdrops.mjs'
+import {teluguCaptionTransitions, withTeluguCaptionDefault} from './telugu-caption-defaults.mjs'
 
 export const foregroundJob = (projectId, states = ['done'], client = db, version = foregroundMaskVersion) => client.job.findFirst({
   where: { projectId, type: 'foreground', input: { equals: { maskVersion: version } }, state: { in: states } },
@@ -85,7 +86,10 @@ async function execute(job, finish, publish, signal, aiUsage) {
         const sameLanguage=Boolean(romanized&&(romanized===language||(detected&&[romanized,languageName].includes(detected.toLowerCase()))))
         if (target && !romanizedCues && cues.length > 300) throw new AppError(422, 'Automatic translation supports up to 300 cues. Generate captions in the spoken language first.')
         const translated = target && (romanizedCues || await translate(cues, target.label, wordsFromText, {romanized, sameLanguage,owner:project.userId,projectId:project.id,signal}))
-        document.tracks[0] = { ...document.tracks[0], cues }
+        const styled = withTeluguCaptionDefault(document, language || detected)
+        const teluguDefault = job.input.teluguDefault || styled !== document
+        document.style = styled.style
+        document.tracks[0] = { ...document.tracks[0], cues:teluguDefault ? teluguCaptionTransitions(cues) : cues }
         document.soundEffects=randomCaptionClips(translated||cues,project.durationMs,document.captionSound||defaultCaptionSound,document.soundEffects)
         document.captionSound={...(document.captionSound||defaultCaptionSound),id:'none'}
         if (translated) {

@@ -23,6 +23,7 @@ import { defaultStyle, documentSchema, languages, offlineRomanization, romanized
 import { projectPagePattern } from '../shared/project-route.mjs'
 import { defaultExportResolution, exportResolutions } from '../shared/export-resolutions.mjs'
 import { catalog, trackUsesForeground } from '../shared/styles.mjs'
+import {withTeluguCaptionDefault} from './telugu-caption-defaults.mjs'
 import { hasCanvasArtwork, isRaster } from '../shared/canvas-backgrounds.mjs'
 import { referenceDesignSchema } from '../shared/reference-design.mjs'
 import { cachedRead } from './read-cache.mjs'
@@ -359,9 +360,11 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
         await store(key, output)
         return await db.$transaction(async tx => {
           if (captions) await checkJobCapacity(tx, project.userId)
+          const document = withTeluguCaptionDefault(project.document, captions?.language)
+          const useTeluguDefault = document !== project.document
           const attached = await tx.project.updateMany({
             where: { id: project.id, mediaKey: null, ...projectOpen(), ...(captions ? { revision: project.revision } : {}) },
-            data: { ...metadata, mediaKey: key },
+            data: { ...metadata, mediaKey: key, ...(useTeluguDefault ? {document, revision:{increment:1}} : {}) },
           })
           if (!attached.count) throw new AppError(409, 'The project changed during upload. Reopen it and try again.')
           const saved = await tx.project.findUniqueOrThrow({ where: { id: project.id } })
@@ -369,6 +372,7 @@ app.post('/api/projects/:id/media', async (req, res, next) => {
           const job = captions && await tx.job.create({ data: {
             projectId: saved.id, type: 'transcribe', creditCost, input: {
               revision: saved.revision, trackId: saved.document.tracks[0].id,
+              ...(useTeluguDefault ? {teluguDefault:true} : {}),
               ...(captions.mode ? { mode: captions.mode } : {}),
               ...(captions.language ? { language: captions.language } : {}),
               ...(captions.target ? { target: captionTarget(captions.target) } : {}),
@@ -488,8 +492,14 @@ app.post('/api/projects/:id/jobs', async (req, res) => {
     await checkJobCapacity(tx, req.user.id)
     await lockOpenProject(tx,project.id)
     const creditCost=await debitCredits(tx,req,jobCredits(input.type,project.durationMs,input))
+    const document = input.type === 'transcribe' ? withTeluguCaptionDefault(project.document, input.language) : project.document
+    const useTeluguDefault = document !== project.document
+    if (useTeluguDefault) {
+      const saved = await tx.project.updateMany({where:{id:project.id,revision:input.revision},data:{document,revision:{increment:1}}})
+      if (!saved.count) throw new AppError(409, 'The project changed. Save it and run this action again.')
+    }
     return tx.job.create({ data: { projectId: project.id, type: input.type, creditCost, input: {
-      ...input, ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
+      ...input, ...(useTeluguDefault ? {teluguDefault:true,revision:input.revision+1} : {}), ...(input.type === 'export' ? { resolution: input.resolution || defaultExportResolution } : {}),
       ...(target ? { target } : {}), ...(replaceTrackId ? { replaceTrackId } : {}),
     } } })
   })
