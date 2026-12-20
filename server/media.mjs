@@ -313,7 +313,7 @@ async function teluguTranscript(audio,folder,seconds,context,hash) {
   const keywords=/\bkajal\s+(?:aggarwal|agarwal|inspired)\b/i.test(title)
     ? ['Kajal Aggarwal','కాజల్ అగర్వాల్']
     : []
-  return aiCached('transcription',context.owner,[hash,seconds,title,keywords,context.lyrics?'telugu-song-v1':'telugu-title-v2'],async()=>{
+  return aiCached('transcription',context.owner,[hash,seconds,title,keywords,context.lyrics?'telugu-song-v2':'telugu-title-v2'],async()=>{
     const scan=await exec(ffmpeg,['-hide_banner','-nostats','-i',audio,'-af','silencedetect=noise=-34dB:d=0.2','-f','null','-'],
       {timeout:120000,maxBuffer:4*1024*1024,signal:context.signal})
     const silences=[...scan.stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g)]
@@ -326,10 +326,12 @@ async function teluguTranscript(audio,folder,seconds,context,hash) {
         {timeout:30000,signal:context.signal})
       const result=await transcribeTelugu(file,{...context,title,keywords,audioSeconds:end-start})
       if (typeof result.text!=='string') throw new AppError(502,'The speech provider returned an invalid Telugu transcript.')
-      const texts=result.text.trim().split(/\s+/u).filter(Boolean)
+      const tokens=result.text.trim().split(/\s+/u).filter(Boolean)
+      const matchesScript=text=>!/[^\p{Script=Telugu}\p{Script=Latin}]/u.test(text.replace(/[^\p{L}]/gu,''))
+      const texts=context.lyrics?tokens.filter(matchesScript):tokens
       if (!texts.length) continue
-      if(texts.some(text=>/[^\p{Script=Telugu}\p{Script=Latin}]/u.test(text.replace(/[^\p{L}]/gu,'')))||
-        result.languages?.length && !result.languages.some(item=>['te','en'].includes(item.code)))
+      if(!context.lyrics&&(!texts.every(matchesScript)||
+        result.languages?.length && !result.languages.some(item=>['te','en'].includes(item.code))))
         throw new AppError(422,'The audio did not match Telugu or English. Check the spoken language setting.')
       if (!usableSpeech(texts,context.lyrics)) throw new RepeatedSpeechError()
       words.push(...alignCaptionWords(texts,[],Math.round(start*1000),Math.round(end*1000)).map(word=>({
