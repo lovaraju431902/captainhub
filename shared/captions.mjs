@@ -82,6 +82,7 @@ export const timelineMediaSchema = z.discriminatedUnion('kind',[
     scale:z.number().min(25).max(200),fit:z.enum(['cover','contain','stretch']),
     rotation,lockAspect:z.boolean().optional(),feather,backing:z.enum(['float','color','layout']).optional(),backingColor:color.optional(),
     radius:z.number().min(0).max(45).optional(),backdropMode:z.enum(['card','split','subject','overlay']).optional(),opacity:percent.optional(),
+    replacementAssetId:z.string().uuid().optional(),
     effects:z.array(z.enum(effectIds)).max(effectIds.length),tintColor:color.optional(),tintOpacity:percent.optional(),chromaColors:chromaColors.optional(),vignetteColor:color.optional()}),
   timelineAsset.extend({kind:z.literal('music'),volume:percent,muted:z.boolean().optional()}),
 ]).refine(clip=>clip.end>clip.start,'Invalid timeline clip')

@@ -894,12 +894,18 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
       const styles=path.join(folder,`insert-style-${index}.json`)
       const effects=path.join(folder,`insert-effects-${index}.json`)
       const durationMs=clip.end-clip.start
+      const backingId=clip.replacementFile?clip.replacementAssetId:undefined
       await Promise.all([writeFile(metadata,JSON.stringify({video:{width:w,height:h,durationMs,fps}})),
-        writeFile(styles,'{}'),writeFile(effects,JSON.stringify(clip.effects.map(type=>({type,start:0,end:durationMs,vignetteColor:clip.vignetteColor,tintColor:clip.tintColor,tintOpacity:clip.tintOpacity,chromaColors:clip.chromaColors}))))])
+        writeFile(styles,'{}'),writeFile(effects,JSON.stringify(clip.effects.map(type=>({type,start:0,end:durationMs,vignetteColor:clip.vignetteColor,tintColor:clip.tintColor,tintOpacity:clip.tintOpacity,chromaColors:clip.chromaColors,backgroundAssetId:backingId}))))])
       source=path.join(folder,`insert-render-${index}.webm`)
       const flags=['--captions',metadata,'--style',styles,'--source-video',trimmed,'--source-fps',String(fps),'--video-effects',effects,
         '--alpha-webm','--insert-fit',clip.fit,'--out',source,'--concurrency',effectThreads,'--bundle-parent',folder,'--progress']
       if (background) flags.push('--insert-background',background)
+      if (backingId) {
+        const backingMedia=path.join(folder,'insert-backing-'+index+'.json')
+        await writeFile(backingMedia,JSON.stringify({[backingId]:{file:clip.replacementFile,durationMs}}))
+        flags.push('--layout-media',backingMedia)
+      }
       await runRenderTree(process.execPath,[path.join(root,'template/render.mjs'),...flags],{cwd:root,timeout:exportTimeout,signal},
         'render_progress=',value=>report('effects',.8*(index+value)/clips.length))
       decoder.push('-c:v','libvpx')

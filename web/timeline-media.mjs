@@ -139,6 +139,10 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
         screenOptions.map(([id,label])=>'<button type="button" class="button secondary" data-clip-chroma="'+id+'" aria-pressed="'+(id===screen)+'">'+
           (id==='none'||id==='chroma-custom'?'':'<span class="clip-chroma-swatch" aria-hidden="true"></span>')+label+'</button>').join('')+
         '</div></fieldset>'+(screen==='chroma-custom'?chromaControls(clip):'')+
+        (screen!=='none'?'<label class="field">Video inside keyed area<select data-clip-replacement><option value="">Transparent</option>'+
+          assets.filter(asset=>asset.kind==='video').map(asset=>'<option value="'+asset.id+'"'+(asset.id===clip.replacementAssetId?' selected':'')+'>'+escape(asset.name)+'</option>').join('')+
+          '</select></label><label class="button secondary timed-upload">'+(upload?'Uploading video…':'Upload replacement video')+
+          '<input aria-label="Upload replacement video" data-media-file="replacement" type="file" accept="video/*,.mkv,.m4v"'+(upload?' disabled':'')+'></label>':'')+
         (canPlace(clip)?'<p class="media-hint">Drag the clip in the preview to place it.</p><div class="media-sizes">'+range('width','Width',clip.width,5,100)+
         range('height','Height',clip.height,5,100)+range('scale','Scale',clip.scale,25,200)+range('rotation','Rotation',clip.rotation??0,-180,180)+'</div>'+
         '<label><input type="checkbox" data-clip-aspect'+(ratioLocked(clip)?' checked':'')+'> Lock aspect ratio</label>'+
@@ -159,7 +163,13 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   panel.addEventListener('change',async event=>{
     const target=event.target, kind=target.closest('[data-media-panel]')?.dataset.mediaPanel
     if (!kind || locked()) return
+    if(target.matches('[data-clip-replacement]')) {
+      const clip=currentClip('video')
+      if (clip) {clip.replacementAssetId=target.value||undefined;commit()}
+      return
+    }
     if (target.matches('[data-media-file]')) {
+      const replacementClip=target.dataset.mediaFile==='replacement'?currentClip('video'):undefined
       const file=target.files[0]
       if (!file || upload) return
       if (file.size>150*1024*1024) return notice('Choose a media file under 150 MB.')
@@ -172,7 +182,9 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
         const asset=await api(url()+'/'+kind,'POST',form)
         if (owner!==projectId) return
         assets=[asset,...assets.filter(item=>item.id!==asset.id)]
-        add(asset)
+        if(replacementClip){
+          if(clips().includes(replacementClip)){replacementClip.replacementAssetId=asset.id;commit()}
+        }else add(asset)
       } catch(error){ notice(error.message) }
       finally {upload=false;if(current()===kind)renderPanel(kind)}
       return
@@ -377,9 +389,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   }
 
   function dispose(entry){
-    entry.media.pause()
-    entry.media.removeAttribute('src')
-    entry.media.load()
+    for(const player of [entry.media,entry.replacement].filter(Boolean)){
+      player.pause()
+      player.removeAttribute('src')
+      player.load()
+    }
     entry.box?.remove()
   }
   function createPlayer(clip){
@@ -420,6 +434,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       if(!item||ms<item.start-5000||ms>item.end+5000){dispose(entry);playing.delete(id);continue}
       if(!active.some(clip=>clip.id===id)){
         entry.media.pause()
+        entry.replacement?.pause()
         if(entry.box)entry.box.hidden=true
       }
     }
@@ -437,13 +452,13 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       media.muted=gain===0
       if(shouldPlay && media.paused)void media.play().catch(()=>{})
       if(!shouldPlay && !media.paused)media.pause()
-      if(clip.kind==='video')paintVideo(entry,clip,elapsed,index)
+      if(clip.kind==='video')paintVideo(entry,clip,elapsed,index,shouldPlay)
     }
     const backdropReady=backdrop && playing.get(backdrop.id)?.media.readyState>=2
     frame.dataset.videoBackdrop=backdropReady?backdrop.backdropMode:''
     frame.style.setProperty('--backdrop-radius',(backdrop?.radius??7)+'%')
   }
-  function paintVideo(entry,clip,elapsed,index){
+  function paintVideo(entry,clip,elapsed,index,shouldPlay){
     const {box,viewport,media,treatment,decor}=entry
     const scene=isSceneBackdrop(clip)
     const fixed=scene&&clip.backdropMode!=='subject'
@@ -472,6 +487,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     box.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):clip.backing==='layout'?look.background:'transparent'
     Object.assign(viewport.style,look.viewport)
     viewport.style.background=clip.backing==='color'?(clip.backingColor||'#181520'):'transparent'
+    paintReplacement(entry,look.chroma&&clip.replacementAssetId,elapsed,shouldPlay)
     entry.paintGrade(look)
     entry.paintChroma(look.chroma==='custom'?look.chromaColors:[])
     Object.assign(media.style,look.media,{filter:effectFilter(look,'preview-chroma',entry.gradeId,entry.chromaId),objectFit:look.layout?'cover':clip.fit==='stretch'?'fill':clip.fit})
@@ -495,6 +511,34 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     }
     decor.style.opacity=look.decor?.opacity??0
     if(kind==='collage')paintCollage(decor.firstElementChild,media)
+  }
+  function paintReplacement(entry,id,elapsed,shouldPlay){
+    if(!id){
+      if(entry.replacement){entry.replacement.pause();entry.replacement.hidden=true}
+      return
+    }
+    if(!entry.replacement){
+      const replacement=document.createElement('video')
+      replacement.className='insert-replacement-video'
+      replacement.muted=true
+      replacement.loop=true
+      replacement.playsInline=true
+      replacement.hidden=true
+      replacement.addEventListener('loadeddata',()=>paint(time()))
+      entry.viewport.prepend(replacement)
+      entry.replacement=replacement
+    }
+    const player=entry.replacement
+    const src=url()+'/'+id
+    if(player.getAttribute('src')!==src)player.src=src
+    const ready=player.readyState>=2&&Number.isFinite(player.duration)&&player.duration>0
+    player.hidden=!ready
+    if(!ready)return
+    const clock=(elapsed/1000)%player.duration
+    if(Math.abs(player.currentTime-clock)>(shouldPlay?.13:.016))player.currentTime=clock
+    player.playbackRate=video.playbackRate
+    if(shouldPlay&&player.paused)void player.play().catch(()=>{})
+    if(!shouldPlay&&!player.paused)player.pause()
   }
   let placing
   layer.addEventListener('pointerdown',event=>{
@@ -532,11 +576,11 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
   })
   for(const name of ['volumechange','waiting','seeking','seeked','ended','emptied'])video.addEventListener(name,()=>{
     if(name==='waiting'||name==='emptied'||name==='ended'){
-      for(const entry of playing.values())entry.media.pause()
+      for(const entry of playing.values()){entry.media.pause();entry.replacement?.pause()}
     } else if(project())paint(time())
   })
   function pause(){
-    for(const entry of playing.values())entry.media.pause()
+    for(const entry of playing.values()){entry.media.pause();entry.replacement?.pause()}
   }
   return {renderLanes,renderPanel,paint,soundTabs,pause}
 }

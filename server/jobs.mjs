@@ -118,7 +118,7 @@ async function execute(job, finish, publish, signal, aiUsage) {
         await download(asset.key,file,signal)
         files.set(asset.id,file)
       }
-      const media=clips.map(clip=>({...clip,file:files.get(clip.assetId)}))
+      const media=clips.map(clip=>({...clip,file:files.get(clip.assetId),replacementFile:files.get(clip.replacementAssetId)}))
       const inserts=media.filter(clip=>clip.kind==='video')
       const main = document.thumbnail ? path.join(folder,'main.mp4') : output
       const hasMix = original!==1 || master!==1 || Boolean(sounds.length || media.some(clip=>clip.gain)) || hasVoiceEffects(document.voiceEffects)

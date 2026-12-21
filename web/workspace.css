@@ -695,3 +695,7 @@ main {max-width:none;padding:12px}
 #below-video-artwork {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .original-preview #below-video-artwork {display:none}
 #video-viewport > .layout-backing-video + #video {position:relative}
+
+.insert-video .insert-replacement-video {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.insert-video .insert-replacement-video[hidden] {display:none}
+.insert-replacement-video + video {position:relative}
