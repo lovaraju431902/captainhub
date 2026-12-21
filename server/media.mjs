@@ -18,7 +18,7 @@ import { defaultExportResolution, exportResolutions } from '../shared/export-res
 import { hasBehindOverlays } from '../shared/overlay-motion.mjs'
 import { voiceFilters } from '../shared/voice-effects.mjs'
 import { canvasInset, hasCanvasArtwork } from '../shared/canvas-backgrounds.mjs'
-import { backdropBox, isSceneBackdrop } from '../shared/video-backdrops.mjs'
+import { backdropBox, isSceneBackdrop, replacesBackdrop } from '../shared/video-backdrops.mjs'
 import { mergeFrameRanges } from '../shared/render-ranges.mjs'
 
 const exec = promisify(execFile)
@@ -880,7 +880,7 @@ export async function renderTimelineVideo(input, foreground, folder, project, cl
     const rotate=angle?",format=rgba,rotate="+angle+":ow=ceil(rotw("+angle+")/2)*2:oh=ceil(roth("+angle+")/2)*2:c=none":''
     const start=clip.start/1000, end=clip.end/1000
     const length=(clip.end-clip.start)/1000
-    const overlaps=mode?orderedClips.slice(index+1).filter(item=>isSceneBackdrop(item)&&item.start<clip.end&&item.end>clip.start):[]
+    const overlaps=mode?orderedClips.slice(index+1).filter(item=>replacesBackdrop(clip,item)&&item.start<clip.end&&item.end>clip.start):[]
     const enabled=`gte(t,${start})*lt(t,${end})`+
       overlaps.map(item=>`*not(gte(t,${item.start/1000})*lt(t,${item.end/1000}))`).join('')
     const background=clip.backing==='color' ? clip.backingColor||'#181520' : clip.backing==='layout' ? 'layout' : undefined

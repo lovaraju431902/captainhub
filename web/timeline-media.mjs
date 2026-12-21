@@ -6,7 +6,7 @@ import { bindReferenceGrade, decoration, paintCollage } from './video-effects.mj
 import { gradeIds } from '../shared/long-video-effects.mjs'
 import { audioGain } from '../shared/audio-mix.mjs'
 import { audioControl, paintAudioControl } from './audio-controls.mjs'
-import { backdropAt, isSceneBackdrop, videoBackdropModes } from '../shared/video-backdrops.mjs'
+import { backdropAt, isSceneBackdrop, videoBackdropModes, visibleBackdrop } from '../shared/video-backdrops.mjs'
 
 const types = {
   video:{label:'Video clips',singular:'video clip',accept:'.mp4,.mov,.m4v,.webm,.mkv',help:'Place a video over your main footage. Trim it directly on the timeline.'},
@@ -414,7 +414,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
     const entries=clips()
     placement.hidden=true
     const backdrop=backdropAt(entries,ms)
-    const active=entries.filter(clip=>activeAt(clip,ms)&&(!isSceneBackdrop(clip)||clip===backdrop))
+    const active=entries.filter(clip=>activeAt(clip,ms)&&visibleBackdrop(clip,entries,ms))
     for(const [id,entry] of playing){
       const item=entries.find(clip=>clip.id===id)
       if(!item||ms<item.start-5000||ms>item.end+5000){dispose(entry);playing.delete(id);continue}

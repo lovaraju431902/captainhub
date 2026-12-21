@@ -4,7 +4,7 @@ import {defaultStyle,documentSchema,makeCue} from '../shared/captions.mjs'
 import {randomCaptionClips} from '../shared/caption-sounds.mjs'
 import {backgroundAt,canvasArtwork} from '../shared/canvas-backgrounds.mjs'
 import {layoutEntranceSound,suppressLayoutSound,syncLayoutSounds} from '../shared/layout-sounds.mjs'
-import {backdropAt} from '../shared/video-backdrops.mjs'
+import {backdropAt,visibleBackdrop} from '../shared/video-backdrops.mjs'
 import {layouts,videoLook} from '../shared/video-effects.mjs'
 const id=()=>crypto.randomUUID()
 const effect=(type,start,end,fields={})=>({id:id(),type,start,end,...fields})
@@ -46,6 +46,12 @@ test('transparent video stays separate from scene placement and tint settings su
   const subject={kind:'video',backdropMode:'subject',start:0,end:1000}
   const transparent={kind:'video',backdropMode:'overlay',start:0,end:1000}
   assert.equal(backdropAt([subject,transparent],100),subject)
+  const keyed={...subject,start:50,end:500,effects:['chroma-green']}
+  assert.equal(visibleBackdrop(subject,[subject,keyed],100),true)
+  assert.equal(visibleBackdrop(keyed,[subject,keyed],100),true)
+  const layoutClip={...keyed,backdropMode:'split'}
+  assert.equal(visibleBackdrop(subject,[subject,layoutClip],100),false)
+  assert.equal(visibleBackdrop(subject,[subject,layoutClip],600),true)
   const layout=effect('lower-split',0,1000,{backgroundAssetId:id()})
   const tint=effect('color-wash',0,1000,{tintColor:'#c9052e',tintOpacity:42})
   const look=videoLook([layout,tint],500,160,240)
