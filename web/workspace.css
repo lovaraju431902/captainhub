@@ -616,7 +616,7 @@ main {max-width:none;padding:12px}
 .clip-placement {display:flex;flex-wrap:wrap;gap:6px;border:1px solid #e7e0ef;border-radius:10px;padding:8px}
 .effect-shortcuts {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .layout-background-controls {display:grid;flex:1 0 100%;min-width:0;gap:6px}
-.video-backdrop-host {position:absolute;inset:0;pointer-events:none}
+.video-backdrop-host {position:absolute;inset:0;isolation:isolate;pointer-events:none}
 #video-backdrop-subject {visibility:hidden}
 .backdrop-matte-ready #video-backdrop-subject {visibility:visible}
 .original-preview #video-backdrop-subject {visibility:hidden}
