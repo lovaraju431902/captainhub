@@ -524,7 +524,7 @@ export function setupTimelineMedia({project,video,layer,panel,lanes,api,time,dur
       replacement.loop=true
       replacement.playsInline=true
       replacement.hidden=true
-      replacement.addEventListener('loadeddata',()=>paint(time()))
+      for(const event of ['loadeddata','seeked'])replacement.addEventListener(event,()=>paint(time()))
       entry.viewport.prepend(replacement)
       entry.replacement=replacement
     }
