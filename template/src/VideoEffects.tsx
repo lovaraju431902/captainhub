@@ -18,10 +18,11 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   const file = 'effects-frames/' + String(picture).padStart(6, '0') + (mask ? '.png' : '.jpg');
   const image = staticFile(file);
   const decor = look.decor;
-  const layout = look.layoutClip;
-  const asset = layout?.backgroundAssetId;
+  const backing = look.replacementClip ?? look.layoutClip;
+  const asset = backing?.backgroundAssetId;
   const count = asset ? layoutFrames?.[asset] : 0;
-  const backgroundFrame = count ? Math.max(0,frame-Math.ceil(layout!.start*fps/1000))%count : 0;
+  const backgroundFrame = count ? Math.max(0,frame-Math.ceil(backing!.start*fps/1000))%count : 0;
+  const backingImage = !mask && count ? <Img src={staticFile('layout-'+asset+'/'+String(backgroundFrame).padStart(6,'0')+'.jpg')} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover'}}/> : null;
   const treatment = <>
     {!mask && look.bottom > 0 && <AbsoluteFill style={{background:`linear-gradient(transparent 36%,${look.bottomColor} 92%)`,opacity:look.bottom}}/>}
     {!mask && look.washOpacity > 0 && <AbsoluteFill style={{background:look.wash,opacity:look.washOpacity}}/>}
@@ -34,10 +35,11 @@ export const VideoEffects: React.FC<{clips: VideoEffectClip[]; mask: boolean; so
   </>;
   const floating = insert && !insert.background;
   return <AbsoluteFill style={{background:insert && insert.background!=='layout' ? insert.background ?? 'transparent' : look.background}}>
-    {!mask && count ? <Img src={staticFile('layout-'+asset+'/'+String(backgroundFrame).padStart(6,'0')+'.jpg')} style={{position:'absolute',width:'100%',height:'100%',objectFit:'cover'}}/> : null}
+    {!look.replacementClip && backingImage}
     {(look.chroma || look.referenceGrade) && <svg width="0" height="0" style={{position:'absolute'}} dangerouslySetInnerHTML={{__html:
       (look.chroma==='custom' ? customChromaFilter('render-custom-key',look.chromaColors) : look.chroma ? chromaFilters('render-chroma') : '')+referenceGradeFilter('render-reference-grade',look.referenceGrade,look.gradeAmount)}}/>}
     <div style={{position:'absolute',overflow:'hidden',...look.viewport}}>
+      {look.replacementClip && backingImage}
       <Img key={picture} src={image} style={{
         width:'100%',height:'100%',objectFit:look.layout || !insert ? 'cover' : insert.fit==='stretch' ? 'fill' : insert.fit,...look.media,filter:effectFilter(look,'render-chroma','render-reference-grade','render-custom-key'),
       }}/>

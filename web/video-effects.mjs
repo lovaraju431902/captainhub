@@ -156,6 +156,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
   const entries = () => project()?.document.videoEffects || []
   const selected = () => entries().find(item => item.id === selectedId)
   const isLayout = item => item && layoutIds.has(item.type) && item.type!=='film-grain'
+  const acceptsBacking = item => item && (isLayout(item) || chromaKeys.has(item.type))
   const assetUrl = id => '/api/projects/'+id+'/assets'
   function loadLibrary(){
     const owner=project()?.id
@@ -164,7 +165,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     assetRequest=api(assetUrl(owner)).then(items=>{
       if(libraryOwner!==owner)return
       library=items.filter(asset=>asset.kind==='video')
-      if(panel.querySelector('.video-effects-panel')&&isLayout(selected()))renderPanel()
+      if(panel.querySelector('.video-effects-panel')&&acceptsBacking(selected()))renderPanel()
     }).catch(()=>{if(libraryOwner===owner)assetRequest=undefined})
   }
   backingVideo.addEventListener('loadeddata',()=>paint(time()))
@@ -237,7 +238,7 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
         (look.decor ? decoration(look.decor.kind,'effect-card-'+id,index) : '') + '</span><span>' + label + '</span></button>'
     }).join('')
     const item = selected()
-    if(isLayout(item))loadLibrary()
+    if(acceptsBacking(item))loadLibrary()
     const recipe=referenceGrade(item?.type)
     const tabs = categories.map(([key,name])=>'<button class="button secondary" type="button" data-effect-category="'+key+'" aria-pressed="'+(category===key)+'">'+name+'</button>').join('')
     const groups = category==='long'
@@ -255,9 +256,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       (layoutIds.has(item.type)||longEffectIds.has(item.type)?[['enter','Entrance',effectEnter],['exit','Exit',effectExit]].map(([key,label,choices])=>
         '<label>'+label+'<select data-effect-motion="'+key+'">'+[['','Preset default'],...choices].map(([id,name])=>
         '<option value="'+id+'"'+((item[key]??'')===id?' selected':'')+'>'+name+'</option>').join('')+'</select></label>').join(''):'')+
-      (isLayout(item)&&project()?.id?'<div class="layout-background-controls"><label>Layout background video<select data-layout-background><option value="">Use layout color</option>'+
+      (acceptsBacking(item)&&project()?.id?'<div class="layout-background-controls"><label>'+(isLayout(item)?'Layout background video':'Video inside keyed area')+'<select data-layout-background><option value="">Use color only</option>'+
         library.map(asset=>'<option value="'+asset.id+'"'+(asset.id===item.backgroundAssetId?' selected':'')+'>'+escapeLabel(asset.name)+'</option>').join('')+'</select></label>'+
-        '<label class="button secondary timed-upload">'+(uploading?'Uploading video…':'Upload background video')+
+        '<label class="button secondary timed-upload">'+(uploading?'Uploading video…':isLayout(item)?'Upload background video':'Upload replacement video')+
         '<input type="file" data-layout-upload accept="video/*,.mkv,.m4v"'+(uploading?' disabled':'')+'></label></div>':'')+
       (reelTransitionFor(item.type)?'<label>Transition sound<select data-transition-sound><option value="off"'+(item.layoutSoundOff?' selected':'')+'>None</option>'+
         soundPresets.map(({id,label})=>'<option value="'+id+'"'+(!item.layoutSoundOff&&(item.entranceSound??reelTransitionFor(item.type)[4])===id?' selected':'')+'>'+escapeLabel(label)+'</option>').join('')+'</select></label>':'')+
@@ -293,11 +294,11 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
       item.entranceSound=item.layoutSoundOff?undefined:target.value
       return commit()
     }
-    if(!locked()&&isLayout(item)&&target.matches('[data-layout-background]')){
+    if(!locked()&&acceptsBacking(item)&&target.matches('[data-layout-background]')){
       item.backgroundAssetId=target.value||undefined
       return commit()
     }
-    if(!locked()&&isLayout(item)&&owner.id&&target.matches('[data-layout-upload]')&&target.files[0]&&!uploading){
+    if(!locked()&&acceptsBacking(item)&&owner.id&&target.matches('[data-layout-upload]')&&target.files[0]&&!uploading){
       const form=new FormData()
       form.append('asset',target.files[0])
       uploading=true
@@ -451,7 +452,9 @@ export function setupVideoEffects({ project, time, duration, seek, change, repai
     if (!clips.length && !painted) return
     painted = Boolean(clips.length)
     const look = videoLook(clips,ms,frame.clientWidth || 540,frame.clientHeight || 960)
-    paintBacking(look.layoutClip,ms)
+    const backingHost = look.replacementClip ? source : frame
+    if (backingVideo.parentElement !== backingHost) backingHost.prepend(backingVideo)
+    paintBacking(look.replacementClip ?? look.layoutClip,ms)
     paintTransition(clips,ms)
     frame.style.background = look.background
     Object.assign(source.style,look.viewport)

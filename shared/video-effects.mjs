@@ -265,7 +265,7 @@ export function videoLook(clips, ms, width, height, mask = false) {
   ].filter(Boolean).join(' ') || 'none'
   const recipe=!mask && referenceGrade(grade?.type) ? grade : null
   const gradeAmount = recipe ? motionFor(recipe)?.opacity ?? 1 : 0
-  return { layout:Boolean(layout), layoutClip:layout, background:mask ? '#000' : background, overlay, opacity, wash, washOpacity, bars, bottom: mask ? 0 : bottom, bottomColor, chroma, chromaColors:key?.chromaColors, grain:mask ? null : grain, decor,
+  return { layout:Boolean(layout), layoutClip:layout, replacementClip:!mask&&key?.backgroundAssetId?key:undefined, background:mask ? '#000' : background, overlay, opacity, wash, washOpacity, bars, bottom: mask ? 0 : bottom, bottomColor, chroma, chromaColors:key?.chromaColors, grain:mask ? null : grain, decor,
     referenceGrade:gradeAmount>0 ? recipe?.type : undefined,gradeAmount,
     viewport:{left:percent(box.x),top:percent(box.y),width:percent(box.w),height:percent(box.h),borderRadius:radius,boxShadow:shadow,transform:viewportTransform},
     media:{transform:camera, filter, objectPosition} }
