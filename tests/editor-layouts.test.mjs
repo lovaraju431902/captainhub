@@ -66,3 +66,20 @@ test('transparent video stays separate from scene placement and tint settings su
   assert.equal(look.washOpacity,.42)
   assert.equal(documentSchema.safeParse({...doc(),videoEffects:[layout,tint]}).success,true)
 })
+
+test('Lime Signature retints its halo and retains gradient shading', async () => {
+  const {catalog, compositionFor}=await import('../shared/styles.mjs')
+  const style=catalog.find(template=>template.id==='lime-signature').style
+  const video={width:360,height:640,fps:30,durationMs:1000}
+  const cue=makeCue('Inspired speech',0,900)
+  const rows=(appearance)=>compositionFor([{...cue,appearance}],style,video).captions.sections[0].style.reference.rows
+  const baseline=compositionFor([cue],style,video).style.reference.rows
+  for(const key of ['color','highlight']){
+    const [headline,signature]=rows({[key]:'#ff0000'})
+    const [red,green,blue]=[1,3,5].map(index=>parseInt(headline.glow.slice(index,index+2),16))
+    assert.ok(red>150&&green<45&&blue<45)
+    assert.equal(new Set(headline.gradient).size,baseline[0].gradient.length)
+    if(key==='highlight')assert.deepEqual(signature,baseline[1])
+  }
+  assert.equal(rows({highlight:'#ff0000',glowColor:'#0022ff'})[0].glow,'#0022ff')
+})

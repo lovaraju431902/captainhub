@@ -52,6 +52,9 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
       const depthSteps = row.depthScale ? [1,.85,.7,.55,.4,.25,.1] : [1,.66,.33];
       const fringeOffset = first.fs * (.026 + .11 * (1 - enter));
       const paintFor=(index:number)=>page.words[index].color?recolorTemplatePaint(row,page.words[index].color!):null;
+      const wordGlow=st.name==='lime-signature' && row.glow && line.idx.some(index => page.words[index].color);
+      const glowFilter=(glow?:string)=>glow && row.glowOpacity !== 0 ? `drop-shadow(0 ${L.fs * (row.glowDistance ?? 0) / 100}px ${L.fs * (row.glowRange ?? 28) / 100}px ${row.glowOpacity === undefined ? glow : `color-mix(in srgb, ${glow} ${row.glowOpacity}%, transparent)`})`
+        : row.hardShadow ? `drop-shadow(${L.fs*.10}px ${L.fs*.10}px 0 #251703)` : undefined;
       const fillFor=(index:number)=>{const custom=paintFor(index);return custom?.gradient?`url(#${gradient}-word-${index})`:custom?.color??color};
       return <g key={i} transform={transform}>
         {line.idx.map(index=>{
@@ -96,8 +99,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
             dy={(i ? -1 : 1)*first.fs*.03} preservePaint fill={fringe}/>)}
         </g>)}
         {row.echo && <g opacity={.68}>{line.idx.map(index => <Word key={index} box={L.words[index]} dx={L.fs*.07} dy={L.fs*.088} preservePaint fill={paintFor(index)?.echo??row.echo!}/>)}</g>}
-        <g style={{filter: row.glow && row.glowOpacity !== 0 ? `drop-shadow(0 ${L.fs * (row.glowDistance ?? 0) / 100}px ${L.fs * (row.glowRange ?? 28) / 100}px ${row.glowOpacity === undefined ? row.glow : `color-mix(in srgb, ${row.glow} ${row.glowOpacity}%, transparent)`})`
-          : row.hardShadow ? `drop-shadow(${L.fs*.10}px ${L.fs*.10}px 0 #251703)` : undefined,
+        <g style={{filter: wordGlow ? undefined : glowFilter(row.glow),
           stroke:row.stroke,strokeWidth:row.strokeWidth ? L.fs*row.strokeWidth : undefined,paintOrder:row.stroke ? 'stroke fill' : undefined}}>
           {line.idx.map((index,j) => {
             const box = L.words[index];
@@ -106,11 +108,12 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
             }
             const gap = row.justify && line.idx.length > 1 ? (L.blockW-line.w)/(line.idx.length-1) : 0;
             const dx = gap*(j-(line.idx.length-1)/2);
-            return <Word key={index} box={box} dx={dx}
+            const word = <Word key={index} box={box} dx={dx}
               opacity={st.reference!.karaoke ? (ws[index].state === 'upcoming' ? .46 : 1)
                 : st.reference!.build && !page.transitions?.word && (page.transitions?.in ?? 'default') === 'default'
                   ? (ws[index].state === 'upcoming' ? .12 : 1) : 1}
               fill={fillFor(index)} preservePaint/>;
+            return wordGlow ? <g key={index} style={{filter:glowFilter(paintFor(index)?.glow ?? row.glow)}}>{word}</g> : word;
           })}
         </g>
         {row.distressed && <>

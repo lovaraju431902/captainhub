@@ -233,7 +233,7 @@ function rendererStyle(style, video) {
       ...(overrides.has('color') && (index !== base.reference.focus || !overrides.has('highlight')) ? recolorTemplatePaint(row, style.color) : {}),
       ...(overrides.has('highlight') && index === base.reference.focus ? recolorTemplatePaint(row, style.highlight) : {}),
       ...(tintBox && (row.plate || row.plateGradient) ? recolorTemplatePaint(row, style.backdrop, 'plateGradient') : {}),
-      ...(row.glow && {glow:style.glowColor ?? row.glow, glowOpacity:style.glowOpacity ?? row.glowOpacity,
+      ...(row.glow && { ...(style.glowColor ? {glow:style.glowColor} : {}), glowOpacity:style.glowOpacity ?? row.glowOpacity,
         glowRange:style.glowRange ?? row.glowRange, glowDistance:style.glowDistance ?? row.glowDistance}),
     })) }
   }
