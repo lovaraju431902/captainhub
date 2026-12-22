@@ -96,7 +96,7 @@ const Page: React.FC<PageProps> = ({st, f, page, L, since, left, ws, layer}) => 
             dy={(i ? -1 : 1)*first.fs*.03} preservePaint fill={fringe}/>)}
         </g>)}
         {row.echo && <g opacity={.68}>{line.idx.map(index => <Word key={index} box={L.words[index]} dx={L.fs*.07} dy={L.fs*.088} preservePaint fill={paintFor(index)?.echo??row.echo!}/>)}</g>}
-        <g style={{filter: row.glow ? `drop-shadow(0 0 ${L.fs * .28}px ${row.glow})`
+        <g style={{filter: row.glow && row.glowOpacity !== 0 ? `drop-shadow(0 ${L.fs * (row.glowDistance ?? 0) / 100}px ${L.fs * (row.glowRange ?? 28) / 100}px ${row.glowOpacity === undefined ? row.glow : `color-mix(in srgb, ${row.glow} ${row.glowOpacity}%, transparent)`})`
           : row.hardShadow ? `drop-shadow(${L.fs*.10}px ${L.fs*.10}px 0 #251703)` : undefined,
           stroke:row.stroke,strokeWidth:row.strokeWidth ? L.fs*row.strokeWidth : undefined,paintOrder:row.stroke ? 'stroke fill' : undefined}}>
           {line.idx.map((index,j) => {

@@ -49,6 +49,10 @@ export const styleSchema = z.object({
   scale: z.number().int().min(50).max(250).optional(),
   caseMode: z.enum(['original', 'lower', 'upper', 'title']).optional(),
   lines: z.number().int().min(1).max(3).optional(),
+  glowColor: color.optional(),
+  glowOpacity: z.number().min(0).max(100).optional(),
+  glowRange: z.number().min(0).max(100).optional(),
+  glowDistance: z.number().min(-100).max(100).optional(),
   wordSpacing: z.number().int().min(25).max(250).optional(),
   lineSpacing: z.number().int().min(60).max(220).optional(),
   uploadedFont:fontAsset.optional(),
@@ -88,7 +92,7 @@ export const timelineMediaSchema = z.discriminatedUnion('kind',[
 ]).refine(clip=>clip.end>clip.start,'Invalid timeline clip')
 const captionAppearance = styleSchema.pick({color:true,highlight:true,backdrop:true,box:true,font:true,bold:true,outline:true,
   scale:true,caseMode:true,lines:true,hidden:true,useUploadedFont:true,uploadedFontId:true,lineTypography:true,
-  boxWidth:true,boxHeight:true,boxBorder:true,wordSpacing:true,lineSpacing:true}).partial().extend({
+  boxWidth:true,boxHeight:true,boxBorder:true,wordSpacing:true,lineSpacing:true,glowColor:true,glowOpacity:true,glowRange:true,glowDistance:true}).partial().extend({
   lines:styleSchema.shape.lines.nullable(),
   font:styleSchema.shape.font.nullable().optional(),
   uploadedFontId:styleSchema.shape.uploadedFontId.nullable(),

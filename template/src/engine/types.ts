@@ -34,7 +34,7 @@ export type FontSpec = {family: string; file: string; weight: number; local?: st
 export type LineTypography = {font?: FontSpec; scale?: number; caseMode?: 'original' | 'lower' | 'upper' | 'title'};
 export type ReferenceRow = {
   font: FontSpec; scale: number; color?: string; gradient?: string[]; gradientAcross?: boolean;
-  glow?: string; plate?: string; plateGradient?: string[]; radius?: number; x?: number; y?: number; anchorY?: number;
+  glow?: string; glowOpacity?: number; glowRange?: number; glowDistance?: number; plate?: string; plateGradient?: string[]; radius?: number; x?: number; y?: number; anchorY?: number;
   case?: 'upper'; hardShadow?: boolean; stroke?: string; strokeWidth?: number; strike?: string;
   stretch?: number; angle?: number; justify?: boolean; reveal?: boolean; selection?: boolean; ghost?: string; curve?: boolean;
   behind?: boolean; separation?: number; echo?: string; sheen?: boolean;

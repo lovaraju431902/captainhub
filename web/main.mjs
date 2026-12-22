@@ -1106,7 +1106,9 @@ function renderTemplates() {
     const isSelected = !style.hidden && (id === 'clean' ? !style.preset && !style.referenceDesign : style.preset === id)
     const regional = preset.group === 'Regional'
     const animation = '<span class="template-animation"></span>'
-    const sample = preset.demo!==undefined || depthExamples[id] ? demoArtwork(preset) : regional ? regionalCard(id, language) + animation : id === 'clean'
+    const glowSamples = {'podcast-lime-glow':['Choose better','#b4ff35'],'cinema-cyan-glow':['What happens next?','#79fff6'],'movie-gold-glow':['A moment forever','#fff163']}
+    const glow = glowSamples[id]
+    const sample = glow ? '<span class="clean-sample" style="color:'+glow[1]+';text-shadow:0 0 12px '+glow[1]+'">'+glow[0]+'</span>'+animation : preset.demo!==undefined || depthExamples[id] ? demoArtwork(preset) : regional ? regionalCard(id, language) + animation : id === 'clean'
       ? '<span class="clean-sample">The little <b>things.</b></span>' + animation : templateArtwork(preset, animation)
     return '<button type="button" class="template-card" data-preset="' + id + '" aria-pressed="' + isSelected + '" title="' + esc(description) + '"><span class="template-art" aria-hidden="true">' + sample + '</span><span class="template-name">' + esc(label + (regional ? ' ' + language[1] : '')) + '</span></button>'
   }).join('') : '<div class="blank">No styles match your search.</div>'
@@ -1330,6 +1332,13 @@ function updateLineTypography(index, property, value) {
   change()
   paintPlayback()
 }
+function captionGlowControls(style) {
+  const defaults = {'podcast-lime-glow':['#65ff19',85,38], 'cinema-cyan-glow':['#20e7f8',90,42], 'movie-gold-glow':['#ffcf19',88,43]}[style.preset]
+  if (!defaults) return ''
+  return '<details class="word-edit" open><summary>Caption glow</summary><label class="field">Glow color<input data-style="glowColor" type="color" value="'+(style.glowColor??defaults[0])+'"></label>'+
+    [['glowOpacity','Opacity',0,defaults[1]],['glowRange','Range',0,defaults[2]],['glowDistance','Vertical distance',-100,0]].map(([key,label,min,initial])=>
+      '<label class="field"><span>'+label+' <output>'+(style[key]??initial)+'%</output></span><input data-style="'+key+'" type="range" aria-label="'+label+'" min="'+min+'" max="100" value="'+(style[key]??initial)+'"></label>').join('')+'</details>'
+}
 function setCaptionAppearance(cue, values) {
   cue.appearance = {...cue.appearance,...values}
 }
@@ -1370,6 +1379,7 @@ function renderEditTools(panel, cue, style) {
     '<div class="pair caption-spacing">'+[['wordSpacing','Word spacing',25,250],['lineSpacing','Line spacing',60,220]].map(([key,label,min,max])=>
       '<label class="field"><span>'+label+' <output>'+(style[key]??100)+'%</output></span><input type="range" aria-label="'+label+
       '" min="'+min+'" max="'+max+'" data-style="'+key+'" value="'+(style[key]??100)+'"></label>').join('')+'</div>',
+    captionGlowControls(style),
     '<div class="field edit-colors"><span>Colors</span><div class="colors">' + [['color','Text'],['highlight','Highlight'],['backdrop','Box'],['boxBorder','Border']].map(([key,label]) =>
       '<label><input type="color" aria-label="' + label + ' color" data-style="' + key + '" value="' + (style[key] ?? '#b3d35c') + '"><span>' + label + '</span></label>').join('') + '</div><div class="swatches" aria-label="Text color swatches">' +
       palette.map(([name,color]) => '<button type="button" title="' + name + '" aria-label="' + name + ' text color" style="--swatch:' + color + '" data-swatch="' + color + '" aria-pressed="' + (style.color.toLowerCase() === color) + '"></button>').join('') + '</div></div>',
@@ -1515,7 +1525,7 @@ $('inspector-content').addEventListener('input', event => {
   const style = captionStyleFor(state.project.document.style,cue)
   if (key === 'hidden') $('current-style').textContent = style.hidden ? 'Captions hidden' : style.referenceName || styleById.get(style.preset || 'clean').label
   if (key === 'scale') $('scale-value').textContent = input.value + '%'
-  if (key==='wordSpacing'||key==='lineSpacing')input.parentElement.querySelector('output').value=value+'%'
+  if (key==='wordSpacing'||key==='lineSpacing'||['glowOpacity','glowRange','glowDistance'].includes(key))input.parentElement.querySelector('output').value=value+'%'
   if (key === 'color') document.querySelectorAll('[data-swatch]').forEach(button => button.setAttribute('aria-pressed', button.dataset.swatch === input.value))
   change()
   paintPlayback()
